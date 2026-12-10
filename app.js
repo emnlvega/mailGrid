@@ -2251,112 +2251,162 @@ function renderInspector() {
         stage.querySelectorAll('a').forEach(a => a.addEventListener('click', ev => ev.preventDefault()));
         body.appendChild(stage);
 
-        const presetsGrid = document.createElement('div');
-        presetsGrid.className = 'preset-square-grid';
-        APP_STATE.buttonPresets.forEach(pr => {
-            const pBtn = document.createElement('button');
-            pBtn.type = 'button';
-            pBtn.className = 'preset-square-btn';
-            pBtn.style.background = pr.bgColor;
-            pBtn.style.borderRadius = `${Math.min(14, pr.radius || 0)}px`;
-            pBtn.style.border = `${Math.max(1, pr.borderWidth || 1)}px solid ${pr.borderColor || pr.bgColor}`;
-            if (pr.bgColor === block.bgColor && pr.textColor === block.textColor && pr.radius === block.radius) {
-                pBtn.classList.add('is-active');
+        let activeTab = 'style';
+        const tabsBar = document.createElement('div');
+        tabsBar.className = 'inspector-mini-grid-3';
+        tabsBar.style.marginBottom = '0.65rem';
+
+        const tabContent = document.createElement('div');
+
+        const refreshStage = () => {
+            stage.innerHTML = renderBlockHtml(block);
+            stage.querySelectorAll('a').forEach(a => a.addEventListener('click', ev => ev.preventDefault()));
+            syncCanvasOnly();
+        };
+
+        const renderButtonTab = () => {
+            tabContent.innerHTML = '';
+
+            if (activeTab === 'style') {
+                const presetsGrid = document.createElement('div');
+                presetsGrid.className = 'preset-square-grid';
+                APP_STATE.buttonPresets.forEach(pr => {
+                    const pBtn = document.createElement('button');
+                    pBtn.type = 'button';
+                    pBtn.className = 'preset-square-btn';
+                    pBtn.style.background = pr.bgColor;
+                    pBtn.style.borderRadius = `${Math.min(14, pr.radius || 0)}px`;
+                    pBtn.style.border = `${Math.max(1, pr.borderWidth || 1)}px solid ${pr.borderColor || pr.bgColor}`;
+                    if (pr.bgColor === block.bgColor && pr.textColor === block.textColor && pr.radius === block.radius) {
+                        pBtn.classList.add('is-active');
+                    }
+                    pBtn.addEventListener('click', () => {
+                        block.bgColor = pr.bgColor;
+                        block.textColor = pr.textColor;
+                        block.radius = pr.radius;
+                        block.borderWidth = pr.borderWidth;
+                        block.borderColor = pr.borderColor || pr.bgColor;
+                        refreshStage();
+                        renderButtonTab();
+                    });
+                    presetsGrid.appendChild(pBtn);
+                });
+                tabContent.appendChild(makeLabeledField('Presets', presetsGrid));
+
+                const lblInp = document.createElement('input');
+                lblInp.type = 'text';
+                lblInp.value = block.label;
+                lblInp.className = 'grid-input';
+                lblInp.addEventListener('input', () => {
+                    block.label = lblInp.value;
+                    refreshStage();
+                });
+                tabContent.appendChild(makeLabeledField('Texto', lblInp));
+
+                const urlInp = document.createElement('input');
+                urlInp.type = 'text';
+                urlInp.value = block.url;
+                urlInp.className = 'grid-input';
+                urlInp.addEventListener('input', () => {
+                    block.url = urlInp.value;
+                    refreshStage();
+                });
+                tabContent.appendChild(makeLabeledField('URL', urlInp));
+                tabContent.appendChild(makeAlignBar());
+            } else if (activeTab === 'color') {
+                let btnPart = 'bg';
+                const partGrid = document.createElement('div');
+                partGrid.className = 'inspector-mini-grid-3';
+                [
+                    { key: 'bg', label: 'Fondo' },
+                    { key: 'text', label: 'Texto' },
+                    { key: 'border', label: 'Borde' }
+                ].forEach(p => {
+                    const pBtn = document.createElement('button');
+                    pBtn.type = 'button';
+                    pBtn.className = 'inspector-mini-choice';
+                    if (btnPart === p.key) pBtn.classList.add('is-active');
+                    pBtn.textContent = p.label;
+                    pBtn.addEventListener('click', () => {
+                        btnPart = p.key;
+                        partGrid.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
+                        pBtn.classList.add('is-active');
+                        renderColorPicker();
+                    });
+                    partGrid.appendChild(pBtn);
+                });
+                tabContent.appendChild(makeLabeledField('Parte', partGrid));
+
+                const paletteSlot = document.createElement('div');
+                tabContent.appendChild(paletteSlot);
+
+                const renderColorPicker = () => {
+                    paletteSlot.innerHTML = '';
+                    const currentPartColor = btnPart === 'text'
+                        ? block.textColor
+                        : btnPart === 'border'
+                            ? (block.borderColor || block.bgColor)
+                            : block.bgColor;
+
+                    paletteSlot.appendChild(
+                        makeSinglePalette('Color', currentPartColor, BUTTON_BG_COLOR_PRESETS, hex => {
+                            if (btnPart === 'text') block.textColor = hex;
+                            else if (btnPart === 'border') {
+                                block.borderColor = hex;
+                                if (!block.borderWidth) block.borderWidth = 2;
+                            } else block.bgColor = hex;
+                            refreshStage();
+                        })
+                    );
+                };
+
+                renderColorPicker();
+            } else if (activeTab === 'size') {
+                tabContent.appendChild(makeSliderCard('Radio', 0, 24, block.radius || 0, 'px', v => {
+                    block.radius = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Borde', 0, 6, block.borderWidth || 0, 'px', v => {
+                    block.borderWidth = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Letra', 11, 28, block.fontSize || 15, 'px', v => {
+                    block.fontSize = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Ancho', 0, 420, block.widthPx || 0, 'px', v => {
+                    block.widthPx = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Alto', 0, 90, block.heightPx || 0, 'px', v => {
+                    block.heightPx = v;
+                    refreshStage();
+                }));
             }
-            pBtn.addEventListener('click', () => {
-                block.bgColor = pr.bgColor;
-                block.textColor = pr.textColor;
-                block.radius = pr.radius;
-                block.borderWidth = pr.borderWidth;
-                block.borderColor = pr.borderColor || pr.bgColor;
-                stage.innerHTML = renderBlockHtml(block);
-                syncCanvasOnly();
-                renderInspector();
-            });
-            presetsGrid.appendChild(pBtn);
-        });
-        body.appendChild(makeLabeledField('Presets de botón', presetsGrid));
+        };
 
-        const lblInp = document.createElement('input');
-        lblInp.type = 'text';
-        lblInp.value = block.label;
-        lblInp.className = 'grid-input';
-        lblInp.addEventListener('input', () => {
-            block.label = lblInp.value;
-            stage.innerHTML = renderBlockHtml(block);
-            syncCanvasOnly();
-        });
-        body.appendChild(makeLabeledField('Texto del botón', lblInp));
-
-        const urlInp = document.createElement('input');
-        urlInp.type = 'text';
-        urlInp.value = block.url;
-        urlInp.className = 'grid-input';
-        urlInp.addEventListener('input', () => {
-            block.url = urlInp.value;
-            syncCanvasOnly();
-        });
-        body.appendChild(makeLabeledField('URL de destino', urlInp));
-        body.appendChild(makeAlignBar());
-
-        let btnPart = 'bg';
-        const partGrid = document.createElement('div');
-        partGrid.className = 'inspector-mini-grid-3';
         [
-            { key: 'bg', label: 'Fondo' },
-            { key: 'text', label: 'Texto' },
-            { key: 'border', label: 'Borde' }
-        ].forEach(p => {
-            const pBtn = document.createElement('button');
-            pBtn.type = 'button';
-            pBtn.className = 'inspector-mini-choice';
-            if (btnPart === p.key) pBtn.classList.add('is-active');
-            pBtn.textContent = p.label;
-            pBtn.addEventListener('click', () => {
-                btnPart = p.key;
-                partGrid.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
-                pBtn.classList.add('is-active');
+            { key: 'style', label: 'Estilo' },
+            { key: 'color', label: 'Color' },
+            { key: 'size', label: 'Medidas' }
+        ].forEach(t => {
+            const tBtn = document.createElement('button');
+            tBtn.type = 'button';
+            tBtn.className = 'inspector-mini-choice';
+            if (t.key === activeTab) tBtn.classList.add('is-active');
+            tBtn.textContent = t.label;
+            tBtn.addEventListener('click', () => {
+                activeTab = t.key;
+                tabsBar.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
+                tBtn.classList.add('is-active');
+                renderButtonTab();
             });
-            partGrid.appendChild(pBtn);
+            tabsBar.appendChild(tBtn);
         });
-        body.appendChild(makeLabeledField('Elemento a colorear', partGrid));
 
-        const currentPartColor = btnPart === 'text' ? block.textColor : btnPart === 'border' ? (block.borderColor || block.bgColor) : block.bgColor;
-        body.appendChild(makeSinglePalette('Paleta de color', currentPartColor, BUTTON_BG_COLOR_PRESETS, hex => {
-            if (btnPart === 'text') block.textColor = hex;
-            else if (btnPart === 'border') {
-                block.borderColor = hex;
-                if (!block.borderWidth) block.borderWidth = 2;
-            } else block.bgColor = hex;
-            stage.innerHTML = renderBlockHtml(block);
-            syncCanvasOnly();
-        }));
-
-        body.appendChild(makeSliderCard('Tamaño de letra', 11, 28, block.fontSize || 15, 'px', v => {
-            block.fontSize = v;
-            stage.innerHTML = renderBlockHtml(block);
-            syncCanvasOnly();
-        }));
-        body.appendChild(makeSliderCard('Ancho (0 = auto)', 0, 420, block.widthPx || 0, 'px', v => {
-            block.widthPx = v;
-            stage.innerHTML = renderBlockHtml(block);
-            syncCanvasOnly();
-        }));
-        body.appendChild(makeSliderCard('Alto (0 = auto)', 0, 90, block.heightPx || 0, 'px', v => {
-            block.heightPx = v;
-            stage.innerHTML = renderBlockHtml(block);
-            syncCanvasOnly();
-        }));
-        body.appendChild(makeSliderCard('Radio de esquinas', 0, 24, block.radius || 0, 'px', v => {
-            block.radius = v;
-            stage.innerHTML = renderBlockHtml(block);
-            syncCanvasOnly();
-        }));
-        body.appendChild(makeSliderCard('Grosor del borde', 0, 6, block.borderWidth || 0, 'px', v => {
-            block.borderWidth = v;
-            stage.innerHTML = renderBlockHtml(block);
-            syncCanvasOnly();
-        }));
+        body.appendChild(tabsBar);
+        body.appendChild(tabContent);
+        renderButtonTab();
     } else if (block.type === 'badge') {
         stage.innerHTML = renderBlockHtml(block);
         body.appendChild(stage);
