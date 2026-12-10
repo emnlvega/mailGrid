@@ -57,6 +57,14 @@
                         <i class="fa-solid fa-address-book"></i>
                         <span>Contacts</span>
                     </button>
+                    <button type="button" class="nav-pill" data-section="stats">
+                        <i class="fa-solid fa-chart-column"></i>
+                        <span>Stats</span>
+                    </button>
+                    <button type="button" class="nav-pill" data-section="wixlogs">
+                        <i class="fa-solid fa-server"></i>
+                        <span>Wix Logs</span>
+                    </button>
                 </nav>
                 <button type="button" id="signOutButton" class="btn-teal">
                     <i class="fa-solid fa-right-from-bracket"></i>
@@ -67,71 +75,70 @@
 
         <main class="main-stage">
             <section id="section-schedules" class="view-panel active-panel">
-                <div class="panel-head">
-                    <div>
-                        <h2 class="display-title section-heading">Programacion y Timeline Semanal</h2>
-                        <p class="muted-copy">Regla semanal recurrente aplicable a todas las semanas siguientes.</p>
-                    </div>
-                </div>
-
-                <div class="split-layout">
-                    <div class="grid-panel panel-pad">
-                        <div class="panel-bar">
+                <div class="schedule-compact-layout">
+                    <div class="grid-panel compact-panel">
+                        <div class="panel-bar compact-bar">
                             <span class="badge-gold">NEW SCHEDULE</span>
                             <span class="mono-tag">RECURRING WEEK</span>
                         </div>
                         <input type="hidden" id="scheduleIdInput">
-                        <div class="field-group">
-                            <label for="scheduleCampaignSelect">Campana</label>
-                            <select id="scheduleCampaignSelect" class="grid-input"></select>
+                        <input type="hidden" id="scheduleCampaignSelect">
+
+                        <div class="compact-field">
+                            <label>Campaña</label>
+                            <div id="scheduleCampaignGrid" class="campaign-picker-grid compact-picker"></div>
                         </div>
 
-                        <div class="field-group">
-                            <label>Categorias destino (click o arrastre)</label>
-                            <div id="scheduleCategoryChips" class="chip-grid selectable-zone"></div>
+                        <div class="compact-field">
+                            <label>Categorías destino</label>
+                            <div id="scheduleCategoryChips" class="chip-grid selectable-zone compact-chips"></div>
                         </div>
 
-                        <div class="field-group">
-                            <label>Dias de la semana (seleccion multiple por click o arrastre)</label>
-                            <div id="scheduleDayGrid" class="day-grid selectable-zone"></div>
-                        </div>
+                        <div class="schedule-time-split compact-split">
+                            <div class="compact-field schedule-days-pane">
+                                <label>Días de la semana</label>
+                                <div id="scheduleDayGrid" class="day-grid selectable-zone compact-days"></div>
+                            </div>
 
-                        <div class="field-group">
-                            <div class="period-field-head">
-                                <label>Horas del dia (seleccion multiple por click o arrastre)</label>
-                                <div class="period-toggle-group" role="group" aria-label="Periodo AM o PM">
-                                    <button type="button" class="period-toggle-btn is-active" data-period="AM">AM</button>
-                                    <button type="button" class="period-toggle-btn" data-period="PM">PM</button>
+                            <div class="compact-field schedule-hours-pane">
+                                <label>Horas del día</label>
+                                <div class="hours-ampm-row">
+                                    <div class="period-toggle-vertical" role="group" aria-label="Período AM o PM">
+                                        <button type="button" class="period-toggle-btn is-active" data-period="AM">AM</button>
+                                        <button type="button" class="period-toggle-btn" data-period="PM">PM</button>
+                                    </div>
+                                    <div id="scheduleHourGrid" class="hour-grid-6x2 selectable-zone"></div>
                                 </div>
                             </div>
-                            <div id="scheduleHourGrid" class="hour-grid selectable-zone"></div>
                         </div>
 
-                        <div class="action-row">
-                            <button type="button" id="saveScheduleButton" class="btn-gold">
+                        <div id="scheduleValidationBanner" class="validation-banner hidden-view"></div>
+
+                        <div class="action-row compact-actions">
+                            <button type="button" id="saveScheduleButton" class="btn-gold btn-sm">
                                 <i class="fa-solid fa-clock"></i>
                                 <span>Guardar Schedule</span>
                             </button>
-                            <button type="button" id="sendTestAdminButton" class="btn-teal hidden-view">
+                            <button type="button" id="sendTestAdminButton" class="btn-teal btn-sm hidden-view">
                                 <i class="fa-solid fa-paper-plane"></i>
                                 <span>Enviar Prueba (ADMIN)</span>
                             </button>
-                            <button type="button" id="resetScheduleButton" class="btn-teal">
+                            <button type="button" id="resetScheduleButton" class="btn-teal btn-sm">
                                 <i class="fa-solid fa-rotate-left"></i>
                                 <span>Limpiar</span>
                             </button>
                         </div>
                     </div>
 
-                    <div class="grid-panel panel-pad">
-                        <div class="panel-bar">
+                    <div class="grid-panel compact-panel">
+                        <div class="panel-bar compact-bar">
                             <span class="badge-gold">WEEKLY TIMELINE</span>
                             <button type="button" id="clearWeekSchedulesButton" class="btn-teal btn-sm">
                                 <i class="fa-solid fa-broom"></i>
-                                <span>Limpiar toda la semana</span>
+                                <span>Limpiar semana</span>
                             </button>
                         </div>
-                        <div id="weeklyTimelineContainer" class="timeline-grid"></div>
+                        <div id="weeklyTimelineContainer" class="timeline-grid compact-timeline"></div>
                     </div>
                 </div>
             </section>
@@ -139,8 +146,9 @@
             <section id="section-campaigns" class="view-panel">
                 <div class="panel-head">
                     <div>
-                        <h2 class="display-title section-heading">Constructor Visual de Campanas</h2>
-                        <p class="muted-copy">Arrastra bloques, inserta entre elementos, ajusta imagenes en canvas y copia HTML.</p>
+                        <span class="kicker">ESTUDIO DE CAMPAÑAS</span>
+                        <h2 class="display-title section-heading">Constructor Visual de Campañas</h2>
+                        <p class="muted-copy">Organiza bloques compatibles con Gmail, ajusta estilos y copia el HTML final.</p>
                     </div>
                 </div>
 
@@ -153,11 +161,16 @@
                         <input type="hidden" id="campaignIdInput">
                         <div class="field-group">
                             <label for="campaignTitleInput">Asunto del correo</label>
-                            <input type="text" id="campaignTitleInput" class="grid-input" placeholder="Asunto de la campana">
+                            <input type="text" id="campaignTitleInput" class="grid-input" placeholder="Asunto de la campaña">
                         </div>
                         <div class="field-group">
-                            <label for="campaignColorInput">Color identificador de campana</label>
-                            <input type="color" id="campaignColorInput" class="grid-input color-swatch-input" value="#34d399">
+                            <label for="campaignColorInput">Color identificador de campaña</label>
+                            <div class="color-picker-row">
+                                <div class="color-square-wrap">
+                                    <input type="color" id="campaignColorInput" class="color-square-input" value="#34d399" aria-label="Color identificador de campaña">
+                                </div>
+                                <div id="campaignColorPresets" class="color-presets-row" role="group" aria-label="Colores sugeridos para campaña"></div>
+                            </div>
                         </div>
                         <div class="field-group">
                             <label>Empresa</label>
@@ -175,7 +188,7 @@
                         <div class="palette-list">
                             <div class="palette-item" draggable="true" data-block-type="heading">
                                 <i class="fa-solid fa-heading"></i>
-                                <span>Titulo</span>
+                                <span>Título</span>
                             </div>
                             <div class="palette-item" draggable="true" data-block-type="text">
                                 <i class="fa-solid fa-align-left"></i>
@@ -187,11 +200,27 @@
                             </div>
                             <div class="palette-item" draggable="true" data-block-type="button">
                                 <i class="fa-solid fa-square-up-right"></i>
-                                <span>Boton</span>
+                                <span>Botón</span>
                             </div>
                             <div class="palette-item" draggable="true" data-block-type="divider">
                                 <i class="fa-solid fa-minus"></i>
                                 <span>Separador</span>
+                            </div>
+                            <div class="palette-item" draggable="true" data-block-type="spacer">
+                                <i class="fa-solid fa-arrows-up-down"></i>
+                                <span>Espaciador</span>
+                            </div>
+                            <div class="palette-item" draggable="true" data-block-type="badge">
+                                <i class="fa-solid fa-bookmark"></i>
+                                <span>Etiqueta</span>
+                            </div>
+                            <div class="palette-item" draggable="true" data-block-type="callout">
+                                <i class="fa-solid fa-circle-info"></i>
+                                <span>Caja Info</span>
+                            </div>
+                            <div class="palette-item" draggable="true" data-block-type="list">
+                                <i class="fa-solid fa-list-ul"></i>
+                                <span>Lista</span>
                             </div>
                         </div>
 
@@ -207,7 +236,7 @@
 
                         <div class="divider-block">
                             <div class="panel-bar">
-                                <span class="badge-teal">HTML OUTPUT &amp; RAW</span>
+                                <span class="badge-teal">HTML OUTPUT</span>
                                 <div class="action-row">
                                     <button type="button" id="copyCanvasHtmlButton" class="btn-gold btn-sm">
                                         <i class="fa-solid fa-copy"></i>
@@ -215,7 +244,7 @@
                                     </button>
                                     <button type="button" id="toggleRawHtmlButton" class="btn-teal btn-sm">
                                         <i class="fa-solid fa-code"></i>
-                                        <span>Raw</span>
+                                        <span>Código</span>
                                     </button>
                                 </div>
                             </div>
@@ -231,7 +260,7 @@
                         <div class="action-row builder-save-row">
                             <button type="button" id="saveCampaignButton" class="btn-gold btn-full">
                                 <i class="fa-solid fa-floppy-disk"></i>
-                                <span>Guardar Campana</span>
+                                <span>Guardar Campaña</span>
                             </button>
                             <button type="button" id="resetCampaignButton" class="btn-teal">
                                 <i class="fa-solid fa-rotate-left"></i>
@@ -241,11 +270,33 @@
                     </div>
 
                     <div class="grid-panel panel-pad">
-                        <div class="panel-bar">
-                            <span class="badge-gold">EMAIL CANVAS</span>
-                            <span class="mono-tag">LIVE PREVIEW</span>
+                        <div class="panel-bar canvas-top-bar">
+                            <span class="badge-gold">CANVAS</span>
+                            <div class="canvas-preview-controls">
+                                <button type="button" id="previewViewportEditBtn" class="btn-teal btn-sm active-mode" data-viewport="edit">
+                                    <i class="fa-solid fa-pen-to-square"></i>
+                                    <span>Editar</span>
+                                </button>
+                                <button type="button" id="previewViewportDesktopBtn" class="btn-teal btn-sm" data-viewport="desktop">
+                                    <i class="fa-solid fa-desktop"></i>
+                                    <span>600px</span>
+                                </button>
+                                <button type="button" id="previewViewportMobileBtn" class="btn-teal btn-sm" data-viewport="mobile">
+                                    <i class="fa-solid fa-mobile-screen"></i>
+                                    <span>375px</span>
+                                </button>
+                            </div>
+                            <div class="action-row">
+                                <button type="button" id="saveCampaignTopButton" class="btn-gold btn-sm">
+                                    <i class="fa-solid fa-floppy-disk"></i>
+                                    <span>Guardar Campaña</span>
+                                </button>
+                            </div>
                         </div>
-                        <div id="emailBuilderCanvas" class="email-canvas-dropzone"></div>
+
+                        <div id="canvasViewportFrame" class="canvas-viewport-frame is-edit is-light">
+                            <div id="emailBuilderCanvas" class="email-canvas-dropzone"></div>
+                        </div>
 
                         <div class="divider-block">
                             <div class="panel-bar">
@@ -261,8 +312,9 @@
             <section id="section-categories" class="view-panel">
                 <div class="panel-head">
                     <div>
-                        <h2 class="display-title section-heading">Categorias de Suscriptores</h2>
-                        <p class="muted-copy">Arrastra el puntero sin soltar para seleccionar multiples categorias.</p>
+                        <span class="kicker">SEGMENTACIÓN</span>
+                        <h2 class="display-title section-heading">Categorías de Suscriptores</h2>
+                        <p class="muted-copy">Selecciona varias categorías a la vez para administrarlas en lote.</p>
                     </div>
                 </div>
 
@@ -274,17 +326,22 @@
                         </div>
                         <input type="hidden" id="categoryIdInput">
                         <div class="field-group">
-                            <label for="categoryNameInput">Nombre de categoria</label>
-                            <input type="text" id="categoryNameInput" class="grid-input" placeholder="Ej. Dentistas, Medicos">
+                            <label for="categoryNameInput">Nombre de categoría</label>
+                            <input type="text" id="categoryNameInput" class="grid-input" placeholder="Ej. Dentistas, Médicos">
                         </div>
                         <div class="field-group">
-                            <label for="categoryColorInput">Color de categoria</label>
-                            <input type="color" id="categoryColorInput" class="grid-input color-swatch-input" value="#5aa9d6">
+                            <label for="categoryColorInput">Color de categoría</label>
+                            <div class="color-picker-row">
+                                <div class="color-square-wrap">
+                                    <input type="color" id="categoryColorInput" class="color-square-input" value="#5aa9d6" aria-label="Color de categoría">
+                                </div>
+                                <div id="categoryColorPresets" class="color-presets-row" role="group" aria-label="Colores sugeridos para categoría"></div>
+                            </div>
                         </div>
                         <div class="action-row">
                             <button type="button" id="saveCategoryButton" class="btn-gold">
                                 <i class="fa-solid fa-plus"></i>
-                                <span>Guardar Categoria</span>
+                                <span>Guardar Categoría</span>
                             </button>
                             <button type="button" id="resetCategoryButton" class="btn-teal">
                                 <i class="fa-solid fa-rotate-left"></i>
@@ -328,8 +385,9 @@
             <section id="section-contacts" class="view-panel">
                 <div class="panel-head">
                     <div>
-                        <h2 class="display-title section-heading">Directorio, Batch Select y CSV</h2>
-                        <p class="muted-copy">Selecciona multiples contactos arrastrando sin soltar para asignar, quitar categoria o eliminar.</p>
+                        <span class="kicker">BASE DE SUSCRIPTORES</span>
+                        <h2 class="display-title section-heading">Directorio, Selección en Lote y CSV</h2>
+                        <p class="muted-copy">Gestiona contactos individuales o importa listas desde archivos CSV.</p>
                     </div>
                 </div>
 
@@ -341,11 +399,11 @@
                         </div>
                         <input type="hidden" id="contactIdInput">
                         <div class="field-group">
-                            <label for="contactCategorySelect">Categoria</label>
+                            <label for="contactCategorySelect">Categoría</label>
                             <select id="contactCategorySelect" class="grid-input"></select>
                         </div>
                         <div class="field-group">
-                            <label for="contactEmailInput">Correo electronico</label>
+                            <label for="contactEmailInput">Correo electrónico</label>
                             <input type="email" id="contactEmailInput" class="grid-input" placeholder="correo@ejemplo.com">
                         </div>
                         <div class="field-group">
@@ -371,7 +429,7 @@
 
                             <label id="csvDropzone" for="csvFileInput" class="csv-dropzone">
                                 <i class="fa-solid fa-file-csv csv-dropzone-icon"></i>
-                                <span class="csv-dropzone-title">Arrastra tu archivo .csv aqui o haz clic para elegir</span>
+                                <span class="csv-dropzone-title">Arrastra tu archivo .csv aquí o haz clic para elegir</span>
                                 <span id="csvFileMeta" class="mono-tag">Sin archivo cargado</span>
                                 <input type="file" id="csvFileInput" accept=".csv,text/csv" class="sr-file-input">
                             </label>
@@ -422,7 +480,10 @@
                                     <span>Lista</span>
                                 </button>
                             </div>
-                            <select id="filterCategorySelect" class="grid-input compact-select"></select>
+                            <div class="filter-controls-inline">
+                                <input type="text" id="contactSearchInput" class="grid-input compact-select" placeholder="Buscar nombre o correo...">
+                                <select id="filterCategorySelect" class="grid-input compact-select"></select>
+                            </div>
                         </div>
 
                         <div class="batch-bar">
@@ -448,6 +509,93 @@
 
                         <div id="contactsListContainer" class="grid-cards selectable-zone"></div>
                     </div>
+                </div>
+            </section>
+
+            <section id="section-stats" class="view-panel">
+                <div class="panel-head">
+                    <div>
+                        <span class="kicker">MÉTRICAS Y ENTREGAS</span>
+                        <h2 class="display-title section-heading">Estadísticas de Campañas y Categorías</h2>
+                        <p class="muted-copy">Desglose de envíos por categoría, campañas enviadas, empresas y contactos activos.</p>
+                    </div>
+                </div>
+
+                <div id="statsKpiGrid" class="stats-kpi-grid"></div>
+
+                <div class="stats-panels-grid">
+                    <div class="grid-panel panel-pad">
+                        <div class="panel-bar">
+                            <span class="badge-gold">ENVÍOS POR CATEGORÍA</span>
+                            <span class="mono-tag">SENT LOGS</span>
+                        </div>
+                        <div id="statsByCategoryContainer" class="stats-breakdown-list"></div>
+                    </div>
+
+                    <div class="grid-panel panel-pad">
+                        <div class="panel-bar">
+                            <span class="badge-teal">CAMPAÑAS ENVIADAS Y PENDIENTES</span>
+                            <span class="mono-tag">CAMPAIGNS</span>
+                        </div>
+                        <div id="statsByCampaignContainer" class="stats-breakdown-list"></div>
+                    </div>
+                </div>
+
+                <div class="stats-panels-grid" style="margin-top: 1.1rem;">
+                    <div class="grid-panel panel-pad">
+                        <div class="panel-bar">
+                            <span class="badge-teal">DISTRIBUCIÓN POR EMPRESA</span>
+                            <span class="mono-tag">SOLARK / GRUPO6</span>
+                        </div>
+                        <div id="statsByCompanyContainer" class="stats-breakdown-list"></div>
+                    </div>
+
+                    <div class="grid-panel panel-pad">
+                        <div class="panel-bar">
+                            <span class="badge-gold">DÍAS DE MAYOR PROGRAMACIÓN</span>
+                            <span class="mono-tag">SCHEDULES</span>
+                        </div>
+                        <div id="statsByDayContainer" class="stats-breakdown-list"></div>
+                    </div>
+                </div>
+
+                <div class="grid-panel panel-pad" style="margin-top: 1.1rem;">
+                    <div class="panel-bar">
+                        <span class="badge-teal">HISTORIAL DE VERSIONES ENVIADAS</span>
+                        <span class="mono-tag">SNAPSHOT / HASH</span>
+                    </div>
+                    <div id="statsSentSnapshotsContainer" class="stats-breakdown-list"></div>
+                </div>
+            </section>
+
+            <section id="section-wixlogs" class="view-panel">
+                <div class="panel-head">
+                    <div>
+                        <span class="kicker">DIAGNÓSTICO BACKEND</span>
+                        <h2 class="display-title section-heading">Wix Logs</h2>
+                        <p class="muted-copy">Registro de ejecuciones, errores y eventos de Wix HTTP Functions y Cron Runner.</p>
+                    </div>
+                    <div class="action-row">
+                        <select id="wixLogLevelFilter" class="grid-input compact-select">
+                            <option value="all">Todos los niveles</option>
+                            <option value="error">Error</option>
+                            <option value="warning">Warning</option>
+                            <option value="info">Info</option>
+                        </select>
+                        <input type="text" id="wixLogSearchInput" class="grid-input compact-select" placeholder="Filtrar origen o mensaje...">
+                        <button type="button" id="refreshWixLogsButton" class="btn-gold btn-sm">
+                            <i class="fa-solid fa-rotate"></i>
+                            <span>Actualizar Logs</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid-panel panel-pad">
+                    <div class="panel-bar">
+                        <span class="badge-teal">WIX EXECUTION LOGS</span>
+                        <span id="wixLogsCountBadge" class="mono-tag">0</span>
+                    </div>
+                    <div id="wixLogsContainer" class="wix-logs-list"></div>
                 </div>
             </section>
         </main>
