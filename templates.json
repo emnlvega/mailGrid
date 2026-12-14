@@ -1,0 +1,204 @@
+[
+  {
+    "id": "tpl_promo_solark",
+    "name": "Promo SolarK",
+    "company": "solark",
+    "isDefault": true,
+    "blocks": [
+      {
+        "id": "b1",
+        "type": "badge",
+        "text": "AHORRO SOLAR",
+        "bgColor": "#ffce03",
+        "textColor": "#111827",
+        "size": 12,
+        "align": "left"
+      },
+      {
+        "id": "b2",
+        "type": "heading",
+        "text": "Hola {{nombre}}, reduce hasta 95% tu recibo CFE",
+        "color": "#111827",
+        "align": "left",
+        "size": 26,
+        "fontFamily": "Arial, Helvetica, sans-serif",
+        "bold": true,
+        "italic": false,
+        "underline": false
+      },
+      {
+        "id": "b3",
+        "type": "product-card",
+        "image": "",
+        "title": "Sistema Fotovoltaico Residencial / Comercial",
+        "price": "Desde $0 enganche",
+        "benefit": "Retorno de inversión estimado en 3.2 años con garantía de 25 años en paneles.",
+        "buttonLabel": "Cotizar para {{empresa}}",
+        "buttonUrl": "https://solark.mx",
+        "accentColor": "#ffce03"
+      },
+      {
+        "id": "b4",
+        "type": "footer-brand",
+        "company": "solark",
+        "legalText": "Recibes este correo porque {{email}} está registrado en nuestras listas de asesoría energética.",
+        "links": [
+          { "label": "Sitio Web", "url": "https://solark.mx" },
+          { "label": "Simulador CFE", "url": "https://solark.mx" }
+        ],
+        "address": "Tijuana, Baja California, México"
+      }
+    ]
+  },
+  {
+    "id": "tpl_update_grupo6",
+    "name": "Actualización Grupo6",
+    "company": "grupo6",
+    "isDefault": true,
+    "blocks": [
+      {
+        "id": "g1",
+        "type": "badge",
+        "text": "ACTUALIZACIÓN DE PROYECTO",
+        "bgColor": "#9cd900",
+        "textColor": "#111827",
+        "size": 12,
+        "align": "left"
+      },
+      {
+        "id": "g2",
+        "type": "heading",
+        "text": "Avances de obra e infraestructura para {{empresa}}",
+        "color": "#111827",
+        "align": "left",
+        "size": 24,
+        "fontFamily": "Arial, Helvetica, sans-serif",
+        "bold": true,
+        "italic": false,
+        "underline": false
+      },
+      {
+        "id": "g3",
+        "type": "section",
+        "widthPercent": 100,
+        "layout": "row",
+        "gap": 12,
+        "children": [
+          {
+            "id": "g3_c1",
+            "type": "section",
+            "widthPercent": 50,
+            "layout": "column",
+            "gap": 8,
+            "children": [
+              {
+                "id": "g3_c1_t",
+                "type": "callout",
+                "text": "Estimado/a {{nombre}}, compartimos el estatus actualizado de nuestros desarrollos industriales.",
+                "bgColor": "#f7fee7",
+                "textColor": "#111827",
+                "accentColor": "#9cd900",
+                "size": 14
+              }
+            ]
+          },
+          {
+            "id": "g3_c2",
+            "type": "section",
+            "widthPercent": 50,
+            "layout": "column",
+            "gap": 8,
+            "children": [
+              {
+                "id": "g3_c2_l",
+                "type": "list",
+                "itemsText": "Cimentación: 100% completada\nEstructura metálica: 85% avance\nEntrega programada: Próximo trimestre",
+                "color": "#1f2937",
+                "size": 14,
+                "bulletStyle": "check",
+                "boldBeforeColon": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "g4",
+        "type": "footer-brand",
+        "company": "grupo6",
+        "legalText": "Enviado a {{email}} por Grupo 6 Constructora.",
+        "links": [
+          { "label": "Portafolio", "url": "https://constructorag6.com" },
+          { "label": "Nearshoring", "url": "https://g6nearshoring.com" }
+        ],
+        "address": "Baja California, México"
+      }
+    ]
+  },
+  {
+    "id": "tpl_aviso_tecnico",
+    "name": "Aviso técnico",
+    "company": "solark",
+    "isDefault": true,
+    "blocks": [
+      {
+        "id": "a1",
+        "type": "badge",
+        "text": "AVISO TÉCNICO",
+        "bgColor": "#0284c7",
+        "textColor": "#ffffff",
+        "size": 12,
+        "align": "left"
+      },
+      {
+        "id": "a2",
+        "type": "heading",
+        "text": "Mantenimiento preventivo programado",
+        "color": "#0f172a",
+        "align": "left",
+        "size": 24,
+        "fontFamily": "Arial, Helvetica, sans-serif",
+        "bold": true,
+        "italic": false,
+        "underline": false
+      },
+      {
+        "id": "a3",
+        "type": "text",
+        "text": "Hola {{nombre}}, te informamos que realizaremos una ventana de revisión técnica para {{empresa}}.",
+        "color": "#334155",
+        "align": "left",
+        "size": 15,
+        "fontFamily": "Arial, Helvetica, sans-serif",
+        "bold": false,
+        "italic": false,
+        "underline": false
+      },
+      {
+        "id": "a4",
+        "type": "comparison",
+        "title": "Comparativa de operación durante ventana",
+        "columns": ["Operación Normal", "Durante Mantenimiento"],
+        "rows": [
+          { "label": "Monitoreo", "a": "Tiempo real", "b": "En pausa (2 hrs)" },
+          { "label": "Suministro", "a": "Activo 100%", "b": "Respaldo activo" }
+        ]
+      },
+      {
+        "id": "a5",
+        "type": "button",
+        "label": "Confirmar recepción",
+        "url": "https://solark.mx",
+        "bgColor": "#0284c7",
+        "textColor": "#ffffff",
+        "radius": 6,
+        "borderWidth": 0,
+        "borderColor": "#0284c7",
+        "widthPx": 0,
+        "heightPx": 0,
+        "fontSize": 15,
+        "align": "left"
+      }
+    ]
+  }
+]

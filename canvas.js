@@ -1,0 +1,3199 @@
+const CANVAS_CONFIG = {
+    buttonPresetsStorageKey: 'mailgrid_button_presets'
+};
+
+const DEFAULT_BUTTON_PRESETS = [
+    { id: 'emerald', name: 'Esmeralda', bgColor: '#059669', gradientCss: 'linear-gradient(135deg, #34d399 0%, #047857 100%)', textColor: '#ffffff', radius: 6, borderWidth: 1, borderColor: '#34d399' },
+    { id: 'obsidian', name: 'Obsidiana', bgColor: '#111827', gradientCss: 'linear-gradient(155deg, #1e293b 0%, #064e3b 100%)', textColor: '#a7f3d0', radius: 4, borderWidth: 1, borderColor: '#34d399' },
+    { id: 'outline', name: 'Contorno', bgColor: '#ffffff', gradientCss: 'linear-gradient(160deg, #f0fdf4 0%, #ffffff 90%)', textColor: '#059669', radius: 6, borderWidth: 2, borderColor: '#059669' },
+    { id: 'ocean', name: 'Océano', bgColor: '#0284c7', gradientCss: 'linear-gradient(135deg, #38bdf8 0%, #0369a1 100%)', textColor: '#ffffff', radius: 999, borderWidth: 1, borderColor: '#7dd3fc' },
+    { id: 'solar', name: 'Solar', bgColor: '#ffce03', gradientCss: 'linear-gradient(135deg, #fde047 0%, #ca8a04 100%)', textColor: '#111827', radius: 6, borderWidth: 1, borderColor: '#fef08a' },
+    { id: 'lime', name: 'Lima', bgColor: '#9cd900', gradientCss: 'linear-gradient(135deg, #bef264 0%, #4d7c0f 100%)', textColor: '#111827', radius: 8, borderWidth: 1, borderColor: '#d9f99d' },
+    { id: 'crimson', name: 'Carmesí', bgColor: '#e11d48', gradientCss: 'linear-gradient(135deg, #fb7185 0%, #9f1239 100%)', textColor: '#ffffff', radius: 6, borderWidth: 1, borderColor: '#fda4af' },
+    { id: 'royal', name: 'Índigo', bgColor: '#4f46e5', gradientCss: 'linear-gradient(135deg, #818cf8 0%, #3730a3 100%)', textColor: '#ffffff', radius: 10, borderWidth: 1, borderColor: '#a5b4fc' },
+    { id: 'amber', name: 'Ámbar', bgColor: '#f59e0b', gradientCss: 'linear-gradient(135deg, #fcd34d 0%, #b45309 100%)', textColor: '#111827', radius: 999, borderWidth: 1, borderColor: '#fde68a' },
+    { id: 'slate', name: 'Pizarra', bgColor: '#334155', gradientCss: 'linear-gradient(155deg, #475569 0%, #0f172a 100%)', textColor: '#f8fafc', radius: 4, borderWidth: 1, borderColor: '#94a3b8' },
+    { id: 'ghostDark', name: 'Fantasma', bgColor: '#f8fafc', gradientCss: 'linear-gradient(160deg, #ffffff 0%, #e2e8f0 100%)', textColor: '#0f172a', radius: 4, borderWidth: 2, borderColor: '#0f172a' },
+    { id: 'violet', name: 'Violeta', bgColor: '#7c3aed', gradientCss: 'linear-gradient(135deg, #a78bfa 0%, #5b21b6 100%)', textColor: '#ffffff', radius: 14, borderWidth: 1, borderColor: '#c4b5fd' }
+];
+
+const CAMPAIGN_COLOR_PRESETS = [
+    '#34d399', '#10b981', '#059669', '#14b8a6',
+    '#38bdf8', '#0284c7', '#3b82f6', '#6366f1',
+    '#8b5cf6', '#a855f7', '#ec4899', '#f43f5e',
+    '#ef4444', '#f97316', '#f59e0b', '#ffce03',
+    '#9cd900', '#84cc16'
+];
+
+const BUTTON_BG_COLOR_PRESETS = [
+    '#059669', '#10b981', '#34d399', '#0284c7',
+    '#3b82f6', '#4f46e5', '#7c3aed', '#e11d48',
+    '#f97316', '#f59e0b', '#ffce03', '#9cd900',
+    '#111827', '#334155', '#ffffff', '#f1f5f9'
+];
+
+const BUTTON_TEXT_COLOR_PRESETS = [
+    '#ffffff', '#f8fafc', '#111827', '#0f172a',
+    '#a7f3d0', '#fef08a', '#bae6fd', '#059669',
+    '#0284c7', '#e11d48'
+];
+
+const GMAIL_SAFE_FONTS = [
+    { label: 'Arial (Gmail)', value: 'Arial, Helvetica, sans-serif' },
+    { label: 'Georgia (Clásica)', value: 'Georgia, serif' },
+    { label: 'Tahoma (Limpia)', value: 'Tahoma, Geneva, sans-serif' },
+    { label: 'Trebuchet MS', value: '"Trebuchet MS", sans-serif' },
+    { label: 'Verdana', value: 'Verdana, Geneva, sans-serif' },
+    { label: 'Courier New (Mono)', value: '"Courier New", Courier, monospace' }
+];
+
+const LIST_BULLET_STYLES = [
+    { id: 'disc', symbol: '•', label: 'Punto', listStyleType: 'disc' },
+    { id: 'circle', symbol: '◦', label: 'Círculo', listStyleType: 'circle' },
+    { id: 'square', symbol: '▪', label: 'Cuadrado', listStyleType: 'square' },
+    { id: 'check', symbol: '✓', label: 'Check', listStyleType: 'none' },
+    { id: 'arrow', symbol: '→', label: 'Flecha', listStyleType: 'none' },
+    { id: 'decimal', symbol: '1.', label: 'Número', listStyleType: 'decimal' }
+];
+
+const CANVAS_EXT_CONFIG = {
+    templatesStorageKey: 'mailgrid_templates',
+    sampleVarsStorageKey: 'mailgrid_sample_vars'
+};
+
+const PALETTE_ITEMS_EXTRA = [
+    { type: 'section', icon: 'fa-table-columns', label: 'Sección' },
+    { type: 'product-card', icon: 'fa-box-open', label: 'Producto' },
+    { type: 'comparison', icon: 'fa-table', label: 'Tabla Comp.' },
+    { type: 'testimonial', icon: 'fa-quote-left', label: 'Testimonio' },
+    { type: 'footer-brand', icon: 'fa-building', label: 'Footer Marca' }
+];
+
+const BUTTON_GRADIENT_PRESETS = [
+    { id: 'none', name: 'Sólido', css: 'none' },
+    { id: 'goldSurge', name: 'Oro', css: 'linear-gradient(135deg, #fde047 0%, #ca8a04 100%)' },
+    { id: 'emeraldTeal', name: 'Esmeralda', css: 'linear-gradient(135deg, #34d399 0%, #047857 100%)' },
+    { id: 'oceanPulse', name: 'Océano', css: 'linear-gradient(135deg, #38bdf8 0%, #0369a1 100%)' },
+    { id: 'solarLime', name: 'Solar-Lima', css: 'linear-gradient(135deg, #ffce03 0%, #9cd900 100%)' },
+    { id: 'obsidianTeal', name: 'Obsidiana', css: 'linear-gradient(155deg, #1e293b 0%, #064e3b 100%)' },
+    { id: 'royalViolet', name: 'Violeta', css: 'linear-gradient(135deg, #818cf8 0%, #6d28d9 100%)' },
+    { id: 'crimsonAmber', name: 'Carmesí', css: 'linear-gradient(135deg, #fb7185 0%, #b45309 100%)' }
+];
+
+let DEFAULT_TEMPLATES_CACHE = [];
+
+function getButtonBackgroundStyle(block) {
+    const bg = block.bgColor || '#059669';
+    if (block.gradientCss && block.gradientCss !== 'none') {
+        return `background-color:${bg};background-image:${block.gradientCss};`;
+    }
+    return `background:${bg};`;
+}
+
+function showDialog(title, contentBuilder) {
+    const existing = document.getElementById('mgModalOverlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'mgModalOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+
+    const box = document.createElement('div');
+    box.className = 'grid-panel panel-pad';
+    box.style.cssText = 'width:100%;max-width:680px;max-height:85vh;overflow-y:auto;position:relative;';
+
+    const bar = document.createElement('div');
+    bar.className = 'panel-bar';
+    const badge = document.createElement('span');
+    badge.className = 'badge-gold';
+    badge.textContent = title;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-danger-sm';
+    closeBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+    const close = () => overlay.remove();
+    closeBtn.addEventListener('click', close);
+
+    bar.appendChild(badge);
+    bar.appendChild(closeBtn);
+    box.appendChild(bar);
+
+    const body = document.createElement('div');
+    contentBuilder(body, close);
+    box.appendChild(body);
+
+    overlay.addEventListener('click', ev => {
+        if (ev.target === overlay) close();
+    });
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+}
+
+async function fetchDefaultTemplates() {
+    if (DEFAULT_TEMPLATES_CACHE.length) return DEFAULT_TEMPLATES_CACHE;
+    try {
+        const res = await fetch('templates.json');
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data)) {
+                DEFAULT_TEMPLATES_CACHE = data;
+                return data;
+            }
+        }
+    } catch (e) {
+        return [];
+    }
+    return [];
+}
+
+async function loadStoredTemplates() {
+    const defaults = await fetchDefaultTemplates();
+    try {
+        const raw = localStorage.getItem(CANVAS_EXT_CONFIG.templatesStorageKey);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length) return parsed;
+        }
+    } catch (e) {
+        return defaults;
+    }
+    localStorage.setItem(CANVAS_EXT_CONFIG.templatesStorageKey, JSON.stringify(defaults));
+    return defaults;
+}
+
+function saveStoredTemplates(list) {
+    localStorage.setItem(CANVAS_EXT_CONFIG.templatesStorageKey, JSON.stringify(list));
+}
+
+function cloneBlocksWithFreshIds(blocks) {
+    return (blocks || []).map(b => {
+        const copy = JSON.parse(JSON.stringify(b));
+        copy.id = `blk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        if (copy.type === 'section' && Array.isArray(copy.children)) {
+            copy.children = cloneBlocksWithFreshIds(copy.children);
+        }
+        return copy;
+    });
+}
+
+function findBlockNode(blocks, targetId, parentList = null) {
+    const list = parentList || blocks;
+    for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        if (b.id === targetId) {
+            return { block: b, list, index: i };
+        }
+        if (b.type === 'section' && Array.isArray(b.children)) {
+            const found = findBlockNode(blocks, targetId, b.children);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+function removeBlockRecursive(blocks, targetId) {
+    return blocks.filter(b => {
+        if (b.id === targetId) return false;
+        if (b.type === 'section' && Array.isArray(b.children)) {
+            b.children = removeBlockRecursive(b.children, targetId);
+        }
+        return true;
+    });
+}
+
+function containsBlockId(node, targetId) {
+    if (!node) return false;
+    if (node.id === targetId) return true;
+    if (node.type === 'section' && Array.isArray(node.children)) {
+        return node.children.some(c => containsBlockId(c, targetId));
+    }
+    return false;
+}
+
+function extractVariablesFromBlocks(blocks, foundSet = new Set()) {
+    const regex = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
+    const scanText = txt => {
+        const s = String(txt || '');
+        let m;
+        while ((m = regex.exec(s)) !== null) {
+            foundSet.add(m[1]);
+        }
+    };
+
+    (blocks || []).forEach(b => {
+        if (['heading', 'text', 'callout', 'list'].includes(b.type)) {
+            scanText(b.text || b.itemsText);
+        } else if (b.type === 'button') {
+            scanText(b.label);
+        } else if (b.type === 'product-card') {
+            scanText(b.title);
+            scanText(b.benefit);
+            scanText(b.buttonLabel);
+        } else if (b.type === 'testimonial') {
+            scanText(b.quote);
+            scanText(b.author);
+        } else if (b.type === 'footer-brand') {
+            scanText(b.legalText);
+        } else if (b.type === 'section' && Array.isArray(b.children)) {
+            extractVariablesFromBlocks(b.children, foundSet);
+        }
+    });
+    return Array.from(foundSet);
+}
+
+function getSampleVariables() {
+    try {
+        return JSON.parse(localStorage.getItem(CANVAS_EXT_CONFIG.sampleVarsStorageKey) || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+
+function saveSampleVariables(data) {
+    localStorage.setItem(CANVAS_EXT_CONFIG.sampleVarsStorageKey, JSON.stringify(data || {}));
+}
+
+function renderPreview(html, sampleData) {
+    const data = sampleData || {};
+    return String(html || '').replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (match, key) => {
+        const val = data[key];
+        return val !== undefined && String(val).trim() !== '' ? escapeHtmlBasic(val) : match;
+    });
+}
+
+function checkMissingSampleVariablesWarning() {
+    const vars = extractVariablesFromBlocks(APP_STATE.builder.blocks);
+    if (!vars.length) return [];
+    const samples = getSampleVariables();
+    return vars.filter(v => !samples[v] || !String(samples[v]).trim());
+}
+
+function openTemplatesModalButtonClick() {
+    showDialog('PLANTILLAS BASE RÁPIDAS', async (body, close) => {
+        const renderList = async () => {
+            const templates = await loadStoredTemplates();
+            body.innerHTML = '';
+
+            const topActions = document.createElement('div');
+            topActions.className = 'action-row';
+            topActions.style.marginBottom = '0.85rem';
+
+            const saveCurrentBtn = document.createElement('button');
+            saveCurrentBtn.type = 'button';
+            saveCurrentBtn.className = 'btn-gold btn-sm';
+            saveCurrentBtn.innerHTML = '<i class="fa-solid fa-plus"></i><span>Guardar campaña actual como plantilla</span>';
+            saveCurrentBtn.addEventListener('click', () => {
+                const name = prompt('Nombre de la nueva plantilla:', document.getElementById('campaignTitleInput').value || 'Mi Plantilla');
+                if (!name || !name.trim()) return;
+                const serialized = buildHtmlFromBlocks();
+                loadBlocksFromHtml(serialized);
+                const newTpl = {
+                    id: `tpl_${Date.now()}`,
+                    name: name.trim(),
+                    company: document.getElementById('campaignCompanyInput').value || 'grupo6',
+                    blocks: cloneBlocksWithFreshIds(APP_STATE.builder.blocks)
+                };
+                templates.push(newTpl);
+                saveStoredTemplates(templates);
+                renderList();
+                notifyStatus('Plantilla guardada');
+            });
+
+            const restoreBtn = document.createElement('button');
+            restoreBtn.type = 'button';
+            restoreBtn.className = 'btn-teal btn-sm';
+            restoreBtn.innerHTML = '<i class="fa-solid fa-rotate-left"></i><span>Restaurar defaults</span>';
+            restoreBtn.addEventListener('click', async () => {
+                DEFAULT_TEMPLATES_CACHE = [];
+                const defaults = await fetchDefaultTemplates();
+                saveStoredTemplates(defaults);
+                renderList();
+                notifyStatus('Plantillas por defecto restauradas');
+            });
+
+            topActions.appendChild(saveCurrentBtn);
+            topActions.appendChild(restoreBtn);
+            body.appendChild(topActions);
+
+            const grid = document.createElement('div');
+            grid.className = 'grid-cards';
+
+            templates.forEach((tpl, idx) => {
+                const card = document.createElement('div');
+                card.className = 'rich-tile';
+                card.style.setProperty('--accent-color', tpl.company === 'solark' ? '#ffce03' : '#9cd900');
+
+                const title = document.createElement('div');
+                title.className = 'rich-tile-title';
+                title.textContent = tpl.name;
+
+                const meta = document.createElement('div');
+                meta.className = 'rich-tile-meta';
+                meta.textContent = `${(tpl.blocks || []).length} bloques · ${tpl.company === 'solark' ? 'SolarK' : 'Grupo6'}`;
+
+                const footer = document.createElement('div');
+                footer.className = 'rich-tile-footer';
+
+                const useBtn = document.createElement('button');
+                useBtn.type = 'button';
+                useBtn.className = 'btn-gold btn-sm';
+                useBtn.textContent = 'Cargar';
+                useBtn.addEventListener('click', () => {
+                    const cloned = cloneBlocksWithFreshIds(tpl.blocks || []);
+                    APP_STATE.builder.blocks = cloned;
+                    APP_STATE.builder.selectedBlockId = cloned[0] ? cloned[0].id : null;
+                    if (tpl.company) setSelectedCompany(tpl.company);
+                    const html = buildHtmlFromBlocks();
+                    loadBlocksFromHtml(html);
+                    close();
+                    notifyStatus(`Plantilla "${tpl.name}" cargada`);
+                });
+
+                const actions = document.createElement('div');
+                actions.className = 'rich-tile-actions';
+
+                const renameBtn = document.createElement('button');
+                renameBtn.type = 'button';
+                renameBtn.className = 'btn-danger-sm';
+                renameBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+                renameBtn.addEventListener('click', () => {
+                    const nextName = prompt('Nuevo nombre:', tpl.name);
+                    if (!nextName || !nextName.trim()) return;
+                    templates[idx].name = nextName.trim();
+                    saveStoredTemplates(templates);
+                    renderList();
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn-danger-sm';
+                delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+                delBtn.addEventListener('click', () => {
+                    templates.splice(idx, 1);
+                    saveStoredTemplates(templates);
+                    renderList();
+                });
+
+                actions.appendChild(renameBtn);
+                actions.appendChild(delBtn);
+                footer.appendChild(useBtn);
+                footer.appendChild(actions);
+
+                card.appendChild(title);
+                card.appendChild(meta);
+                card.appendChild(footer);
+                grid.appendChild(card);
+            });
+
+            body.appendChild(grid);
+        };
+        await renderList();
+    });
+}
+
+function openVariablesPreviewModalButtonClick() {
+    showDialog('VISTA PREVIA CON VARIABLES DINÁMICAS', body => {
+        const detected = extractVariablesFromBlocks(APP_STATE.builder.blocks);
+        const samples = getSampleVariables();
+
+        const formWrap = document.createElement('div');
+        formWrap.style.marginBottom = '0.85rem';
+
+        if (!detected.length) {
+            const emptyMsg = document.createElement('p');
+            emptyMsg.className = 'muted-copy';
+            emptyMsg.textContent = 'No se detectaron placeholders como {{nombre}}, {{empresa}} o {{email}} en los bloques actuales.';
+            formWrap.appendChild(emptyMsg);
+        } else {
+            const grid = document.createElement('div');
+            grid.className = 'grid-cards';
+            detected.forEach(varName => {
+                const field = document.createElement('div');
+                field.className = 'field-group';
+                const lbl = document.createElement('label');
+                lbl.textContent = `{{${varName}}}`;
+                const inp = document.createElement('input');
+                inp.type = 'text';
+                inp.className = 'grid-input';
+                inp.value = samples[varName] || '';
+                inp.placeholder = `Valor de ejemplo para ${varName}`;
+                inp.addEventListener('input', () => {
+                    samples[varName] = inp.value;
+                    saveSampleVariables(samples);
+                    previewBox.innerHTML = renderPreview(buildHtmlFromBlocks(), samples);
+                });
+                field.appendChild(lbl);
+                field.appendChild(inp);
+                grid.appendChild(field);
+            });
+            formWrap.appendChild(grid);
+        }
+
+        const previewBox = document.createElement('div');
+        previewBox.style.cssText = 'background:#ffffff;color:#111827;padding:1rem;border-radius:8px;border:1px solid #d1d5db;';
+        previewBox.innerHTML = renderPreview(buildHtmlFromBlocks(), samples);
+
+        body.appendChild(formWrap);
+        body.appendChild(previewBox);
+    });
+}
+
+function injectToolbarAndPaletteExtensions() {
+    const topBar = document.querySelector('.canvas-top-bar .action-row');
+    if (topBar && !document.getElementById('openTemplatesModalBtn')) {
+        const tplBtn = document.createElement('button');
+        tplBtn.type = 'button';
+        tplBtn.id = 'openTemplatesModalBtn';
+        tplBtn.className = 'btn-teal btn-sm';
+        tplBtn.innerHTML = '<i class="fa-solid fa-layer-group"></i><span>Plantillas</span>';
+        tplBtn.addEventListener('click', openTemplatesModalButtonClick);
+
+        const prevBtn = document.createElement('button');
+        prevBtn.type = 'button';
+        prevBtn.id = 'openVarsPreviewModalBtn';
+        prevBtn.className = 'btn-teal btn-sm';
+        prevBtn.innerHTML = '<i class="fa-solid fa-eye"></i><span>Vista previa</span>';
+        prevBtn.addEventListener('click', openVariablesPreviewModalButtonClick);
+
+        topBar.prepend(prevBtn);
+        topBar.prepend(tplBtn);
+    }
+
+    const palette = document.querySelector('.palette-list');
+    if (palette) {
+        PALETTE_ITEMS_EXTRA.forEach(item => {
+            if (palette.querySelector(`[data-block-type="${item.type}"]`)) return;
+            const div = document.createElement('div');
+            div.className = 'palette-item';
+            div.draggable = true;
+            div.dataset.blockType = item.type;
+            div.innerHTML = `<i class="fa-solid ${item.icon}"></i><span>${item.label}</span>`;
+            palette.appendChild(div);
+        });
+    }
+}
+
+function loadButtonPresets() {
+    try {
+        const raw = localStorage.getItem(CANVAS_CONFIG.buttonPresetsStorageKey);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length >= DEFAULT_BUTTON_PRESETS.length) return parsed;
+        }
+    } catch (e) {
+        return DEFAULT_BUTTON_PRESETS.slice();
+    }
+    return DEFAULT_BUTTON_PRESETS.slice();
+}
+
+function setSelectedCompany(companyKey) {
+    const normalized = getCompanyMeta(companyKey) === COMPANY_META.solark ? 'solark' : 'grupo6';
+    const input = document.getElementById('campaignCompanyInput');
+    if (input) input.value = normalized;
+    document.querySelectorAll('.company-choice-btn').forEach(btn => {
+        btn.classList.toggle('is-selected', btn.dataset.company === normalized);
+    });
+}
+
+function escapeHtmlBasic(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
+function formatBoldBeforeColon(lineText) {
+    const raw = String(lineText || '');
+    const colonIdx = raw.indexOf(':');
+    if (colonIdx <= 0) {
+        return escapeHtmlBasic(raw);
+    }
+    const prefix = escapeHtmlBasic(raw.slice(0, colonIdx + 1));
+    const rest = escapeHtmlBasic(raw.slice(colonIdx + 1));
+    return `<strong>${prefix}</strong>${rest}`;
+}
+
+function getSelectedRangeWithin(containerEl) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    if (!containerEl.contains(range.commonAncestorContainer)) return null;
+    return range.cloneRange();
+}
+
+function applyStyleSpanToRange(range, styleProp, styleVal) {
+    if (!range) return;
+    const span = document.createElement('span');
+    span.style[styleProp] = styleVal;
+    const extracted = range.extractContents();
+    span.appendChild(extracted);
+    range.insertNode(span);
+    const sel = window.getSelection();
+    if (sel) {
+        sel.removeAllRanges();
+        const nextRange = document.createRange();
+        nextRange.selectNodeContents(span);
+        sel.addRange(nextRange);
+    }
+}
+
+function triggerImagePickerForBlock(block) {
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = 'image/*,.gif,.svg';
+    picker.style.display = 'none';
+    picker.addEventListener('change', () => {
+        const file = picker.files && picker.files[0];
+        if (file) uploadImageToWix(file, block);
+        picker.remove();
+    });
+    document.body.appendChild(picker);
+    picker.click();
+}
+
+function getFullBorderStyle(block, fallbackColor) {
+    const bw = block.borderWidth !== undefined ? Number(block.borderWidth) : 1;
+    if (!bw || bw <= 0) return 'border:none;';
+    const bc = block.borderColor || block.accentColor || fallbackColor || 'rgba(148,163,184,0.25)';
+    return `border:${bw}px solid ${bc};`;
+}
+
+function getCardSurfaceStyle(block) {
+    const surface = block.surfaceColor || '#0a0f16';
+    const grad = block.gradientCss;
+    if (grad && grad !== 'none') {
+        return `background-color:${surface};background-image:${grad};`;
+    }
+    return `background-color:${surface};background-image:none;`;
+}
+
+function normalizeSectionChildren(sectionBlock) {
+    if (!Array.isArray(sectionBlock.children)) sectionBlock.children = [];
+    const count = sectionBlock.children.length;
+    if (count === 0) {
+        sectionBlock.childRatios = [];
+        return;
+    }
+    if (!Array.isArray(sectionBlock.childRatios) || sectionBlock.childRatios.length !== count) {
+        sectionBlock.childRatios = Array.from({ length: count }, () => 1 / count);
+        return;
+    }
+    const clean = sectionBlock.childRatios.map(v => Math.max(0.05, Number(v) || (1 / count)));
+    const total = clean.reduce((a, b) => a + b, 0);
+    sectionBlock.childRatios = clean.map(v => v / total);
+}
+
+function getGrid3x3Placement(posKey) {
+    const map = {
+        'top-left': { justifySelf: 'start', alignSelf: 'start', flexX: 'flex-start', flexY: 'flex-start' },
+        'top-center': { justifySelf: 'center', alignSelf: 'start', flexX: 'center', flexY: 'flex-start' },
+        'top-right': { justifySelf: 'end', alignSelf: 'start', flexX: 'flex-end', flexY: 'flex-start' },
+        'center-left': { justifySelf: 'start', alignSelf: 'center', flexX: 'flex-start', flexY: 'center' },
+        'center-center': { justifySelf: 'center', alignSelf: 'center', flexX: 'center', flexY: 'center' },
+        'center-right': { justifySelf: 'end', alignSelf: 'center', flexX: 'flex-end', flexY: 'center' },
+        'bottom-left': { justifySelf: 'start', alignSelf: 'end', flexX: 'flex-start', flexY: 'flex-end' },
+        'bottom-center': { justifySelf: 'center', alignSelf: 'end', flexX: 'center', flexY: 'flex-end' },
+        'bottom-right': { justifySelf: 'end', alignSelf: 'end', flexX: 'flex-end', flexY: 'flex-end' }
+    };
+    return map[posKey] || map['center-center'];
+}
+
+function rebalanceSectionPair(sectionBlock, splitIndex, leftPercent) {
+    normalizeSectionChildren(sectionBlock);
+    const ratios = sectionBlock.childRatios;
+    if (splitIndex < 0 || splitIndex >= ratios.length - 1) return;
+    const pairSum = ratios[splitIndex] + ratios[splitIndex + 1];
+    const clampedLeft = Math.max(0.1, Math.min(pairSum - 0.1, (Number(leftPercent) / 100) * pairSum));
+    ratios[splitIndex] = clampedLeft;
+    ratios[splitIndex + 1] = pairSum - clampedLeft;
+}
+
+function attachSectionRowSplitters(containerEl, sectionBlock, onSplitChange) {
+    const layout = sectionBlock.layout || 'row';
+    if (layout !== 'row') return;
+    normalizeSectionChildren(sectionBlock);
+    const children = sectionBlock.children;
+    if (children.length < 2) return;
+
+    const childEls = Array.from(containerEl.children).filter(el => el.dataset && el.dataset.sectionChild === '1');
+    if (childEls.length !== children.length) return;
+
+    const applyRatiosToDom = () => {
+        const totalGap = (children.length - 1) * (Number(sectionBlock.gap) || 0);
+        childEls.forEach((el, idx) => {
+            const ratio = sectionBlock.childRatios[idx] || (1 / children.length);
+            el.style.flex = `0 0 calc((100% - ${totalGap}px) * ${ratio})`;
+            el.style.width = `calc((100% - ${totalGap}px) * ${ratio})`;
+            el.style.maxWidth = `calc((100% - ${totalGap}px) * ${ratio})`;
+        });
+    };
+
+    applyRatiosToDom();
+
+    for (let i = 0; i < children.length - 1; i++) {
+        const splitter = document.createElement('div');
+        splitter.className = 'section-row-splitter';
+        splitter.draggable = false;
+        splitter.addEventListener('dragstart', ev => ev.preventDefault());
+
+        splitter.addEventListener('pointerdown', ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            splitter.setPointerCapture(ev.pointerId);
+            const rect = containerEl.getBoundingClientRect();
+            const startX = ev.clientX;
+            const pairSum = (sectionBlock.childRatios[i] || 0.5) + (sectionBlock.childRatios[i + 1] || 0.5);
+            const minRatio = 0.12;
+
+            const onMove = moveEv => {
+                if (!rect.width) return;
+                const deltaRatio = (moveEv.clientX - startX) / rect.width;
+                let nextA = (sectionBlock.childRatios[i] || 0.5) + deltaRatio;
+                nextA = Math.max(minRatio, Math.min(pairSum - minRatio, nextA));
+                const nextB = pairSum - nextA;
+                sectionBlock.childRatios[i] = nextA;
+                sectionBlock.childRatios[i + 1] = nextB;
+                applyRatiosToDom();
+            };
+
+            const onUp = () => {
+                splitter.removeEventListener('pointermove', onMove);
+                splitter.removeEventListener('pointerup', onUp);
+                splitter.removeEventListener('pointercancel', onUp);
+                if (typeof onSplitChange === 'function') onSplitChange();
+            };
+
+            splitter.addEventListener('pointermove', onMove);
+            splitter.addEventListener('pointerup', onUp);
+            splitter.addEventListener('pointercancel', onUp);
+        });
+
+        childEls[i].insertAdjacentElement('afterend', splitter);
+    }
+}
+
+function createDefaultBlock(type) {
+    const id = `blk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    if (type === 'heading') {
+        return {
+            id,
+            type,
+            text: 'Título de la Campaña',
+            color: '#111827',
+            align: 'left',
+            size: 28,
+            fontFamily: 'Arial, Helvetica, sans-serif',
+            bold: true,
+            italic: false,
+            underline: false
+        };
+    }
+    if (type === 'text') {
+        return {
+            id,
+            type,
+            text: 'Escribe aquí el contenido del correo para tus suscriptores.',
+            color: '#374151',
+            align: 'left',
+            size: 15,
+            fontFamily: 'Arial, Helvetica, sans-serif',
+            bold: false,
+            italic: false,
+            underline: false
+        };
+    }
+    if (type === 'image') {
+        return {
+            id,
+            type,
+            src: '',
+            linkUrl: '',
+            alt: 'Imagen',
+            widthPercent: 80,
+            cropTop: 0,
+            cropRight: 0,
+            cropBottom: 0,
+            cropLeft: 0,
+            align: 'center'
+        };
+    }
+    if (type === 'button') {
+        const firstPreset = APP_STATE.buttonPresets[0] || DEFAULT_BUTTON_PRESETS[0];
+        return {
+            id,
+            type,
+            label: 'Ver más',
+            url: 'https://solark.mx',
+            bgColor: firstPreset.bgColor,
+            gradientCss: firstPreset.gradientCss || 'none',
+            textColor: firstPreset.textColor,
+            radius: firstPreset.radius,
+            borderWidth: firstPreset.borderWidth,
+            borderColor: firstPreset.borderColor,
+            widthPx: 0,
+            heightPx: 0,
+            fontSize: 15,
+            align: 'center'
+        };
+    }
+    if (type === 'spacer') {
+        return { id, type: 'spacer', height: 24 };
+    }
+    if (type === 'badge') {
+        return {
+            id,
+            type,
+            text: 'NOVEDAD',
+            bgColor: '#059669',
+            textColor: '#ffffff',
+            size: 12,
+            align: 'left'
+        };
+    }
+    if (type === 'callout') {
+        return {
+            id,
+            type,
+            text: 'Dato importante o promoción destacada para tu lista.',
+            bgColor: '#f0fdf4',
+            textColor: '#111827',
+            accentColor: '#059669',
+            size: 14
+        };
+    }
+    if (type === 'list') {
+        return {
+            id,
+            type,
+            itemsText: 'Elementos: caja, circulo\nBeneficio: ahorro energético\nPaso: agenda tu visita',
+            color: '#1f2937',
+            size: 14,
+            bulletStyle: 'disc',
+            boldBeforeColon: true
+        };
+    }
+    if (type === 'product-card') {
+        return {
+            id,
+            type,
+            image: '',
+            title: 'Producto o Solución Destacada',
+            price: '$12,900 MXN',
+            benefit: 'Instalación incluida y monitoreo inteligente 24/7.',
+            buttonLabel: 'Solicitar cotización',
+            buttonUrl: 'https://solark.mx',
+            accentColor: '#34d399',
+            surfaceColor: '#0a0f16',
+            gradientCss: 'none',
+            textColor: '#e8eef5',
+            mutedColor: '#8a99ab',
+            borderWidth: 1,
+            borderColor: '#10b981',
+            radius: 10,
+            paddingPx: 18,
+            titleSizePx: 17,
+            bodySizePx: 14
+        };
+    }
+    if (type === 'comparison') {
+        return {
+            id,
+            type,
+            title: 'Comparativa de Planes',
+            columns: ['Plan Básico', 'Plan Pro'],
+            rows: [
+                { label: 'Capacidad', a: 'Estándar', b: 'Ilimitada' },
+                { label: 'Soporte', a: 'Horario hábil', b: 'Prioritario 24/7' }
+            ]
+        };
+    }
+    if (type === 'testimonial') {
+        return {
+            id,
+            type,
+            quote: 'Excelente servicio y resultados medibles desde el primer mes.',
+            author: 'Carlos Mendoza',
+            role: 'Director de Operaciones',
+            avatarUrl: '',
+            accentColor: '#38bdf8',
+            surfaceColor: '#0a0f16',
+            gradientCss: 'none',
+            textColor: '#e8eef5',
+            mutedColor: '#8a99ab',
+            borderWidth: 1,
+            borderColor: '#38bdf8',
+            radius: 10,
+            paddingPx: 18,
+            quoteSizePx: 14,
+            avatarSizePx: 42
+        };
+    }
+    if (type === 'footer-brand') {
+        const company = document.getElementById('campaignCompanyInput')?.value || 'solark';
+        return {
+            id,
+            type,
+            company,
+            legalText: 'Recibes este mensaje porque estás suscrito a nuestras comunicaciones.',
+            links: [
+                { label: 'Sitio Web', url: company === 'solark' ? 'https://solark.mx' : 'https://constructorag6.com' },
+                { label: 'Contacto', url: company === 'solark' ? 'https://solark.mx' : 'https://constructorag6.com' }
+            ],
+            address: 'Baja California, México',
+            accentColor: '#34d399',
+            surfaceColor: '#05080c',
+            gradientCss: 'none',
+            textColor: '#e8eef5',
+            mutedColor: '#8a99ab',
+            borderWidth: 1,
+            borderColor: '#10b981',
+            radius: 10,
+            paddingPx: 18,
+            bodySizePx: 11
+        };
+    }
+    if (type === 'section') {
+        return {
+            id,
+            type: 'section',
+            widthPercent: 100,
+            layout: 'column',
+            gap: 12,
+            children: [],
+            childRatios: []
+        };
+    }
+    return { id, type: 'divider', color: '#d1d5db' };
+}
+
+function sanitizeImageSrc(src) {
+    const clean = String(src || '').trim();
+    if (!clean) return '';
+    if (clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('data:image/')) {
+        return clean;
+    }
+    const wixMatch = clean.match(/^wix:image:\/\/v1\/([^/]+)\//);
+    if (wixMatch && wixMatch[1]) {
+        return `https://static.wixstatic.com/media/${wixMatch[1]}`;
+    }
+    return '';
+}
+
+function buildTextStyle(block, defaultWeight = 'normal') {
+    const ff = block.fontFamily || 'Arial, Helvetica, sans-serif';
+    const fw = block.bold === undefined ? defaultWeight : (block.bold ? '700' : '400');
+    const fs = block.italic ? 'italic' : 'normal';
+    const td = block.underline ? 'underline' : 'none';
+    return `font-family:${ff};font-weight:${fw};font-style:${fs};text-decoration:${td};`;
+}
+
+function normalizeSectionRatios(sectionBlock) {
+    if (!Array.isArray(sectionBlock.children)) sectionBlock.children = [];
+    const count = sectionBlock.children.length;
+    if (count === 0) {
+        sectionBlock.childRatios = [];
+        return;
+    }
+    if (!Array.isArray(sectionBlock.childRatios) || sectionBlock.childRatios.length !== count) {
+        sectionBlock.childRatios = Array.from({ length: count }, () => 1 / count);
+        return;
+    }
+    const clean = sectionBlock.childRatios.map(v => Math.max(0.05, Number(v) || (1 / count)));
+    const sum = clean.reduce((a, b) => a + b, 0);
+    sectionBlock.childRatios = clean.map(v => v / sum);
+}
+
+function setLeadingChildPercent(sectionBlock, targetIndex, targetPercent) {
+    normalizeSectionRatios(sectionBlock);
+    const ratios = sectionBlock.childRatios;
+    const count = ratios.length;
+    if (count < 2 || targetIndex < 0 || targetIndex >= count - 1) return;
+
+    const minEach = 0.08;
+    const maxLead = 1 - minEach * (count - 1);
+    const leadRatio = Math.max(minEach, Math.min(maxLead, (Number(targetPercent) || 50) / 100));
+    ratios[targetIndex] = leadRatio;
+
+    const otherIndices = [];
+    let otherSum = 0;
+    for (let i = 0; i < count; i++) {
+        if (i !== targetIndex) {
+            otherIndices.push(i);
+            otherSum += ratios[i];
+        }
+    }
+
+    const remaining = 1 - leadRatio;
+    if (otherSum > 0) {
+        otherIndices.forEach(i => {
+            ratios[i] = (ratios[i] / otherSum) * remaining;
+        });
+    } else {
+        const equalShare = remaining / otherIndices.length;
+        otherIndices.forEach(i => {
+            ratios[i] = equalShare;
+        });
+    }
+}
+
+function attachSectionDividers(containerEl, sectionBlock, onCommit) {
+    const layout = sectionBlock.layout || 'column';
+    if (layout !== 'row' && layout !== 'column') return;
+    normalizeSectionRatios(sectionBlock);
+    const children = sectionBlock.children;
+    if (children.length < 2) return;
+
+    const childWrappers = Array.from(containerEl.children).filter(
+        el => el.dataset && el.dataset.sectionSlot === '1'
+    );
+    if (childWrappers.length !== children.length) return;
+
+    const isRow = layout === 'row';
+    const gap = Math.max(0, Number(sectionBlock.gap) || 12);
+    const dividerSize = 8;
+    const totalDividersSize = (children.length - 1) * dividerSize;
+    const totalGap = (children.length - 1) * gap;
+
+    const applySizes = () => {
+        childWrappers.forEach((slotEl, idx) => {
+            const ratio = sectionBlock.childRatios[idx] || (1 / children.length);
+            if (isRow) {
+                const expr = `calc((100% - ${totalGap + totalDividersSize}px) * ${ratio})`;
+                slotEl.style.flex = `0 0 ${expr}`;
+                slotEl.style.width = expr;
+                slotEl.style.maxWidth = expr;
+                slotEl.style.height = '';
+            } else {
+                const expr = `calc((100% - ${totalGap + totalDividersSize}px) * ${ratio})`;
+                slotEl.style.flex = `0 0 ${expr}`;
+                slotEl.style.height = expr;
+                slotEl.style.width = '100%';
+            }
+        });
+    };
+
+    applySizes();
+
+    for (let i = 0; i < children.length - 1; i++) {
+        const line = document.createElement('div');
+        line.className = isRow ? 'section-divider-v' : 'section-divider-h';
+        line.draggable = false;
+        line.addEventListener('dragstart', ev => ev.preventDefault());
+
+        line.addEventListener('pointerdown', ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            line.setPointerCapture(ev.pointerId);
+
+            const rect = containerEl.getBoundingClientRect();
+            const totalAxis = isRow ? rect.width : rect.height;
+            if (!totalAxis) return;
+
+            const startCoord = isRow ? ev.clientX : ev.clientY;
+            const startRatio = sectionBlock.childRatios[i] || (1 / children.length);
+
+            const onMove = moveEv => {
+                const curCoord = isRow ? moveEv.clientX : moveEv.clientY;
+                const deltaRatio = (curCoord - startCoord) / totalAxis;
+                const nextPct = (startRatio + deltaRatio) * 100;
+                setLeadingChildPercent(sectionBlock, i, nextPct);
+                applySizes();
+            };
+
+            const onUp = () => {
+                line.removeEventListener('pointermove', onMove);
+                line.removeEventListener('pointerup', onUp);
+                line.removeEventListener('pointercancel', onUp);
+                if (typeof onCommit === 'function') onCommit();
+            };
+
+            line.addEventListener('pointermove', onMove);
+            line.addEventListener('pointerup', onUp);
+            line.addEventListener('pointercancel', onUp);
+        });
+
+        childWrappers[i].insertAdjacentElement('afterend', line);
+    }
+}
+
+function renderBlockHtml(block) {
+    if (block.type === 'heading') {
+        return `<h2 style="margin:0;color:${block.color};text-align:${block.align};font-size:${block.size}px;${buildTextStyle(block, '700')}">${block.text}</h2>`;
+    }
+    if (block.type === 'text') {
+        return `<p style="margin:0;color:${block.color};text-align:${block.align};font-size:${block.size}px;line-height:1.6;${buildTextStyle(block, '400')}">${block.text}</p>`;
+    }
+    if (block.type === 'image') {
+        const clip = `inset(${block.cropTop}% ${block.cropRight}% ${block.cropBottom}% ${block.cropLeft}%)`;
+        const src = sanitizeImageSrc(block.src);
+        if (!src) {
+            return `<div style="text-align:${block.align};"><div class="image-empty-slot" style="width:${block.widthPercent}%;max-width:100%;display:inline-block;">Haz clic para subir imagen o GIF</div></div>`;
+        }
+        const imgTag = `<img src="${src}" alt="${block.alt}" draggable="false" style="width:${block.widthPercent}%;max-width:100%;height:auto;clip-path:${clip};display:inline-block;">`;
+        const wrappedImg = block.linkUrl
+            ? `<a href="${block.linkUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;text-decoration:none;">${imgTag}</a>`
+            : imgTag;
+        return `<div style="text-align:${block.align};">${wrappedImg}</div>`;
+    }
+    if (block.type === 'button') {
+        const r = block.radius !== undefined ? block.radius : 4;
+        const bw = block.borderWidth !== undefined ? block.borderWidth : 0;
+        const bc = block.borderColor || block.bgColor;
+        const fs = block.fontSize || 15;
+        const bgStyle = getButtonBackgroundStyle(block);
+        const wStyle = Number(block.widthPx) > 0
+            ? `width:${Number(block.widthPx)}px;box-sizing:border-box;text-align:center;`
+            : '';
+        const hStyle = Number(block.heightPx) > 0
+            ? `height:${Number(block.heightPx)}px;line-height:${Number(block.heightPx)}px;padding-top:0;padding-bottom:0;`
+            : 'padding:10px 22px;';
+        return `<div style="text-align:${block.align || 'center'};"><a href="${block.url}" target="_blank" rel="noopener noreferrer" style="display:inline-block;${hStyle}${wStyle}${bgStyle}color:${block.textColor};border:${bw}px solid ${bc};border-radius:${r}px;text-decoration:none;font-weight:700;font-size:${fs}px;font-family:Arial,Helvetica,sans-serif;">${block.label}</a></div>`;
+    }
+    if (block.type === 'spacer') {
+        const h = block.height || 24;
+        return `<div style="height:${h}px;line-height:${h}px;font-size:1px;">&nbsp;</div>`;
+    }
+    if (block.type === 'badge') {
+        return `<div style="text-align:${block.align || 'left'};"><span class="gmail-badge-preview" style="background:${block.bgColor || '#059669'};color:${block.textColor || '#ffffff'};font-size:${block.size || 12}px;padding:4px 10px;border-radius:4px;font-family:Arial,Helvetica,sans-serif;">${block.text || 'ETIQUETA'}</span></div>`;
+    }
+    if (block.type === 'callout') {
+        return `<div class="gmail-callout-preview" style="background:${block.bgColor || '#f0fdf4'};color:${block.textColor || '#111827'};border-color:${block.accentColor || '#059669'};font-size:${block.size || 14}px;font-family:Arial,Helvetica,sans-serif;">${block.text || ''}</div>`;
+    }
+    if (block.type === 'list') {
+        const styleDef = LIST_BULLET_STYLES.find(s => s.id === block.bulletStyle) || LIST_BULLET_STYLES[0];
+        const lines = String(block.itemsText || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        const isOrdered = styleDef.id === 'decimal';
+        const tag = isOrdered ? 'ol' : 'ul';
+        const hasCustomSymbol = !isOrdered && styleDef.listStyleType === 'none';
+        const listStyleType = hasCustomSymbol ? 'none' : styleDef.listStyleType;
+        const lis = lines.map(item => {
+            const formatted = block.boldBeforeColon ? formatBoldBeforeColon(item) : escapeHtmlBasic(item);
+            const prefix = hasCustomSymbol
+                ? `<span style="margin-right:6px;font-weight:700;">${styleDef.symbol}</span>`
+                : '';
+            return `<li>${prefix}${formatted}</li>`;
+        }).join('');
+        return `<${tag} class="gmail-list-preview" style="list-style-type:${listStyleType};color:${block.color || '#1f2937'};font-size:${block.size || 14}px;font-family:Arial,Helvetica,sans-serif;">${lis}</${tag}>`;
+    }
+    if (block.type === 'product-card') {
+        const accent = block.accentColor || '#34d399';
+        const textCol = block.textColor || '#e8eef5';
+        const mutedCol = block.mutedColor || '#8a99ab';
+        const radius = block.radius !== undefined ? block.radius : 10;
+        const pad = block.paddingPx !== undefined ? block.paddingPx : 18;
+        const titleSize = block.titleSizePx || 17;
+        const bodySize = block.bodySizePx || 14;
+        const borderCss = getFullBorderStyle(block, accent);
+        const surfaceCss = getCardSurfaceStyle(block);
+        const imgSrc = sanitizeImageSrc(block.image);
+        const imgHtml = imgSrc ? `<img class="gpc-img" src="${imgSrc}" alt="${escapeHtmlBasic(block.title)}" draggable="false" style="width:100%;max-height:220px;object-fit:cover;display:block;border-radius:6px;margin-bottom:14px;">` : '';
+        return `<div class="gmail-product-card" style="${surfaceCss}${borderCss}border-radius:${radius}px;padding:${pad}px;color:${textCol};font-family:Arial,Helvetica,sans-serif;">${imgHtml}<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px;"><div class="gpc-title" style="font-size:${titleSize}px;font-weight:700;color:${textCol};">${block.title || ''}</div><div class="gpc-price" style="font-size:${titleSize - 1}px;font-weight:700;color:${accent};white-space:nowrap;">${block.price || ''}</div></div><div class="gpc-benefit" style="font-size:${bodySize}px;color:${mutedCol};line-height:1.55;margin-bottom:16px;">${block.benefit || ''}</div><a class="gpc-btn" href="${block.buttonUrl || '#'}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:10px 18px;background:${accent};color:#04120e;font-weight:700;font-size:${Math.max(12, bodySize - 1)}px;text-decoration:none;border-radius:6px;">${block.buttonLabel || 'Ver más'}</a></div>`;
+    }
+    if (block.type === 'comparison') {
+        const cols = Array.isArray(block.columns) ? block.columns : ['Opción A', 'Opción B'];
+        const rows = Array.isArray(block.rows) ? block.rows : [];
+        const rowsHtml = rows.map(r => `<tr><td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;font-weight:600;color:#111827;">${r.label || ''}</td><td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;color:#374151;">${r.a || ''}</td><td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;color:#374151;">${r.b || ''}</td></tr>`).join('');
+        return `<div class="gmail-comparison" style="font-family:Arial,Helvetica,sans-serif;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#ffffff;"><div class="gc-title" style="padding:10px 12px;background:#111827;color:#ffffff;font-weight:700;font-size:15px;">${block.title || ''}</div><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr style="background:#f3f4f6;"><th style="padding:8px 10px;text-align:left;color:#374151;">Característica</th><th class="gc-col-a" style="padding:8px 10px;text-align:left;color:#111827;">${cols[0] || ''}</th><th class="gc-col-b" style="padding:8px 10px;text-align:left;color:#111827;">${cols[1] || ''}</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+    }
+    if (block.type === 'testimonial') {
+        const accent = block.accentColor || '#38bdf8';
+        const textCol = block.textColor || '#e8eef5';
+        const mutedCol = block.mutedColor || '#8a99ab';
+        const radius = block.radius !== undefined ? block.radius : 10;
+        const pad = block.paddingPx !== undefined ? block.paddingPx : 18;
+        const quoteSize = block.quoteSizePx || 14;
+        const avatarSize = block.avatarSizePx || 42;
+        const borderCss = getFullBorderStyle(block, accent);
+        const surfaceCss = getCardSurfaceStyle(block);
+        const avSrc = sanitizeImageSrc(block.avatarUrl);
+        const avHtml = avSrc ? `<img class="gt-avatar" src="${avSrc}" alt="${escapeHtmlBasic(block.author)}" draggable="false" style="width:${avatarSize}px;height:${avatarSize}px;border-radius:50%;object-fit:cover;border:1px solid ${accent};flex-shrink:0;">` : '';
+        return `<div class="gmail-testimonial" style="${surfaceCss}${borderCss}border-radius:${radius}px;padding:${pad}px;color:${textCol};font-family:Arial,Helvetica,sans-serif;"><div class="gt-quote" style="font-style:italic;color:${textCol};font-size:${quoteSize}px;line-height:1.6;margin-bottom:14px;">"${block.quote || ''}"</div><div style="display:flex;align-items:center;gap:12px;">${avHtml}<div><div class="gt-author" style="font-weight:700;font-size:${Math.max(12, quoteSize - 1)}px;color:${accent};">${block.author || ''}</div><div class="gt-role" style="font-size:${Math.max(11, quoteSize - 2)}px;color:${mutedCol};">${block.role || ''}</div></div></div></div>`;
+    }
+    if (block.type === 'footer-brand') {
+        const meta = getCompanyMeta(block.company);
+        const accent = block.accentColor || meta.color || '#34d399';
+        const textCol = block.textColor || '#e8eef5';
+        const mutedCol = block.mutedColor || '#8a99ab';
+        const radius = block.radius !== undefined ? block.radius : 10;
+        const pad = block.paddingPx !== undefined ? block.paddingPx : 18;
+        const bodySize = block.bodySizePx || 11;
+        const borderCss = getFullBorderStyle(block, accent);
+        const surfaceCss = getCardSurfaceStyle(block);
+        const linksHtml = (block.links || []).map(l => `<a href="${l.url || '#'}" target="_blank" rel="noopener noreferrer" style="color:${accent};text-decoration:none;font-weight:600;margin:0 10px;font-size:${bodySize + 1}px;">${l.label || ''}</a>`).join('');
+        return `<div class="gmail-footer-brand" data-company="${block.company || 'solark'}" style="${surfaceCss}${borderCss}border-radius:${radius}px;padding:${pad}px;color:${textCol};text-align:center;font-family:Arial,Helvetica,sans-serif;"><div style="font-weight:700;color:${accent};font-size:${bodySize + 3}px;margin-bottom:8px;">${meta.label}</div><div class="gfb-links" style="margin-bottom:10px;">${linksHtml}</div><div class="gfb-legal" style="font-size:${bodySize}px;color:${mutedCol};line-height:1.5;margin-bottom:4px;">${block.legalText || ''}</div><div class="gfb-address" style="font-size:${bodySize}px;color:${mutedCol};">${block.address || ''}</div></div>`;
+    }
+    if (block.type === 'section') {
+        normalizeSectionRatios(block);
+        const w = Math.max(10, Math.min(100, Number(block.widthPercent) || 100));
+        const gap = Math.max(0, Number(block.gap) || 12);
+        const layout = block.layout || 'column';
+        const children = block.children || [];
+        const count = children.length;
+        const totalGap = Math.max(0, count - 1) * gap;
+        const dividerSize = count >= 2 ? (count - 1) * 8 : 0;
+
+        const childrenHtml = children.map((child, idx) => {
+            const pos = getGrid3x3Placement(child.selfAlign);
+            const innerHtml = renderBlockHtml(child);
+            const ratio = block.childRatios[idx] || (1 / Math.max(1, count));
+
+            if (layout === 'row') {
+                const expr = count > 1
+                    ? `calc((100% - ${totalGap + dividerSize}px) * ${ratio})`
+                    : '100%';
+                return `<div data-section-slot="1" style="flex:0 0 ${expr};width:${expr};max-width:${expr};min-width:0;box-sizing:border-box;display:flex;justify-content:${pos.flexX};align-items:${pos.flexY};">${innerHtml}</div>`;
+            }
+            if (layout === 'column') {
+                const expr = count > 1
+                    ? `calc((100% - ${totalGap + dividerSize}px) * ${ratio})`
+                    : 'auto';
+                const hStyle = count > 1 ? `flex:0 0 ${expr};height:${expr};` : 'width:100%;';
+                return `<div data-section-slot="1" style="width:100%;min-height:0;box-sizing:border-box;display:flex;justify-content:${pos.flexX};align-items:${pos.flexY};${hStyle}">${innerHtml}</div>`;
+            }
+            return `<div data-section-slot="1" style="min-width:0;box-sizing:border-box;display:grid;justify-items:${pos.justifySelf};align-items:${pos.alignSelf};">${innerHtml}</div>`;
+        }).join('\n');
+
+        let displayStyle = `display:flex;flex-direction:column;gap:${gap}px;`;
+        if (layout === 'row') {
+            displayStyle = `display:flex;flex-direction:row;flex-wrap:nowrap;align-items:stretch;gap:${gap}px;`;
+        } else if (layout === 'grid') {
+            displayStyle = `display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:${gap}px;`;
+        }
+        return `<div class="gmail-section" data-layout="${layout}" data-gap="${gap}" data-width="${w}" style="width:${w}%;box-sizing:border-box;${displayStyle}">${childrenHtml}</div>`;
+    }
+    return `<hr style="border:none;border-top:1px solid ${block.color};margin:8px 0;">`;
+}
+
+function buildHtmlFromBlocks() {
+    return APP_STATE.builder.blocks.map(renderBlockHtml).join('\n');
+}
+
+function parseColorToHex(rawColor, fallbackHex) {
+    const val = String(rawColor || '').trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(val)) return val;
+    const rgbMatch = val.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (rgbMatch) {
+        const toHex = n => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+        return `#${toHex(rgbMatch[1])}${toHex(rgbMatch[2])}${toHex(rgbMatch[3])}`;
+    }
+    return fallbackHex;
+}
+
+function parsePxNumber(rawVal, fallbackNum) {
+    const m = String(rawVal || '').match(/-?\d+(\.\d+)?/);
+    return m ? Math.round(Number(m[0])) : fallbackNum;
+}
+
+function loadBlocksFromHtml(html) {
+    const cleanHtml = String(html || '').trim();
+    if (!cleanHtml) {
+        APP_STATE.builder.blocks = [];
+        APP_STATE.builder.selectedBlockId = null;
+        document.getElementById('campaignHtmlInput').value = '';
+        renderBuilderCanvas();
+        renderInspector();
+        return;
+    }
+
+    const parseElementNodes = nodes => {
+        const result = [];
+        nodes.forEach((node, i) => {
+            const id = `blk_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+            const tag = node.tagName.toLowerCase();
+
+            if (node.classList && node.classList.contains('gmail-section')) {
+                const layout = node.dataset.layout || 'column';
+                const gap = parsePxNumber(node.dataset.gap || node.style.gap, 12);
+                const widthPercent = parsePxNumber(node.dataset.width || node.style.width, 100);
+                const children = parseElementNodes(Array.from(node.children));
+                result.push({
+                    id,
+                    type: 'section',
+                    widthPercent: Math.max(10, Math.min(100, widthPercent)),
+                    layout,
+                    gap,
+                    children
+                });
+                return;
+            }
+
+            if (node.classList && node.classList.contains('gmail-product-card')) {
+                const imgEl = node.querySelector('.gpc-img');
+                const btnEl = node.querySelector('.gpc-btn');
+                result.push({
+                    id,
+                    type: 'product-card',
+                    image: imgEl ? (imgEl.getAttribute('src') || '') : '',
+                    title: node.querySelector('.gpc-title')?.textContent || '',
+                    price: node.querySelector('.gpc-price')?.textContent || '',
+                    benefit: node.querySelector('.gpc-benefit')?.textContent || '',
+                    buttonLabel: btnEl?.textContent || 'Ver más',
+                    buttonUrl: btnEl?.getAttribute('href') || 'https://solark.mx',
+                    accentColor: parseColorToHex(node.style.borderTopColor, '#059669')
+                });
+                return;
+            }
+
+            if (node.classList && node.classList.contains('gmail-comparison')) {
+                const colA = node.querySelector('.gc-col-a')?.textContent || 'Opción A';
+                const colB = node.querySelector('.gc-col-b')?.textContent || 'Opción B';
+                const rows = Array.from(node.querySelectorAll('tbody tr')).map(tr => {
+                    const tds = tr.querySelectorAll('td');
+                    return {
+                        label: tds[0]?.textContent || '',
+                        a: tds[1]?.textContent || '',
+                        b: tds[2]?.textContent || ''
+                    };
+                });
+                result.push({
+                    id,
+                    type: 'comparison',
+                    title: node.querySelector('.gc-title')?.textContent || '',
+                    columns: [colA, colB],
+                    rows: rows.length ? rows : [{ label: 'Detalle', a: '-', b: '-' }]
+                });
+                return;
+            }
+
+            if (node.classList && node.classList.contains('gmail-testimonial')) {
+                const rawQuote = node.querySelector('.gt-quote')?.textContent || '';
+                const avEl = node.querySelector('.gt-avatar');
+                result.push({
+                    id,
+                    type: 'testimonial',
+                    quote: rawQuote.replace(/^"|"$/g, ''),
+                    author: node.querySelector('.gt-author')?.textContent || '',
+                    role: node.querySelector('.gt-role')?.textContent || '',
+                    avatarUrl: avEl ? (avEl.getAttribute('src') || '') : '',
+                    accentColor: parseColorToHex(node.style.borderLeftColor, '#059669')
+                });
+                return;
+            }
+
+            if (node.classList && node.classList.contains('gmail-footer-brand')) {
+                const links = Array.from(node.querySelectorAll('.gfb-links a')).map(a => ({
+                    label: a.textContent || '',
+                    url: a.getAttribute('href') || '#'
+                }));
+                result.push({
+                    id,
+                    type: 'footer-brand',
+                    company: node.dataset.company || 'solark',
+                    legalText: node.querySelector('.gfb-legal')?.textContent || '',
+                    links,
+                    address: node.querySelector('.gfb-address')?.textContent || ''
+                });
+                return;
+            }
+
+            if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+                result.push({
+                    id,
+                    type: 'heading',
+                    text: node.innerHTML || node.textContent || '',
+                    color: parseColorToHex(node.style.color, '#111827'),
+                    align: node.style.textAlign || 'left',
+                    size: parsePxNumber(node.style.fontSize, 28),
+                    fontFamily: node.style.fontFamily || 'Arial, Helvetica, sans-serif',
+                    bold: node.style.fontWeight !== '400',
+                    italic: node.style.fontStyle === 'italic',
+                    underline: String(node.style.textDecoration || '').includes('underline')
+                });
+                return;
+            }
+
+            if (tag === 'hr') {
+                result.push({
+                    id,
+                    type: 'divider',
+                    color: parseColorToHex(node.style.borderTopColor || node.style.color, '#d1d5db')
+                });
+                return;
+            }
+
+            if (tag === 'ul' || tag === 'ol') {
+                const lines = Array.from(node.querySelectorAll('li')).map(li => li.textContent.trim()).filter(Boolean);
+                const lstType = String(node.style.listStyleType || '').toLowerCase();
+                let bulletStyle = tag === 'ol' ? 'decimal' : 'disc';
+                if (tag !== 'ol') {
+                    if (lstType === 'circle') bulletStyle = 'circle';
+                    else if (lstType === 'square') bulletStyle = 'square';
+                    else if (lstType === 'none') {
+                        const firstText = node.querySelector('li')?.textContent || '';
+                        if (firstText.includes('✓')) bulletStyle = 'check';
+                        else if (firstText.includes('→')) bulletStyle = 'arrow';
+                    }
+                }
+                result.push({
+                    id,
+                    type: 'list',
+                    itemsText: lines.join('\n'),
+                    color: parseColorToHex(node.style.color, '#1f2937'),
+                    size: parsePxNumber(node.style.fontSize, 14),
+                    bulletStyle,
+                    boldBeforeColon: Boolean(node.querySelector('li strong'))
+                });
+                return;
+            }
+
+            if (node.classList && node.classList.contains('gmail-callout-preview')) {
+                result.push({
+                    id,
+                    type: 'callout',
+                    text: node.textContent || '',
+                    bgColor: parseColorToHex(node.style.backgroundColor, '#f0fdf4'),
+                    textColor: parseColorToHex(node.style.color, '#111827'),
+                    accentColor: parseColorToHex(node.style.borderColor || node.style.borderLeftColor, '#059669'),
+                    size: parsePxNumber(node.style.fontSize, 14)
+                });
+                return;
+            }
+
+            const badgeEl = node.querySelector ? node.querySelector('.gmail-badge-preview') : null;
+            if (badgeEl) {
+                result.push({
+                    id,
+                    type: 'badge',
+                    text: badgeEl.textContent || 'ETIQUETA',
+                    bgColor: parseColorToHex(badgeEl.style.backgroundColor, '#059669'),
+                    textColor: parseColorToHex(badgeEl.style.color, '#ffffff'),
+                    size: parsePxNumber(badgeEl.style.fontSize, 12),
+                    align: node.style.textAlign || 'left'
+                });
+                return;
+            }
+
+            if ((node.textContent || '').trim() === '' && !node.querySelector('img,a') && parsePxNumber(node.style.height, 0) > 0) {
+                result.push({
+                    id,
+                    type: 'spacer',
+                    height: parsePxNumber(node.style.height, 24)
+                });
+                return;
+            }
+
+            const anchor = tag === 'a' ? node : node.querySelector('a');
+            const img = node.querySelector('img');
+
+            if (img) {
+                let cropTop = 0;
+                let cropRight = 0;
+                let cropBottom = 0;
+                let cropLeft = 0;
+                const insetMatch = String(img.style.clipPath || '').match(/inset\(([^)]+)\)/);
+                if (insetMatch) {
+                    const parts = insetMatch[1].trim().split(/\s+/).map(p => parsePxNumber(p, 0));
+                    if (parts.length === 1) cropTop = cropRight = cropBottom = cropLeft = parts[0];
+                    else if (parts.length === 2) {
+                        cropTop = cropBottom = parts[0];
+                        cropLeft = cropRight = parts[1];
+                    } else if (parts.length >= 4) {
+                        cropTop = parts[0];
+                        cropRight = parts[1];
+                        cropBottom = parts[2];
+                        cropLeft = parts[3];
+                    }
+                }
+                const rawSrc = img.getAttribute('src') || '';
+                result.push({
+                    id,
+                    type: 'image',
+                    src: rawSrc.includes('Sin imagen cargada') ? '' : rawSrc,
+                    linkUrl: anchor ? (anchor.getAttribute('href') || '') : '',
+                    alt: img.getAttribute('alt') || 'Imagen',
+                    widthPercent: parsePxNumber(img.style.width, 80),
+                    cropTop,
+                    cropRight,
+                    cropBottom,
+                    cropLeft,
+                    align: node.style.textAlign || 'center'
+                });
+                return;
+            }
+
+            if (anchor && !img) {
+                const firstPreset = APP_STATE.buttonPresets[0] || DEFAULT_BUTTON_PRESETS[0];
+                result.push({
+                    id,
+                    type: 'button',
+                    label: anchor.textContent || 'Ver más',
+                    url: anchor.getAttribute('href') || 'https://solark.mx',
+                    bgColor: parseColorToHex(anchor.style.backgroundColor || anchor.style.background, firstPreset.bgColor),
+                    textColor: parseColorToHex(anchor.style.color, firstPreset.textColor),
+                    radius: parsePxNumber(anchor.style.borderRadius, firstPreset.radius),
+                    borderWidth: parsePxNumber(anchor.style.borderWidth, firstPreset.borderWidth),
+                    borderColor: parseColorToHex(anchor.style.borderColor, firstPreset.borderColor),
+                    widthPx: parsePxNumber(anchor.style.width, 0),
+                    heightPx: parsePxNumber(anchor.style.height, 0),
+                    fontSize: parsePxNumber(anchor.style.fontSize, 15),
+                    align: node.style.textAlign || 'center'
+                });
+                return;
+            }
+
+            result.push({
+                id,
+                type: 'text',
+                text: node.innerHTML !== undefined ? node.innerHTML : cleanHtml,
+                color: parseColorToHex(node.style.color, '#374151'),
+                align: node.style.textAlign || 'left',
+                size: parsePxNumber(node.style.fontSize, 15),
+                fontFamily: node.style.fontFamily || 'Arial, Helvetica, sans-serif',
+                bold: node.style.fontWeight === '700' || node.style.fontWeight === 'bold',
+                italic: node.style.fontStyle === 'italic',
+                underline: String(node.style.textDecoration || '').includes('underline')
+            });
+        });
+        return result;
+    };
+
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = cleanHtml;
+    const parsedBlocks = parseElementNodes(Array.from(tempDiv.children));
+
+    if (!parsedBlocks.length) {
+        parsedBlocks.push({
+            id: `blk_${Date.now()}`,
+            type: 'text',
+            text: cleanHtml,
+            color: '#374151',
+            align: 'left',
+            size: 15,
+            fontFamily: 'Arial, Helvetica, sans-serif',
+            bold: false,
+            italic: false,
+            underline: false
+        });
+    }
+
+    APP_STATE.builder.blocks = parsedBlocks;
+    APP_STATE.builder.selectedBlockId = parsedBlocks[0] ? parsedBlocks[0].id : null;
+    document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+    renderBuilderCanvas();
+    renderInspector();
+}
+
+function removeBlockById(blockId) {
+    APP_STATE.builder.blocks = removeBlockRecursive(APP_STATE.builder.blocks, blockId);
+    if (APP_STATE.builder.selectedBlockId === blockId) {
+        APP_STATE.builder.selectedBlockId = null;
+    }
+    renderBuilderCanvas();
+    renderInspector();
+}
+
+function insertBlockAtIndex(type, index, targetList = null) {
+    const list = targetList || APP_STATE.builder.blocks;
+    const blk = createDefaultBlock(type);
+    const safeIdx = Math.max(0, Math.min(list.length, index));
+    list.splice(safeIdx, 0, blk);
+    APP_STATE.builder.selectedBlockId = blk.id;
+    renderBuilderCanvas();
+    renderInspector();
+}
+
+function appendBlockToCanvas(type) {
+    if (!type) return;
+    insertBlockAtIndex(type, APP_STATE.builder.blocks.length);
+}
+
+function compressImageFile(file, maxDimension = 1200, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+        const mime = String(file.type || '').toLowerCase();
+        if (mime === 'image/gif' || mime === 'image/svg+xml' || /\.svg$/i.test(file.name || '')) {
+            reject(new Error('SKIP_COMPRESS'));
+            return;
+        }
+
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(objectUrl);
+            let { width, height } = img;
+            if (!width || !height) {
+                reject(new Error('INVALID_DIMENSIONS'));
+                return;
+            }
+
+            if (width > maxDimension || height > maxDimension) {
+                const ratio = Math.min(maxDimension / width, maxDimension / height);
+                width = Math.max(1, Math.round(width * ratio));
+                height = Math.max(1, Math.round(height * ratio));
+            }
+
+            const outCanvas = document.createElement('canvas');
+            outCanvas.width = width;
+            outCanvas.height = height;
+            const ctx = outCanvas.getContext('2d');
+            if (!ctx) {
+                reject(new Error('NO_2D_CONTEXT'));
+                return;
+            }
+
+            const outMime = mime === 'image/png' ? 'image/jpeg' : (mime || 'image/jpeg');
+            if (outMime === 'image/jpeg') {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, width, height);
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+
+            outCanvas.toBlob(blob => {
+                if (!blob) {
+                    reject(new Error('BLOB_FAILED'));
+                    return;
+                }
+                const cleanBase = String(file.name || 'image').replace(/\.[^.]+$/, '');
+                const ext = outMime === 'image/webp' ? 'webp' : 'jpg';
+                const compressedFile = new File([blob], `${cleanBase}.${ext}`, { type: outMime });
+                resolve(compressedFile);
+            }, outMime, quality);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error('LOAD_FAILED'));
+        };
+        img.src = objectUrl;
+    });
+}
+
+async function uploadImageToWix(file, block) {
+    const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '');
+    let workingFile = file;
+
+    if (!isSvg && file.type !== 'image/gif' && file.size > 250 * 1024) {
+        try {
+            const compressed = await compressImageFile(file);
+            if (compressed.size < file.size) {
+                workingFile = compressed;
+            }
+        } catch (e) {
+            workingFile = file;
+        }
+    }
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+        const resultStr = String(reader.result || '');
+        block.src = resultStr;
+        renderBuilderCanvas();
+
+        if (isSvg) {
+            renderInspector();
+            notifyStatus('SVG cargado en vista previa (no soportado por Wix Media)');
+            return;
+        }
+
+        const base64Data = resultStr.includes(',') ? resultStr.split(',')[1] : '';
+        if (!base64Data) return;
+
+        if (workingFile.size > 1.5 * 1024 * 1024) {
+            notifyStatus('Imagen grande: vista previa local activa');
+            return;
+        }
+
+        try {
+            const res = await callBackend('api', {
+                entity: 'campaigns',
+                action: 'uploadImage',
+                payload: {
+                    fileName: workingFile.name,
+                    mimeType: workingFile.type || 'image/jpeg',
+                    base64Data
+                }
+            });
+            if (res && res.url) {
+                block.src = res.url;
+                renderBuilderCanvas();
+                renderInspector();
+                notifyStatus('Archivo guardado en Wix');
+            }
+        } catch (err) {
+            notifyStatus('Vista previa local activa');
+        }
+    };
+    reader.readAsDataURL(workingFile);
+}
+
+function createDropSlot(insertIndex, targetList = null, parentSectionId = null) {
+    const slot = document.createElement('div');
+    slot.className = 'drop-slot-zone';
+
+    slot.addEventListener('dragover', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        slot.classList.add('is-slot-active');
+    });
+
+    slot.addEventListener('dragleave', () => {
+        slot.classList.remove('is-slot-active');
+    });
+
+    slot.addEventListener('drop', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        slot.classList.remove('is-slot-active');
+
+        const destList = targetList || APP_STATE.builder.blocks;
+
+        if (APP_STATE.builder.draggedBlockType) {
+            insertBlockAtIndex(APP_STATE.builder.draggedBlockType, insertIndex, destList);
+            APP_STATE.builder.draggedBlockType = null;
+            return;
+        }
+
+        if (APP_STATE.builder.reorderingId) {
+            const sourceInfo = findBlockNode(APP_STATE.builder.blocks, APP_STATE.builder.reorderingId);
+            if (sourceInfo) {
+                if (parentSectionId && containsBlockId(sourceInfo.block, parentSectionId)) {
+                    APP_STATE.builder.reorderingId = null;
+                    return;
+                }
+                const sameList = sourceInfo.list === destList;
+                const [moved] = sourceInfo.list.splice(sourceInfo.index, 1);
+                const adjIdx = sameList && sourceInfo.index < insertIndex ? insertIndex - 1 : insertIndex;
+                destList.splice(Math.max(0, Math.min(destList.length, adjIdx)), 0, moved);
+            }
+            APP_STATE.builder.reorderingId = null;
+            renderBuilderCanvas();
+        }
+    });
+
+    return slot;
+}
+
+function syncCanvasPreviewFrame() {
+    const frame = document.getElementById('canvasViewportFrame');
+    const editBtn = document.getElementById('previewViewportEditBtn');
+    const desktopBtn = document.getElementById('previewViewportDesktopBtn');
+    const mobileBtn = document.getElementById('previewViewportMobileBtn');
+    const themeLabel = document.getElementById('previewThemeLabel');
+    if (!frame) return;
+
+    const mode = APP_STATE.previewViewport || 'edit';
+    frame.classList.toggle('is-edit', mode === 'edit');
+    frame.classList.toggle('is-desktop', mode === 'desktop');
+    frame.classList.toggle('is-mobile', mode === 'mobile');
+    frame.classList.toggle('is-dark', APP_STATE.previewDarkMode);
+    frame.classList.toggle('is-light', !APP_STATE.previewDarkMode);
+
+    if (editBtn) editBtn.classList.toggle('active-mode', mode === 'edit');
+    if (desktopBtn) desktopBtn.classList.toggle('active-mode', mode === 'desktop');
+    if (mobileBtn) mobileBtn.classList.toggle('active-mode', mode === 'mobile');
+    if (themeLabel) themeLabel.textContent = APP_STATE.previewDarkMode ? 'Oscuro' : 'Claro';
+}
+
+function getSectionPairSplitPercent(sectionBlock, splitIndex) {
+    normalizeSectionChildren(sectionBlock);
+    const ratios = sectionBlock.childRatios;
+    if (splitIndex < 0 || splitIndex >= ratios.length - 1) return 50;
+    const pairSum = ratios[splitIndex] + ratios[splitIndex + 1];
+    if (pairSum <= 0) return 50;
+    return Math.round((ratios[splitIndex] / pairSum) * 100);
+}
+
+function setSectionPairSplitPercent(sectionBlock, splitIndex, splitPercent) {
+    normalizeSectionChildren(sectionBlock);
+    const ratios = sectionBlock.childRatios;
+    if (splitIndex < 0 || splitIndex >= ratios.length - 1) return;
+    const pairSum = ratios[splitIndex] + ratios[splitIndex + 1];
+    const clampedPct = Math.max(10, Math.min(90, Number(splitPercent) || 50));
+    ratios[splitIndex] = (clampedPct / 100) * pairSum;
+    ratios[splitIndex + 1] = pairSum - ratios[splitIndex];
+}
+
+function renderInspector() {
+    const panel = document.getElementById('blockInspectorPanel');
+    const body = document.getElementById('inspectorControls');
+    const found = findBlockNode(APP_STATE.builder.blocks, APP_STATE.builder.selectedBlockId);
+    const block = found ? found.block : null;
+
+    if (!block || block.type === 'spacer') {
+        panel.classList.add('hidden-view');
+        body.innerHTML = '';
+        return;
+    }
+
+    panel.classList.remove('hidden-view');
+    body.innerHTML = '';
+
+    const stage = document.createElement('div');
+    stage.className = 'inspector-live-stage';
+
+    const syncCanvasOnly = () => {
+        renderBuilderCanvas();
+        document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+    };
+
+    const makeLabeledField = (labelText, controlEl) => {
+        const group = document.createElement('div');
+        group.className = 'inspector-field-group';
+        const lbl = document.createElement('span');
+        lbl.className = 'inspector-mini-label';
+        lbl.textContent = labelText;
+        group.appendChild(lbl);
+        group.appendChild(controlEl);
+        return group;
+    };
+
+    const makeAlignBar = () => {
+        const bar = document.createElement('div');
+        bar.className = 'inspector-align-group';
+        [
+            { val: 'left', icon: 'fa-align-left' },
+            { val: 'center', icon: 'fa-align-center' },
+            { val: 'right', icon: 'fa-align-right' }
+        ].forEach(a => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'inspector-align-btn';
+            if ((block.align || 'center') === a.val) btn.classList.add('is-active');
+            btn.innerHTML = `<i class="fa-solid ${a.icon}"></i>`;
+            btn.addEventListener('click', () => {
+                block.align = a.val;
+                syncCanvasOnly();
+                renderInspector();
+            });
+            bar.appendChild(btn);
+        });
+        return makeLabeledField('Alineación', bar);
+    };
+
+    const makeSinglePalette = (labelText, value, presetColors, onChange) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'inspector-color-block';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'inspector-mini-label';
+        lbl.textContent = labelText;
+        wrap.appendChild(lbl);
+
+        const row = document.createElement('div');
+        row.className = 'color-picker-row';
+
+        const sqWrap = document.createElement('div');
+        sqWrap.className = 'color-square-wrap';
+        const inp = document.createElement('input');
+        inp.type = 'color';
+        inp.className = 'color-square-input';
+        inp.value = parseColorToHex(value, '#34d399');
+        sqWrap.appendChild(inp);
+
+        const presetsRow = document.createElement('div');
+        presetsRow.className = 'color-presets-row';
+
+        const syncSwatches = () => {
+            const cur = String(inp.value || '').trim().toLowerCase();
+            presetsRow.querySelectorAll('.color-preset-swatch').forEach(sBtn => {
+                sBtn.classList.toggle('is-active', String(sBtn.dataset.color || '').toLowerCase() === cur);
+            });
+        };
+
+        presetColors.forEach(hex => {
+            const sBtn = document.createElement('button');
+            sBtn.type = 'button';
+            sBtn.className = 'color-preset-swatch';
+            sBtn.dataset.color = hex;
+            sBtn.style.setProperty('--swatch-color', hex);
+            sBtn.addEventListener('click', () => {
+                inp.value = hex;
+                onChange(hex);
+                syncSwatches();
+            });
+            presetsRow.appendChild(sBtn);
+        });
+
+        inp.addEventListener('input', () => {
+            onChange(inp.value);
+            syncSwatches();
+        });
+
+        syncSwatches();
+        row.appendChild(sqWrap);
+        row.appendChild(presetsRow);
+        wrap.appendChild(row);
+        return wrap;
+    };
+
+    const makeSliderCard = (labelText, min, max, value, unit, onChange) => {
+        const cell = document.createElement('div');
+        cell.className = 'inspector-crop-cell';
+        const head = document.createElement('div');
+        head.className = 'inspector-crop-head';
+        const lbl = document.createElement('span');
+        lbl.textContent = labelText;
+        const valSpan = document.createElement('span');
+        valSpan.className = 'inspector-crop-val';
+        valSpan.textContent = `${value}${unit}`;
+        head.appendChild(lbl);
+        head.appendChild(valSpan);
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.min = String(min);
+        slider.max = String(max);
+        slider.value = String(value);
+        slider.className = 'styled-range';
+        slider.draggable = false;
+        slider.addEventListener('dragstart', ev => ev.preventDefault());
+        slider.addEventListener('input', () => {
+            const num = Number(slider.value);
+            valSpan.textContent = `${num}${unit}`;
+            onChange(num);
+        });
+
+        cell.appendChild(head);
+        cell.appendChild(slider);
+        return cell;
+    };
+
+    const mountCategoryTabs = (tabs, renderTabBody) => {
+        let activeKey = tabs[0].key;
+        const bar = document.createElement('div');
+        bar.className = 'inspector-mini-grid-3';
+        bar.style.marginBottom = '0.65rem';
+
+        const content = document.createElement('div');
+
+        const redraw = () => {
+            content.innerHTML = '';
+            renderTabBody(activeKey, content);
+        };
+
+        tabs.forEach(t => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'inspector-mini-choice';
+            if (t.key === activeKey) btn.classList.add('is-active');
+            btn.textContent = t.label;
+            btn.addEventListener('click', () => {
+                activeKey = t.key;
+                bar.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
+                btn.classList.add('is-active');
+                redraw();
+            });
+            bar.appendChild(btn);
+        });
+
+        body.appendChild(bar);
+        body.appendChild(content);
+        redraw();
+    };
+
+    const surfacePaletteColors = ['#05080c', '#0a0f16', '#111820', '#0c1a24', '#1e293b', '#ffffff', '#f8fafc'];
+
+    const appendCardColorControls = (targetEl, defaults) => {
+        targetEl.appendChild(makeSinglePalette('Fondo base', block.surfaceColor || defaults.surface, surfacePaletteColors, hex => {
+            block.surfaceColor = hex;
+            block.gradientCss = 'none';
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+        targetEl.appendChild(makeSinglePalette('Acento', block.accentColor || defaults.accent, BUTTON_BG_COLOR_PRESETS, hex => {
+            block.accentColor = hex;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+        targetEl.appendChild(makeSinglePalette('Texto principal', block.textColor || defaults.text, BUTTON_TEXT_COLOR_PRESETS, hex => {
+            block.textColor = hex;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+        targetEl.appendChild(makeSinglePalette('Texto secundario', block.mutedColor || '#8a99ab', BUTTON_TEXT_COLOR_PRESETS, hex => {
+            block.mutedColor = hex;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+        targetEl.appendChild(makeSinglePalette('Borde completo', block.borderColor || defaults.border, BUTTON_BG_COLOR_PRESETS, hex => {
+            block.borderColor = hex;
+            if (!block.borderWidth) block.borderWidth = 1;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+    };
+
+    if (block.type === 'heading' || block.type === 'text') {
+        stage.innerHTML = renderBlockHtml(block);
+        const editableTarget = stage.querySelector('h2, p') || stage;
+        editableTarget.contentEditable = 'true';
+        editableTarget.style.outline = 'none';
+        editableTarget.addEventListener('input', () => {
+            block.text = editableTarget.innerHTML;
+            syncCanvasOnly();
+        });
+        body.appendChild(stage);
+
+        const fontDropdown = createCustomDropdown({
+            options: GMAIL_SAFE_FONTS.map(f => ({
+                value: f.value,
+                label: f.label,
+                fontFamily: f.value
+            })),
+            value: block.fontFamily || GMAIL_SAFE_FONTS[0].value,
+            onChange: val => {
+                const range = getSelectedRangeWithin(editableTarget);
+                if (range) {
+                    applyStyleSpanToRange(range, 'fontFamily', val);
+                    block.text = editableTarget.innerHTML;
+                } else {
+                    block.fontFamily = val;
+                    editableTarget.style.fontFamily = val;
+                }
+                syncCanvasOnly();
+            }
+        });
+        body.appendChild(makeLabeledField('Fuente', fontDropdown));
+
+        const styleRow = document.createElement('div');
+        styleRow.className = 'inspector-style-row';
+        [
+            { cmd: 'bold', label: 'B' },
+            { cmd: 'italic', label: 'I' },
+            { cmd: 'underline', label: 'U' }
+        ].forEach(st => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'inspector-style-btn';
+            btn.textContent = st.label;
+            btn.addEventListener('click', () => {
+                const range = getSelectedRangeWithin(editableTarget);
+                if (range) {
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    document.execCommand(st.cmd, false, null);
+                    block.text = editableTarget.innerHTML;
+                } else {
+                    block[st.cmd] = !block[st.cmd];
+                    editableTarget.style[st.cmd === 'bold' ? 'fontWeight' : st.cmd === 'italic' ? 'fontStyle' : 'textDecoration'] =
+                        st.cmd === 'bold' ? (block.bold ? '700' : '400') :
+                        st.cmd === 'italic' ? (block.italic ? 'italic' : 'normal') :
+                        (block.underline ? 'underline' : 'none');
+                }
+                syncCanvasOnly();
+            });
+            styleRow.appendChild(btn);
+        });
+        body.appendChild(makeLabeledField('Estilo', styleRow));
+        body.appendChild(makeAlignBar());
+
+        body.appendChild(
+            makeSinglePalette('Paleta de color', block.color, BUTTON_BG_COLOR_PRESETS, hex => {
+                const range = getSelectedRangeWithin(editableTarget);
+                if (range) {
+                    applyStyleSpanToRange(range, 'color', hex);
+                    block.text = editableTarget.innerHTML;
+                } else {
+                    block.color = hex;
+                    editableTarget.style.color = hex;
+                }
+                syncCanvasOnly();
+            })
+        );
+
+        body.appendChild(
+            makeSliderCard('Tamaño de fuente', 12, 48, block.size || 16, 'px', v => {
+                const range = getSelectedRangeWithin(editableTarget);
+                if (range) {
+                    applyStyleSpanToRange(range, 'fontSize', `${v}px`);
+                    block.text = editableTarget.innerHTML;
+                } else {
+                    block.size = v;
+                    editableTarget.style.fontSize = `${v}px`;
+                }
+                syncCanvasOnly();
+            })
+        );
+    } else if (block.type === 'image') {
+        stage.innerHTML = renderBlockHtml(block);
+        stage.style.cursor = 'pointer';
+        const slotText = stage.querySelector('.image-empty-slot');
+        if (slotText) {
+            slotText.textContent = 'Haz clic aquí para subir una imagen o GIF';
+        } else {
+            const note = document.createElement('div');
+            note.className = 'inspector-mini-label';
+            note.style.marginTop = '0.35rem';
+            note.style.textAlign = 'center';
+            note.textContent = 'Haz clic aquí para reemplazar la imagen';
+            stage.appendChild(note);
+        }
+        stage.addEventListener('click', () => triggerImagePickerForBlock(block));
+        body.appendChild(stage);
+
+        const imgUrlInp = document.createElement('input');
+        imgUrlInp.type = 'text';
+        imgUrlInp.value = block.linkUrl || '';
+        imgUrlInp.placeholder = 'https://... (opcional al hacer clic)';
+        imgUrlInp.className = 'grid-input';
+        imgUrlInp.addEventListener('input', () => {
+            block.linkUrl = imgUrlInp.value;
+            syncCanvasOnly();
+        });
+        body.appendChild(makeLabeledField('Enlace al hacer clic en la imagen', imgUrlInp));
+        body.appendChild(makeAlignBar());
+
+        const scaleCard = makeSliderCard('Escala de la imagen', 20, 100, block.widthPercent, '%', v => {
+            block.widthPercent = v;
+            syncCanvasOnly();
+        });
+        scaleCard.style.marginBottom = '0.7rem';
+        body.appendChild(scaleCard);
+
+        const cropGrid = document.createElement('div');
+        cropGrid.className = 'inspector-crop-pad';
+        cropGrid.appendChild(makeSliderCard('Recorte arriba', 0, 40, block.cropTop, '%', v => { block.cropTop = v; syncCanvasOnly(); }));
+        cropGrid.appendChild(makeSliderCard('Recorte abajo', 0, 40, block.cropBottom, '%', v => { block.cropBottom = v; syncCanvasOnly(); }));
+        cropGrid.appendChild(makeSliderCard('Recorte izquierda', 0, 40, block.cropLeft, '%', v => { block.cropLeft = v; syncCanvasOnly(); }));
+        cropGrid.appendChild(makeSliderCard('Recorte derecha', 0, 40, block.cropRight, '%', v => { block.cropRight = v; syncCanvasOnly(); }));
+        body.appendChild(cropGrid);
+    } else if (block.type === 'button') {
+        stage.innerHTML = renderBlockHtml(block);
+        stage.querySelectorAll('a').forEach(a => a.addEventListener('click', ev => ev.preventDefault()));
+        body.appendChild(stage);
+
+        let activeTab = 'style';
+        const tabsBar = document.createElement('div');
+        tabsBar.className = 'inspector-mini-grid-3';
+        tabsBar.style.marginBottom = '0.65rem';
+
+        const tabContent = document.createElement('div');
+
+        const refreshStage = () => {
+            stage.innerHTML = renderBlockHtml(block);
+            stage.querySelectorAll('a').forEach(a => a.addEventListener('click', ev => ev.preventDefault()));
+            syncCanvasOnly();
+        };
+
+        const renderButtonTab = () => {
+            tabContent.innerHTML = '';
+
+            if (activeTab === 'style') {
+                const presetsGrid = document.createElement('div');
+                presetsGrid.className = 'preset-square-grid';
+                APP_STATE.buttonPresets.forEach(pr => {
+                    const pBtn = document.createElement('button');
+                    pBtn.type = 'button';
+                    pBtn.className = 'preset-square-btn';
+                    pBtn.style.backgroundColor = pr.bgColor;
+                    if (pr.gradientCss && pr.gradientCss !== 'none') {
+                        pBtn.style.backgroundImage = pr.gradientCss;
+                    }
+                    pBtn.style.borderRadius = `${Math.min(14, pr.radius || 0)}px`;
+                    pBtn.style.border = `${Math.max(1, pr.borderWidth || 1)}px solid ${pr.borderColor || pr.bgColor}`;
+                    if (pr.bgColor === block.bgColor && pr.textColor === block.textColor && pr.radius === block.radius && (pr.gradientCss || 'none') === (block.gradientCss || 'none')) {
+                        pBtn.classList.add('is-active');
+                    }
+                    pBtn.addEventListener('click', () => {
+                        block.bgColor = pr.bgColor;
+                        block.gradientCss = pr.gradientCss || 'none';
+                        block.textColor = pr.textColor;
+                        block.radius = pr.radius;
+                        block.borderWidth = pr.borderWidth;
+                        block.borderColor = pr.borderColor || pr.bgColor;
+                        refreshStage();
+                        renderButtonTab();
+                    });
+                    presetsGrid.appendChild(pBtn);
+                });
+                tabContent.appendChild(makeLabeledField('Presets', presetsGrid));
+
+                const lblInp = document.createElement('input');
+                lblInp.type = 'text';
+                lblInp.value = block.label;
+                lblInp.className = 'grid-input';
+                lblInp.addEventListener('input', () => {
+                    block.label = lblInp.value;
+                    refreshStage();
+                });
+                tabContent.appendChild(makeLabeledField('Texto', lblInp));
+
+                const urlInp = document.createElement('input');
+                urlInp.type = 'text';
+                urlInp.value = block.url;
+                urlInp.className = 'grid-input';
+                urlInp.addEventListener('input', () => {
+                    block.url = urlInp.value;
+                    refreshStage();
+                });
+                tabContent.appendChild(makeLabeledField('URL', urlInp));
+                tabContent.appendChild(makeAlignBar());
+            } else if (activeTab === 'color') {
+                let btnPart = 'bg';
+                const partGrid = document.createElement('div');
+                partGrid.className = 'inspector-mini-grid-3';
+                [
+                    { key: 'bg', label: 'Fondo' },
+                    { key: 'text', label: 'Texto' },
+                    { key: 'border', label: 'Borde' }
+                ].forEach(p => {
+                    const pBtn = document.createElement('button');
+                    pBtn.type = 'button';
+                    pBtn.className = 'inspector-mini-choice';
+                    if (btnPart === p.key) pBtn.classList.add('is-active');
+                    pBtn.textContent = p.label;
+                    pBtn.addEventListener('click', () => {
+                        btnPart = p.key;
+                        partGrid.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
+                        pBtn.classList.add('is-active');
+                        renderColorPicker();
+                    });
+                    partGrid.appendChild(pBtn);
+                });
+                tabContent.appendChild(makeLabeledField('Parte', partGrid));
+
+                const paletteSlot = document.createElement('div');
+                tabContent.appendChild(paletteSlot);
+
+                const renderColorPicker = () => {
+                    paletteSlot.innerHTML = '';
+                    const currentPartColor = btnPart === 'text'
+                        ? block.textColor
+                        : btnPart === 'border'
+                            ? (block.borderColor || block.bgColor)
+                            : block.bgColor;
+
+                    paletteSlot.appendChild(
+                        makeSinglePalette('Color', currentPartColor, BUTTON_BG_COLOR_PRESETS, hex => {
+                            if (btnPart === 'text') block.textColor = hex;
+                            else if (btnPart === 'border') {
+                                block.borderColor = hex;
+                                if (!block.borderWidth) block.borderWidth = 2;
+                            } else {
+                                block.bgColor = hex;
+                                block.gradientCss = 'none';
+                            }
+                            refreshStage();
+                        })
+                    );
+
+                    const gradGrid = document.createElement('div');
+                    gradGrid.className = 'preset-square-grid';
+                    BUTTON_GRADIENT_PRESETS.forEach(gp => {
+                        const gBtn = document.createElement('button');
+                        gBtn.type = 'button';
+                        gBtn.className = 'preset-square-btn';
+                        gBtn.title = gp.name;
+                        gBtn.style.backgroundColor = block.bgColor || '#059669';
+                        gBtn.style.backgroundImage = gp.css;
+                        if ((block.gradientCss || 'none') === gp.css) {
+                            gBtn.classList.add('is-active');
+                        }
+                        gBtn.addEventListener('click', () => {
+                            block.gradientCss = gp.css;
+                            refreshStage();
+                            renderColorPicker();
+                        });
+                        gradGrid.appendChild(gBtn);
+                    });
+                    paletteSlot.appendChild(makeLabeledField('Gradiente', gradGrid));
+
+                    const customGradInp = document.createElement('input');
+                    customGradInp.type = 'text';
+                    customGradInp.className = 'grid-input';
+                    customGradInp.placeholder = 'linear-gradient(135deg, #34d399 0%, #059669 100%)';
+                    customGradInp.value = block.gradientCss || 'none';
+                    customGradInp.addEventListener('input', () => {
+                        block.gradientCss = customGradInp.value.trim() || 'none';
+                        refreshStage();
+                    });
+                    paletteSlot.appendChild(makeLabeledField('Gradiente CSS personalizado', customGradInp));
+                };
+
+                renderColorPicker();
+            } else if (activeTab === 'size') {
+                tabContent.appendChild(makeSliderCard('Radio', 0, 24, block.radius || 0, 'px', v => {
+                    block.radius = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Borde', 0, 6, block.borderWidth || 0, 'px', v => {
+                    block.borderWidth = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Letra', 11, 28, block.fontSize || 15, 'px', v => {
+                    block.fontSize = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Ancho', 0, 420, block.widthPx || 0, 'px', v => {
+                    block.widthPx = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(makeSliderCard('Alto', 0, 90, block.heightPx || 0, 'px', v => {
+                    block.heightPx = v;
+                    refreshStage();
+                }));
+            }
+        };
+
+        [
+            { key: 'style', label: 'Estilo' },
+            { key: 'color', label: 'Color' },
+            { key: 'size', label: 'Medidas' }
+        ].forEach(t => {
+            const tBtn = document.createElement('button');
+            tBtn.type = 'button';
+            tBtn.className = 'inspector-mini-choice';
+            if (t.key === activeTab) tBtn.classList.add('is-active');
+            tBtn.textContent = t.label;
+            tBtn.addEventListener('click', () => {
+                activeTab = t.key;
+                tabsBar.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
+                tBtn.classList.add('is-active');
+                renderButtonTab();
+            });
+            tabsBar.appendChild(tBtn);
+        });
+
+        body.appendChild(tabsBar);
+        body.appendChild(tabContent);
+        renderButtonTab();
+    } else if (block.type === 'badge') {
+        stage.innerHTML = renderBlockHtml(block);
+        body.appendChild(stage);
+
+        const badgeInp = document.createElement('input');
+        badgeInp.type = 'text';
+        badgeInp.value = block.text || '';
+        badgeInp.className = 'grid-input';
+        badgeInp.addEventListener('input', () => {
+            block.text = badgeInp.value;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        });
+        body.appendChild(makeLabeledField('Texto de la etiqueta', badgeInp));
+        body.appendChild(makeAlignBar());
+
+        let badgePart = 'bg';
+        const badgeGrid = document.createElement('div');
+        badgeGrid.className = 'inspector-mini-grid-2';
+        [
+            { key: 'bg', label: 'Fondo' },
+            { key: 'text', label: 'Texto' }
+        ].forEach(p => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'inspector-mini-choice';
+            if (badgePart === p.key) b.classList.add('is-active');
+            b.textContent = p.label;
+            b.addEventListener('click', () => {
+                badgePart = p.key;
+                badgeGrid.querySelectorAll('.inspector-mini-choice').forEach(x => x.classList.remove('is-active'));
+                b.classList.add('is-active');
+            });
+            badgeGrid.appendChild(b);
+        });
+        body.appendChild(makeLabeledField('Elemento a colorear', badgeGrid));
+        body.appendChild(makeSinglePalette('Paleta de color', badgePart === 'text' ? block.textColor : block.bgColor, BUTTON_BG_COLOR_PRESETS, hex => {
+            if (badgePart === 'text') block.textColor = hex;
+            else block.bgColor = hex;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+    } else if (block.type === 'callout') {
+        stage.innerHTML = renderBlockHtml(block);
+        body.appendChild(stage);
+
+        const callInp = document.createElement('input');
+        callInp.type = 'text';
+        callInp.value = block.text || '';
+        callInp.className = 'grid-input';
+        callInp.addEventListener('input', () => {
+            block.text = callInp.value;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        });
+        body.appendChild(makeLabeledField('Texto de la caja', callInp));
+
+        let callPart = 'accent';
+        const callGrid = document.createElement('div');
+        callGrid.className = 'inspector-mini-grid-3';
+        [
+            { key: 'accent', label: 'Borde' },
+            { key: 'bg', label: 'Fondo' },
+            { key: 'text', label: 'Texto' }
+        ].forEach(p => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'inspector-mini-choice';
+            if (callPart === p.key) b.classList.add('is-active');
+            b.textContent = p.label;
+            b.addEventListener('click', () => {
+                callPart = p.key;
+                callGrid.querySelectorAll('.inspector-mini-choice').forEach(x => x.classList.remove('is-active'));
+                b.classList.add('is-active');
+            });
+            callGrid.appendChild(b);
+        });
+        body.appendChild(makeLabeledField('Elemento a colorear', callGrid));
+        body.appendChild(makeSinglePalette('Paleta de color', callPart === 'bg' ? block.bgColor : callPart === 'text' ? block.textColor : block.accentColor, BUTTON_BG_COLOR_PRESETS, hex => {
+            if (callPart === 'bg') block.bgColor = hex;
+            else if (callPart === 'text') block.textColor = hex;
+            else block.accentColor = hex;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+    } else if (block.type === 'list') {
+        stage.innerHTML = renderBlockHtml(block);
+        body.appendChild(stage);
+
+        const bulletGrid = document.createElement('div');
+        bulletGrid.className = 'inspector-mini-grid-3';
+        LIST_BULLET_STYLES.forEach(st => {
+            const bBtn = document.createElement('button');
+            bBtn.type = 'button';
+            bBtn.className = 'inspector-mini-choice';
+            if ((block.bulletStyle || 'disc') === st.id) bBtn.classList.add('is-active');
+            bBtn.textContent = `${st.symbol} ${st.label}`;
+            bBtn.addEventListener('click', () => {
+                block.bulletStyle = st.id;
+                block.ordered = st.id === 'decimal';
+                stage.innerHTML = renderBlockHtml(block);
+                syncCanvasOnly();
+                renderInspector();
+            });
+            bulletGrid.appendChild(bBtn);
+        });
+        body.appendChild(makeLabeledField('Estilo de viñeta / numeración', bulletGrid));
+
+        const boldColonBtn = document.createElement('button');
+        boldColonBtn.type = 'button';
+        boldColonBtn.className = `btn-teal btn-sm btn-full ${block.boldBeforeColon ? 'active-mode' : ''}`;
+        boldColonBtn.style.marginBottom = '0.55rem';
+        boldColonBtn.textContent = block.boldBeforeColon ? 'Negrita hasta ":" : Activada' : 'Negrita hasta ":" : Desactivada';
+        boldColonBtn.addEventListener('click', () => {
+            block.boldBeforeColon = !block.boldBeforeColon;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+            renderInspector();
+        });
+        body.appendChild(boldColonBtn);
+
+        const listArea = document.createElement('textarea');
+        listArea.className = 'grid-input code-area';
+        listArea.rows = 4;
+        listArea.value = block.itemsText || '';
+        listArea.addEventListener('input', () => {
+            block.itemsText = listArea.value;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        });
+        body.appendChild(makeLabeledField('Elementos (uno por línea)', listArea));
+
+        body.appendChild(makeSinglePalette('Paleta de color', block.color || '#1f2937', BUTTON_TEXT_COLOR_PRESETS, hex => {
+            block.color = hex;
+            stage.innerHTML = renderBlockHtml(block);
+            syncCanvasOnly();
+        }));
+    } else if (block.type === 'product-card') {
+        stage.innerHTML = renderBlockHtml(block);
+        stage.querySelectorAll('a').forEach(a => a.addEventListener('click', ev => ev.preventDefault()));
+        body.appendChild(stage);
+
+        mountCategoryTabs(
+            [
+                { key: 'text', label: 'Textos' },
+                { key: 'color', label: 'Color' },
+                { key: 'size', label: 'Dimensiones' }
+            ],
+            (tab, tabEl) => {
+                if (tab === 'text') {
+                    const imgBtn = document.createElement('button');
+                    imgBtn.type = 'button';
+                    imgBtn.className = 'btn-teal btn-sm btn-full';
+                    imgBtn.style.marginBottom = '0.55rem';
+                    imgBtn.textContent = block.image ? 'Cambiar imagen de producto' : 'Subir imagen de producto';
+                    imgBtn.addEventListener('click', () => {
+                        const proxy = {
+                            set src(val) {
+                                block.image = val;
+                                stage.innerHTML = renderBlockHtml(block);
+                                syncCanvasOnly();
+                                renderInspector();
+                            }
+                        };
+                        triggerImagePickerForBlock(proxy);
+                    });
+                    tabEl.appendChild(imgBtn);
+
+                    [
+                        { key: 'title', label: 'Título del producto' },
+                        { key: 'price', label: 'Precio / Etiqueta' },
+                        { key: 'benefit', label: 'Beneficio principal' },
+                        { key: 'buttonLabel', label: 'Texto del botón' },
+                        { key: 'buttonUrl', label: 'URL del botón' }
+                    ].forEach(f => {
+                        const inp = document.createElement('input');
+                        inp.type = 'text';
+                        inp.className = 'grid-input';
+                        inp.value = block[f.key] || '';
+                        inp.addEventListener('input', () => {
+                            block[f.key] = inp.value;
+                            stage.innerHTML = renderBlockHtml(block);
+                            syncCanvasOnly();
+                        });
+                        tabEl.appendChild(makeLabeledField(f.label, inp));
+                    });
+                } else if (tab === 'color') {
+                    appendCardColorControls(tabEl, {
+                        surface: '#0a0f16',
+                        accent: '#34d399',
+                        text: '#e8eef5',
+                        border: '#10b981'
+                    });
+                } else if (tab === 'size') {
+                    tabEl.appendChild(makeSliderCard('Grosor borde (0 = sin borde)', 0, 4, block.borderWidth !== undefined ? block.borderWidth : 1, 'px', v => {
+                        block.borderWidth = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Radio esquinas', 0, 20, block.radius !== undefined ? block.radius : 10, 'px', v => {
+                        block.radius = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Relleno interno', 8, 36, block.paddingPx !== undefined ? block.paddingPx : 18, 'px', v => {
+                        block.paddingPx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Tamaño título', 13, 28, block.titleSizePx || 17, 'px', v => {
+                        block.titleSizePx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Tamaño texto', 12, 20, block.bodySizePx || 14, 'px', v => {
+                        block.bodySizePx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                }
+            }
+        );
+    } else if (block.type === 'comparison') {
+        const titleInp = document.createElement('input');
+        titleInp.type = 'text';
+        titleInp.className = 'grid-input';
+        titleInp.value = block.title || '';
+        titleInp.addEventListener('input', () => {
+            block.title = titleInp.value;
+            syncCanvasOnly();
+        });
+        body.appendChild(makeLabeledField('Título de tabla', titleInp));
+
+        [0, 1].forEach(cIdx => {
+            const colInp = document.createElement('input');
+            colInp.type = 'text';
+            colInp.className = 'grid-input';
+            colInp.value = (block.columns && block.columns[cIdx]) || '';
+            colInp.addEventListener('input', () => {
+                if (!Array.isArray(block.columns)) block.columns = ['Col A', 'Col B'];
+                block.columns[cIdx] = colInp.value;
+                syncCanvasOnly();
+            });
+            body.appendChild(makeLabeledField(`Columna ${cIdx + 1}`, colInp));
+        });
+
+        (block.rows || []).forEach((row, rIdx) => {
+            const rowBox = document.createElement('div');
+            rowBox.className = 'inspector-crop-cell';
+            rowBox.style.marginBottom = '0.45rem';
+            ['label', 'a', 'b'].forEach(k => {
+                const rInp = document.createElement('input');
+                rInp.type = 'text';
+                rInp.className = 'grid-input';
+                rInp.style.marginBottom = '0.25rem';
+                rInp.placeholder = k === 'label' ? 'Concepto' : k === 'a' ? 'Valor A' : 'Valor B';
+                rInp.value = row[k] || '';
+                rInp.addEventListener('input', () => {
+                    row[k] = rInp.value;
+                    syncCanvasOnly();
+                });
+                rowBox.appendChild(rInp);
+            });
+            const delRowBtn = document.createElement('button');
+            delRowBtn.type = 'button';
+            delRowBtn.className = 'btn-danger-sm';
+            delRowBtn.textContent = 'Quitar fila';
+            delRowBtn.addEventListener('click', () => {
+                block.rows.splice(rIdx, 1);
+                syncCanvasOnly();
+                renderInspector();
+            });
+            rowBox.appendChild(delRowBtn);
+            body.appendChild(rowBox);
+        });
+
+        const addRowBtn = document.createElement('button');
+        addRowBtn.type = 'button';
+        addRowBtn.className = 'btn-teal btn-sm btn-full';
+        addRowBtn.textContent = '+ Agregar fila';
+        addRowBtn.addEventListener('click', () => {
+            block.rows.push({ label: 'Nuevo concepto', a: 'Valor A', b: 'Valor B' });
+            syncCanvasOnly();
+            renderInspector();
+        });
+        body.appendChild(addRowBtn);
+    } else if (block.type === 'testimonial') {
+        stage.innerHTML = renderBlockHtml(block);
+        body.appendChild(stage);
+
+        mountCategoryTabs(
+            [
+                { key: 'text', label: 'Textos' },
+                { key: 'color', label: 'Color' },
+                { key: 'size', label: 'Dimensiones' }
+            ],
+            (tab, tabEl) => {
+                if (tab === 'text') {
+                    [
+                        { key: 'quote', label: 'Cita / Testimonio' },
+                        { key: 'author', label: 'Autor' },
+                        { key: 'role', label: 'Cargo / Empresa' },
+                        { key: 'avatarUrl', label: 'URL Avatar (opcional)' }
+                    ].forEach(f => {
+                        const inp = document.createElement('input');
+                        inp.type = 'text';
+                        inp.className = 'grid-input';
+                        inp.value = block[f.key] || '';
+                        inp.addEventListener('input', () => {
+                            block[f.key] = inp.value;
+                            stage.innerHTML = renderBlockHtml(block);
+                            syncCanvasOnly();
+                        });
+                        tabEl.appendChild(makeLabeledField(f.label, inp));
+                    });
+                } else if (tab === 'color') {
+                    appendCardColorControls(tabEl, {
+                        surface: '#0a0f16',
+                        accent: '#38bdf8',
+                        text: '#e8eef5',
+                        border: '#38bdf8'
+                    });
+                } else if (tab === 'size') {
+                    tabEl.appendChild(makeSliderCard('Grosor borde (0 = sin borde)', 0, 4, block.borderWidth !== undefined ? block.borderWidth : 1, 'px', v => {
+                        block.borderWidth = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Radio esquinas', 0, 20, block.radius !== undefined ? block.radius : 10, 'px', v => {
+                        block.radius = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Relleno interno', 8, 36, block.paddingPx !== undefined ? block.paddingPx : 18, 'px', v => {
+                        block.paddingPx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Tamaño cita', 12, 24, block.quoteSizePx || 14, 'px', v => {
+                        block.quoteSizePx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Tamaño avatar', 28, 72, block.avatarSizePx || 42, 'px', v => {
+                        block.avatarSizePx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                }
+            }
+        );
+    } else if (block.type === 'footer-brand') {
+        stage.innerHTML = renderBlockHtml(block);
+        stage.querySelectorAll('a').forEach(a => a.addEventListener('click', ev => ev.preventDefault()));
+        body.appendChild(stage);
+
+        mountCategoryTabs(
+            [
+                { key: 'text', label: 'Textos' },
+                { key: 'color', label: 'Color' },
+                { key: 'size', label: 'Dimensiones' }
+            ],
+            (tab, tabEl) => {
+                if (tab === 'text') {
+                    const compGrid = document.createElement('div');
+                    compGrid.className = 'inspector-mini-grid-2';
+                    ['solark', 'grupo6'].forEach(cKey => {
+                        const cBtn = document.createElement('button');
+                        cBtn.type = 'button';
+                        cBtn.className = 'inspector-mini-choice';
+                        if ((block.company || 'solark') === cKey) cBtn.classList.add('is-active');
+                        cBtn.textContent = COMPANY_META[cKey].label;
+                        cBtn.addEventListener('click', () => {
+                            block.company = cKey;
+                            block.accentColor = COMPANY_META[cKey].color;
+                            block.borderColor = COMPANY_META[cKey].color;
+                            stage.innerHTML = renderBlockHtml(block);
+                            syncCanvasOnly();
+                            renderInspector();
+                        });
+                        compGrid.appendChild(cBtn);
+                    });
+                    tabEl.appendChild(makeLabeledField('Marca', compGrid));
+
+                    [
+                        { key: 'legalText', label: 'Texto legal' },
+                        { key: 'address', label: 'Dirección' }
+                    ].forEach(f => {
+                        const inp = document.createElement('input');
+                        inp.type = 'text';
+                        inp.className = 'grid-input';
+                        inp.value = block[f.key] || '';
+                        inp.addEventListener('input', () => {
+                            block[f.key] = inp.value;
+                            stage.innerHTML = renderBlockHtml(block);
+                            syncCanvasOnly();
+                        });
+                        tabEl.appendChild(makeLabeledField(f.label, inp));
+                    });
+
+                    (block.links || []).forEach(lnk => {
+                        const lBox = document.createElement('div');
+                        lBox.className = 'inspector-crop-cell';
+                        lBox.style.marginBottom = '0.4rem';
+                        const lblInp = document.createElement('input');
+                        lblInp.type = 'text';
+                        lblInp.className = 'grid-input';
+                        lblInp.value = lnk.label || '';
+                        lblInp.placeholder = 'Etiqueta enlace';
+                        lblInp.addEventListener('input', () => {
+                            lnk.label = lblInp.value;
+                            stage.innerHTML = renderBlockHtml(block);
+                            syncCanvasOnly();
+                        });
+                        const urlInp = document.createElement('input');
+                        urlInp.type = 'text';
+                        urlInp.className = 'grid-input';
+                        urlInp.style.marginTop = '0.25rem';
+                        urlInp.value = lnk.url || '';
+                        urlInp.placeholder = 'https://...';
+                        urlInp.addEventListener('input', () => {
+                            lnk.url = urlInp.value;
+                            stage.innerHTML = renderBlockHtml(block);
+                            syncCanvasOnly();
+                        });
+                        lBox.appendChild(lblInp);
+                        lBox.appendChild(urlInp);
+                        tabEl.appendChild(lBox);
+                    });
+                } else if (tab === 'color') {
+                    appendCardColorControls(tabEl, {
+                        surface: '#05080c',
+                        accent: '#34d399',
+                        text: '#e8eef5',
+                        border: '#10b981'
+                    });
+                } else if (tab === 'size') {
+                    tabEl.appendChild(makeSliderCard('Grosor borde (0 = sin borde)', 0, 4, block.borderWidth !== undefined ? block.borderWidth : 1, 'px', v => {
+                        block.borderWidth = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Radio esquinas', 0, 20, block.radius !== undefined ? block.radius : 10, 'px', v => {
+                        block.radius = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Relleno interno', 8, 36, block.paddingPx !== undefined ? block.paddingPx : 18, 'px', v => {
+                        block.paddingPx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                    tabEl.appendChild(makeSliderCard('Tamaño texto', 10, 18, block.bodySizePx || 11, 'px', v => {
+                        block.bodySizePx = v;
+                        stage.innerHTML = renderBlockHtml(block);
+                        syncCanvasOnly();
+                    }));
+                }
+            }
+        );
+    } else if (block.type === 'section') {
+        normalizeSectionRatios(block);
+
+        body.appendChild(makeSliderCard('Ancho de sección', 10, 100, block.widthPercent || 100, '%', v => {
+            block.widthPercent = v;
+            syncCanvasOnly();
+        }));
+
+        const layoutGrid = document.createElement('div');
+        layoutGrid.className = 'inspector-mini-grid-3';
+        [
+            { key: 'column', label: 'Columna' },
+            { key: 'row', label: 'Fila' },
+            { key: 'grid', label: 'Grid' }
+        ].forEach(l => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'inspector-mini-choice';
+            if ((block.layout || 'column') === l.key) b.classList.add('is-active');
+            b.textContent = l.label;
+            b.addEventListener('click', () => {
+                block.layout = l.key;
+                block.childRatios = [];
+                normalizeSectionRatios(block);
+                syncCanvasOnly();
+                renderInspector();
+            });
+            layoutGrid.appendChild(b);
+        });
+        body.appendChild(makeLabeledField('Distribución', layoutGrid));
+
+        body.appendChild(makeSliderCard('Espaciado (gap)', 0, 48, block.gap !== undefined ? block.gap : 12, 'px', v => {
+            block.gap = v;
+            syncCanvasOnly();
+        }));
+
+        if (block.children.length > 0) {
+            let activeChildIdx = 0;
+            const childPicker = document.createElement('div');
+            childPicker.className = 'inspector-mini-grid-2';
+
+            const grid3x3Wrap = document.createElement('div');
+            grid3x3Wrap.className = 'section-align-3x3';
+
+            const positions = [
+                { key: 'top-left', label: 'Arriba Izq' },
+                { key: 'top-center', label: 'Arriba Cen' },
+                { key: 'top-right', label: 'Arriba Der' },
+                { key: 'center-left', label: 'Centro Izq' },
+                { key: 'center-center', label: 'Centro' },
+                { key: 'center-right', label: 'Centro Der' },
+                { key: 'bottom-left', label: 'Abajo Izq' },
+                { key: 'bottom-center', label: 'Abajo Cen' },
+                { key: 'bottom-right', label: 'Abajo Der' }
+            ];
+
+            const renderGrid3x3 = () => {
+                grid3x3Wrap.innerHTML = '';
+                const targetChild = block.children[activeChildIdx];
+                if (!targetChild) return;
+                const currentPos = targetChild.selfAlign || 'center-center';
+
+                positions.forEach(p => {
+                    const cellBtn = document.createElement('button');
+                    cellBtn.type = 'button';
+                    cellBtn.className = 'section-align-cell';
+                    cellBtn.title = p.label;
+                    if (currentPos === p.key) cellBtn.classList.add('is-active');
+                    cellBtn.innerHTML = '<span class="section-align-dot"></span>';
+                    cellBtn.addEventListener('click', () => {
+                        targetChild.selfAlign = p.key;
+                        syncCanvasOnly();
+                        renderGrid3x3();
+                    });
+                    grid3x3Wrap.appendChild(cellBtn);
+                });
+            };
+
+            block.children.forEach((ch, idx) => {
+                const cBtn = document.createElement('button');
+                cBtn.type = 'button';
+                cBtn.className = 'inspector-mini-choice';
+                if (idx === activeChildIdx) cBtn.classList.add('is-active');
+                cBtn.textContent = `${idx + 1}. ${ch.type}`;
+                cBtn.addEventListener('click', () => {
+                    activeChildIdx = idx;
+                    childPicker.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
+                    cBtn.classList.add('is-active');
+                    renderGrid3x3();
+                });
+                childPicker.appendChild(cBtn);
+            });
+
+            body.appendChild(makeLabeledField('Elemento dentro de la sección', childPicker));
+            body.appendChild(makeLabeledField('Posición del elemento en la sección (3x3)', grid3x3Wrap));
+            renderGrid3x3();
+        }
+
+        const quickTypes = [
+            { type: 'section', label: '+ Sección' },
+            { type: 'heading', label: '+ Título' },
+            { type: 'text', label: '+ Texto' },
+            { type: 'image', label: '+ Imagen' },
+            { type: 'button', label: '+ Botón' },
+            { type: 'product-card', label: '+ Producto' }
+        ];
+        const addGrid = document.createElement('div');
+        addGrid.className = 'inspector-mini-grid-2';
+        quickTypes.forEach(qt => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-teal btn-sm';
+            btn.textContent = qt.label;
+            btn.addEventListener('click', () => {
+                if (!Array.isArray(block.children)) block.children = [];
+                insertBlockAtIndex(qt.type, block.children.length, block.children);
+                block.childRatios = [];
+                normalizeSectionRatios(block);
+            });
+            addGrid.appendChild(btn);
+        });
+        body.appendChild(makeLabeledField('Agregar bloque dentro', addGrid));
+    } else if (block.type === 'divider') {
+        body.appendChild(makeSinglePalette('Paleta de color', block.color || '#d1d5db', BUTTON_BG_COLOR_PRESETS, hex => {
+            block.color = hex;
+            syncCanvasOnly();
+        }));
+    }
+}
+
+function renderBuilderCanvas() {
+    syncCanvasPreviewFrame();
+    const canvas = document.getElementById('emailBuilderCanvas');
+    canvas.innerHTML = '';
+
+    const isEditMode = (APP_STATE.previewViewport || 'edit') === 'edit';
+
+    const renderBlockTree = (blocksList, containerEl, parentSection = null) => {
+        if (isEditMode) {
+            containerEl.appendChild(createDropSlot(0, blocksList, parentSection ? parentSection.id : null));
+        }
+
+        blocksList.forEach((block, idx) => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'canvas-block';
+            wrapper.draggable = true;
+            const isSelected = block.id === APP_STATE.builder.selectedBlockId;
+            if (isSelected) {
+                wrapper.classList.add('is-selected');
+            }
+
+            if (block.type === 'section') {
+                const wPct = Math.max(10, Math.min(100, Number(block.widthPercent) || 100));
+                wrapper.style.width = `${wPct}%`;
+                wrapper.style.boxSizing = 'border-box';
+                wrapper.style.border = isEditMode ? '2px dashed rgba(52, 211, 153, 1)' : 'none';
+                wrapper.style.borderRadius = '6px';
+                wrapper.style.padding = isEditMode ? '6px' : '0';
+
+                const innerZone = document.createElement('div');
+                const gap = Number(block.gap) >= 0 ? Number(block.gap) : 12;
+                const layout = block.layout || 'column';
+                innerZone.style.gap = `${gap}px`;
+                if (layout === 'row') {
+                    innerZone.style.display = 'flex';
+                    innerZone.style.flexDirection = 'row';
+                    innerZone.style.flexWrap = 'nowrap';
+                    innerZone.style.alignItems = 'stretch';
+                } else if (layout === 'grid') {
+                    innerZone.style.display = 'grid';
+                    innerZone.style.gridTemplateColumns = 'repeat(auto-fit, minmax(160px, 1fr))';
+                } else {
+                    innerZone.style.display = 'flex';
+                    innerZone.style.flexDirection = 'column';
+                }
+
+                if (!Array.isArray(block.children)) block.children = [];
+                if (!block.children.length && isEditMode) {
+                    const emptySecSlot = createDropSlot(0, block.children, block.id);
+                    emptySecSlot.style.minHeight = '64px';
+                    emptySecSlot.style.display = 'flex';
+                    emptySecSlot.style.alignItems = 'center';
+                    emptySecSlot.style.justifyContent = 'center';
+                    emptySecSlot.style.fontSize = '12px';
+                    emptySecSlot.style.color = '#6b7280';
+                    emptySecSlot.textContent = `Sección (${wPct}%) · Arrastra bloques aquí`;
+                    innerZone.appendChild(emptySecSlot);
+                } else {
+                    renderBlockTree(block.children, innerZone, block);
+                }
+
+                wrapper.appendChild(innerZone);
+
+                if (isSelected && isEditMode) {
+                    const dividerBar = document.createElement('div');
+                    dividerBar.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px;padding:4px 8px;background:rgba(15,23,42,0.9);border-radius:4px;font-size:11px;color:#e2e8f0;';
+                    dividerBar.addEventListener('click', ev => ev.stopPropagation());
+
+                    const wLabel = document.createElement('span');
+                    wLabel.textContent = `${wPct}%`;
+
+                    const wRange = document.createElement('input');
+                    wRange.type = 'range';
+                    wRange.min = '10';
+                    wRange.max = '100';
+                    wRange.value = String(wPct);
+                    wRange.className = 'styled-range';
+                    wRange.style.flex = '1';
+                    wRange.addEventListener('input', () => {
+                        block.widthPercent = Number(wRange.value);
+                        wLabel.textContent = `${block.widthPercent}%`;
+                        wrapper.style.width = `${block.widthPercent}%`;
+                        document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+                    });
+
+                    const layoutSel = document.createElement('select');
+                    layoutSel.className = 'grid-input';
+                    layoutSel.style.cssText = 'padding:2px 6px;font-size:11px;width:auto;';
+                    [
+                        { v: 'column', t: 'Columna' },
+                        { v: 'row', t: 'Fila' },
+                        { v: 'grid', t: 'Grid' }
+                    ].forEach(opt => {
+                        const o = document.createElement('option');
+                        o.value = opt.v;
+                        o.textContent = opt.t;
+                        if (layout === opt.v) o.selected = true;
+                        layoutSel.appendChild(o);
+                    });
+                    layoutSel.addEventListener('change', () => {
+                        block.layout = layoutSel.value;
+                        renderBuilderCanvas();
+                        renderInspector();
+                    });
+
+                    dividerBar.appendChild(wLabel);
+                    dividerBar.appendChild(wRange);
+                    dividerBar.appendChild(layoutSel);
+                    wrapper.appendChild(dividerBar);
+                }
+            } else {
+                const content = document.createElement('div');
+                content.innerHTML = renderBlockHtml(block);
+
+                content.querySelectorAll('a').forEach(linkEl => {
+                    linkEl.addEventListener('click', ev => {
+                        ev.preventDefault();
+                    });
+                });
+
+                if (block.type === 'image') {
+                    const hasImage = Boolean(sanitizeImageSrc(block.src));
+                    const emptySlot = content.querySelector('.image-empty-slot');
+                    if (emptySlot) {
+                        emptySlot.style.cursor = 'pointer';
+                        emptySlot.addEventListener('click', ev => {
+                            ev.stopPropagation();
+                            APP_STATE.builder.selectedBlockId = block.id;
+                            triggerImagePickerForBlock(block);
+                        });
+                    }
+
+                    const imgEl = content.querySelector('img');
+                    if (imgEl) {
+                        imgEl.style.cursor = 'pointer';
+                        imgEl.addEventListener('click', ev => {
+                            ev.stopPropagation();
+                            APP_STATE.builder.selectedBlockId = block.id;
+                            renderInspector();
+                            triggerImagePickerForBlock(block);
+                        });
+
+                        const stage = document.createElement('div');
+                        stage.className = 'image-stage-box';
+                        stage.style.width = `${block.widthPercent}%`;
+                        imgEl.style.width = '100%';
+                        stage.appendChild(imgEl);
+
+                        if (isSelected && isEditMode) {
+                            ['tl', 'tr', 'bl', 'br'].forEach(corner => {
+                                const handle = document.createElement('span');
+                                handle.className = `crop-corner-handle ${corner}`;
+                                handle.addEventListener('mousedown', ev => {
+                                    ev.stopPropagation();
+                                    ev.preventDefault();
+                                    APP_STATE.cornerDrag = {
+                                        block,
+                                        corner,
+                                        mode: APP_STATE.builder.imageDragMode,
+                                        startX: ev.clientX,
+                                        startY: ev.clientY,
+                                        rect: stage.getBoundingClientRect(),
+                                        origWidth: block.widthPercent,
+                                        origCropTop: block.cropTop,
+                                        origCropRight: block.cropRight,
+                                        origCropBottom: block.cropBottom,
+                                        origCropLeft: block.cropLeft
+                                    };
+                                });
+                                stage.appendChild(handle);
+                            });
+                        }
+
+                        content.innerHTML = '';
+                        content.style.textAlign = block.align;
+                        content.appendChild(stage);
+                    } else if (!hasImage) {
+                        content.style.cursor = 'pointer';
+                        content.addEventListener('click', ev => {
+                            ev.stopPropagation();
+                            APP_STATE.builder.selectedBlockId = block.id;
+                            triggerImagePickerForBlock(block);
+                        });
+                    }
+                }
+
+                wrapper.appendChild(content);
+            }
+
+            const controls = document.createElement('div');
+            controls.className = 'canvas-block-controls';
+
+            if (block.type === 'image' && isSelected) {
+                const modeBtn = document.createElement('button');
+                modeBtn.type = 'button';
+                modeBtn.className = 'canvas-mini-btn';
+                modeBtn.textContent = APP_STATE.builder.imageDragMode === 'scale' ? 'Drag: Escala' : 'Drag: Recorte';
+                modeBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    APP_STATE.builder.imageDragMode = APP_STATE.builder.imageDragMode === 'scale' ? 'crop' : 'scale';
+                    renderBuilderCanvas();
+                });
+                controls.appendChild(modeBtn);
+            }
+
+            const upBtn = document.createElement('button');
+            upBtn.type = 'button';
+            upBtn.className = 'canvas-mini-btn';
+            upBtn.innerHTML = '<i class="fa-solid fa-arrow-up"></i>';
+            upBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                if (idx > 0) {
+                    [blocksList[idx - 1], blocksList[idx]] = [blocksList[idx], blocksList[idx - 1]];
+                    renderBuilderCanvas();
+                }
+            });
+
+            const downBtn = document.createElement('button');
+            downBtn.type = 'button';
+            downBtn.className = 'canvas-mini-btn';
+            downBtn.innerHTML = '<i class="fa-solid fa-arrow-down"></i>';
+            downBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                if (idx < blocksList.length - 1) {
+                    [blocksList[idx + 1], blocksList[idx]] = [blocksList[idx], blocksList[idx + 1]];
+                    renderBuilderCanvas();
+                }
+            });
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'canvas-mini-btn danger';
+            delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+            delBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                removeBlockById(block.id);
+            });
+
+            controls.appendChild(upBtn);
+            controls.appendChild(downBtn);
+            controls.appendChild(delBtn);
+
+            wrapper.addEventListener('click', ev => {
+                ev.stopPropagation();
+                APP_STATE.builder.selectedBlockId = block.id;
+                renderBuilderCanvas();
+                renderInspector();
+            });
+
+            wrapper.addEventListener('dragstart', ev => {
+                ev.stopPropagation();
+                APP_STATE.builder.reorderingId = block.id;
+            });
+
+            wrapper.appendChild(controls);
+            containerEl.appendChild(wrapper);
+            if (isEditMode) {
+                containerEl.appendChild(createDropSlot(idx + 1, blocksList, parentSection ? parentSection.id : null));
+            }
+        });
+    };
+
+    if (!APP_STATE.builder.blocks.length) {
+        const emptySlot = createDropSlot(0, APP_STATE.builder.blocks, null);
+        emptySlot.style.height = '180px';
+        emptySlot.style.display = 'flex';
+        emptySlot.style.alignItems = 'center';
+        emptySlot.style.justifyContent = 'center';
+        emptySlot.style.color = '#6b7280';
+        emptySlot.textContent = 'Haz clic o arrastra bloques aquí para armar tu correo';
+        canvas.appendChild(emptySlot);
+        document.getElementById('campaignHtmlInput').value = '';
+        return;
+    }
+
+    renderBlockTree(APP_STATE.builder.blocks, canvas, null);
+    document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+}
+
+async function duplicateCampaignItem(item) {
+    const copyTitle = `${item.title || 'Campaña'} (Copia)`;
+    await syncRecord('campaigns', 'save', {
+        title: copyTitle,
+        color: item.color || '#34d399',
+        company: item.company || 'grupo6',
+        htmlContent: item.htmlContent || ''
+    });
+    notifyStatus('Campaña duplicada');
+}
+
+function copyCanvasHtmlButtonClick() {
+    const html = buildHtmlFromBlocks();
+    navigator.clipboard.writeText(html).then(() => {
+        notifyStatus('HTML copiado al portapapeles');
+    }).catch(() => {
+        notifyStatus('ERROR');
+    });
+}
+
+function toggleRawHtmlButtonClick() {
+    document.getElementById('rawHtmlDrawer').classList.toggle('hidden-view');
+}
+
+function applyRawHtmlButtonClick() {
+    loadBlocksFromHtml(document.getElementById('campaignHtmlInput').value);
+}
+
+function removeBlockButtonClick() {
+    if (APP_STATE.builder.selectedBlockId) {
+        removeBlockById(APP_STATE.builder.selectedBlockId);
+    }
+}
+
+function initCampaignCanvasEvents() {
+    injectToolbarAndPaletteExtensions();
+
+    document.getElementById('saveCampaignButton').addEventListener('click', () => saveRecordClick('campaigns'));
+    document.getElementById('saveCampaignTopButton').addEventListener('click', () => saveRecordClick('campaigns'));
+    document.getElementById('resetCampaignButton').addEventListener('click', () => resetRecordClick('campaigns'));
+    document.getElementById('copyCanvasHtmlButton').addEventListener('click', copyCanvasHtmlButtonClick);
+    document.getElementById('toggleRawHtmlButton').addEventListener('click', toggleRawHtmlButtonClick);
+    document.getElementById('applyRawHtmlButton').addEventListener('click', applyRawHtmlButtonClick);
+    document.getElementById('removeBlockButton').addEventListener('click', removeBlockButtonClick);
+
+    document.getElementById('previewViewportDesktopBtn').addEventListener('click', () => {
+        APP_STATE.previewViewport = 'desktop';
+        syncCanvasPreviewFrame();
+        renderBuilderCanvas();
+    });
+    document.getElementById('previewViewportMobileBtn').addEventListener('click', () => {
+        APP_STATE.previewViewport = 'mobile';
+        syncCanvasPreviewFrame();
+        renderBuilderCanvas();
+    });
+    document.getElementById('previewViewportEditBtn').addEventListener('click', () => {
+        APP_STATE.previewViewport = 'edit';
+        syncCanvasPreviewFrame();
+        renderBuilderCanvas();
+    });
+
+    initColorPresets('campaignColorPresets', 'campaignColorInput', CAMPAIGN_COLOR_PRESETS);
+
+    document.querySelectorAll('.company-choice-btn').forEach(btn => {
+        btn.addEventListener('click', () => setSelectedCompany(btn.dataset.company));
+    });
+
+    document.querySelectorAll('.palette-item').forEach(item => {
+        item.addEventListener('dragstart', () => {
+            APP_STATE.builder.draggedBlockType = item.dataset.blockType;
+            APP_STATE.builder.reorderingId = null;
+        });
+        item.addEventListener('click', () => {
+            appendBlockToCanvas(item.dataset.blockType);
+        });
+    });
+
+    syncCanvasPreviewFrame();
+    renderBuilderCanvas();
+}

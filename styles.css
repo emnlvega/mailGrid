@@ -30,6 +30,10 @@
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   --grid-line: rgba(148, 163, 184, 0.045);
   --color-transparent: transparent;
+
+  --bg-input: var(--bg-void);
+  --text-dim: var(--text-muted);
+  --teal-bright: var(--grid-teal);
 }
 
 *,
@@ -2603,4 +2607,166 @@ select.grid-input optgroup {
   position: sticky;
   top: 0;
   z-index: 20;
+}
+
+.gmail-product-card,
+.gmail-testimonial,
+.gmail-footer-brand {
+  box-sizing: border-box;
+}
+
+.email-canvas-dropzone .gmail-section,
+.canvas-viewport-frame .gmail-section {
+  position: relative;
+  border: 2px solid #0284c7 !important;
+  background: rgba(2, 132, 199, 0.08) !important;
+  border-radius: 6px;
+  padding: 0.5rem;
+  min-height: 54px;
+}
+
+.email-canvas-dropzone .gmail-section .gmail-section,
+.canvas-viewport-frame .gmail-section .gmail-section {
+  border-color: #059669 !important;
+  background: rgba(5, 150, 105, 0.08) !important;
+}
+
+.section-align-3x3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.35rem;
+  padding: 0.45rem;
+  background: var(--bg-void);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.section-align-cell {
+  height: 30px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.section-align-cell:hover {
+  border-color: var(--border-teal);
+  background: var(--bg-elevated);
+}
+
+.section-align-cell.is-active {
+  border-color: var(--gold);
+  background: var(--gold-dim);
+}
+
+.section-align-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.section-align-cell.is-active .section-align-dot {
+  background: var(--gold-bright);
+}
+
+.canvas-block {
+  position: relative;
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  border-radius: 6px;
+  padding: 0.45rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.canvas-block:hover {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+}
+
+.canvas-block:has(.gmail-section) {
+  border: 2px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.canvas-block:has(.gmail-section) .canvas-block:has(.gmail-section) {
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.06);
+}
+
+.section-pair-track {
+  position: relative;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--bg-void);
+  border: 1px solid var(--border);
+  overflow: visible;
+  cursor: ew-resize;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  margin-top: 0.25rem;
+}
+
+.section-pair-fill-left {
+  height: 100%;
+  border-radius: 5px 0 0 5px;
+  background: rgba(56, 189, 248, 0.22);
+  pointer-events: none;
+}
+
+.section-pair-thumb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 26px;
+  border-radius: 4px;
+  background: var(--gold-bright);
+  border: 1px solid var(--bg-void);
+  pointer-events: none;
+}
+
+.section-divider-v {
+  flex: 0 0 8px;
+  width: 8px;
+  align-self: stretch;
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.35);
+  border: 1px solid #38bdf8;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.section-divider-v:hover,
+.section-divider-v:active {
+  background: rgba(212, 175, 55, 0.55);
+  border-color: #d4af37;
+}
+
+.section-divider-h {
+  flex: 0 0 8px;
+  height: 8px;
+  width: 100%;
+  cursor: row-resize;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.35);
+  border: 1px solid #38bdf8;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.section-divider-h:hover,
+.section-divider-h:active {
+  background: rgba(212, 175, 55, 0.55);
+  border-color: #d4af37;
 }
