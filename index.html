@@ -608,5 +608,18 @@
 
     <script src="canvas.js"></script>
     <script src="app.js"></script>
+    <script src="schedules.js"></script>
+    <script src="categories.js"></script>
+    <script src="contacts.js"></script>
+    <script src="stats.js"></script>
+    <script src="logs.js"></script>
+    <script>
+        refreshSelectorOptions();
+        initCampaignCanvasEvents();
+        const savedSession = localStorage.getItem(APP_CONFIG.sessionStorageKey);
+        if (savedSession) {
+            enterWorkspace(savedSession, false);
+        }
+    </script>
 </body>
 </html>

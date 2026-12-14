@@ -1,0 +1,684 @@
+function toHour24(hour12, period) {
+    const h = Number(hour12) % 12;
+    return period === 'PM' ? h + 12 : h;
+}
+
+function fromHour24(hour24) {
+    const h = Number(hour24);
+    const period = h >= 12 ? 'PM' : 'AM';
+    const mod = h % 12;
+    const hour12 = mod === 0 ? 12 : mod;
+    return { hour12, period };
+}
+
+function getScheduleHourKey(hour12, period) {
+    return `${period}:${hour12}`;
+}
+
+function setSchedulePeriod(period) {
+    APP_STATE.schedulePeriod = period === 'PM' ? 'PM' : 'AM';
+    document.querySelectorAll('.period-toggle-btn').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.period === APP_STATE.schedulePeriod);
+    });
+    renderScheduleSelectors();
+}
+
+function setSelectedScheduleCampaign(campaignId) {
+    const input = document.getElementById('scheduleCampaignSelect');
+    if (input) input.value = campaignId || '';
+    renderScheduleCampaignPicker();
+    updateScheduleValidationBanner();
+}
+
+function countActiveContactsForCategories(catIds) {
+    const contacts = APP_STATE.records.contacts || [];
+    const active = contacts.filter(c => c.active !== false);
+    if (!catIds || !catIds.length) return active.length;
+    const allowed = new Set(catIds.map(String));
+    return active.filter(c => {
+        const ids = getContactCategoryIds(c);
+        for (const id of ids) {
+            if (allowed.has(String(id))) return true;
+        }
+        return false;
+    }).length;
+}
+
+function updateScheduleValidationBanner() {
+    const banner = document.getElementById('scheduleValidationBanner');
+    if (!banner) return;
+
+    const campaignId = document.getElementById('scheduleCampaignSelect')?.value;
+    const camp = (APP_STATE.records.campaigns || []).find(c => c._id === campaignId);
+    const catIds = Array.from(APP_STATE.pickedScheduleCategories);
+    const warnings = [];
+
+    if (!camp) {
+        warnings.push('No hay campaña seleccionada.');
+    } else {
+        if (!String(camp.title || '').trim()) warnings.push('La campaña no tiene asunto.');
+        if (!String(camp.htmlContent || '').trim()) warnings.push('La campaña no tiene contenido HTML.');
+    }
+
+    const activeCount = countActiveContactsForCategories(catIds);
+    if (activeCount === 0) {
+        warnings.push(catIds.length ? 'Las categorías seleccionadas no tienen contactos activos.' : 'No hay contactos activos.');
+    }
+
+    if (!warnings.length) {
+        banner.classList.add('hidden-view');
+        banner.textContent = '';
+    } else {
+        banner.classList.remove('hidden-view');
+        banner.textContent = `Validación: ${warnings.join(' · ')} (${activeCount} contactos activos)`;
+    }
+}
+
+function renderScheduleCampaignPicker() {
+    const grid = document.getElementById('scheduleCampaignGrid');
+    const input = document.getElementById('scheduleCampaignSelect');
+    if (!grid || !input) return;
+
+    const campaigns = APP_STATE.records.campaigns || [];
+    if (!campaigns.length) {
+        grid.innerHTML = '<span class="mono-tag">No hay campañas guardadas</span>';
+        input.value = '';
+        updateScheduleValidationBanner();
+        return;
+    }
+
+    if (!input.value || !campaigns.some(c => c._id === input.value)) {
+        input.value = campaigns[0]._id;
+    }
+
+    grid.innerHTML = '';
+    campaigns.forEach(camp => {
+        const accent = camp.color || '#34d399';
+        const comp = getCompanyMeta(camp.company);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'campaign-choice-card';
+        btn.style.setProperty('--camp-accent', accent);
+        if (input.value === camp._id) btn.classList.add('is-picked');
+
+        const left = document.createElement('span');
+        left.className = 'campaign-choice-left';
+
+        const dot = document.createElement('span');
+        dot.className = 'campaign-choice-dot';
+
+        const title = document.createElement('span');
+        title.className = 'campaign-choice-title';
+        title.textContent = camp.title || 'Sin asunto';
+
+        left.appendChild(dot);
+        left.appendChild(title);
+
+        const compDot = document.createElement('span');
+        compDot.className = 'company-dot';
+        compDot.style.setProperty('--company-color', comp.color);
+
+        btn.appendChild(left);
+        btn.appendChild(compDot);
+
+        btn.addEventListener('click', () => {
+            setSelectedScheduleCampaign(camp._id);
+        });
+
+        grid.appendChild(btn);
+    });
+
+    updateScheduleValidationBanner();
+}
+
+function populateFormValues(modelName, item) {
+    const model = RECORD_MODELS[modelName];
+    for (const [field, elId] of Object.entries(model.formIds)) {
+        const el = document.getElementById(elId);
+        if (!el) continue;
+        if (field === 'company') {
+            setSelectedCompany(item.company || 'grupo6');
+            continue;
+        }
+        el.value = item[field] || (field === 'color' ? '#34d399' : '');
+    }
+
+    if (modelName === 'schedules') {
+        setSelectedScheduleCampaign(item.campaignId || '');
+        APP_STATE.pickedScheduleCategories = new Set(JSON.parse(item.categoryIds || '[]'));
+        if (item.scheduledAt) {
+            const dt = new Date(item.scheduledAt);
+            const dayCode = dt.getDay();
+            const parsedHour = fromHour24(dt.getHours());
+            APP_STATE.schedulePeriod = parsedHour.period;
+            APP_STATE.pickedScheduleDays = new Set([dayCode]);
+            APP_STATE.pickedScheduleHours = new Set([getScheduleHourKey(parsedHour.hour12, parsedHour.period)]);
+        }
+        setSchedulePeriod(APP_STATE.schedulePeriod);
+    }
+
+    if (modelName === 'campaigns') {
+        setSelectedCompany(item.company || 'grupo6');
+        loadBlocksFromHtml(item.htmlContent || '');
+    }
+
+    refreshAllColorPresets();
+}
+
+function resetFormValues(modelName) {
+    const model = RECORD_MODELS[modelName];
+    for (const [field, elId] of Object.entries(model.formIds)) {
+        const el = document.getElementById(elId);
+        if (!el) continue;
+        if (field === 'color') {
+            el.value = modelName === 'categories' ? '#5aa9d6' : '#34d399';
+        } else if (field === 'company') {
+            setSelectedCompany('grupo6');
+        } else {
+            el.value = '';
+        }
+    }
+
+    if (modelName === 'schedules') {
+        APP_STATE.pickedScheduleCategories.clear();
+        APP_STATE.pickedScheduleDays.clear();
+        APP_STATE.pickedScheduleHours.clear();
+        renderScheduleCampaignPicker();
+        setSchedulePeriod('AM');
+    }
+
+    if (modelName === 'campaigns') {
+        setSelectedCompany('grupo6');
+        APP_STATE.builder.blocks = [];
+        APP_STATE.builder.selectedBlockId = null;
+        renderBuilderCanvas();
+        renderInspector();
+    }
+
+    refreshAllColorPresets();
+}
+
+function getBaseWeekMonday() {
+    const now = new Date();
+    const day = now.getDay();
+    const diffToMonday = day === 0 ? -6 : 1 - day;
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday, 0, 0, 0, 0);
+}
+
+function togglePickedItem(setRef, key, forceMode = null) {
+    const mode = forceMode || (setRef.has(key) ? 'remove' : 'add');
+    if (mode === 'add') setRef.add(key);
+    else setRef.delete(key);
+    renderScheduleSelectors();
+    updateScheduleValidationBanner();
+}
+
+function renderScheduleSelectors() {
+    const catWrap = document.getElementById('scheduleCategoryChips');
+    const dayWrap = document.getElementById('scheduleDayGrid');
+    const hourWrap = document.getElementById('scheduleHourGrid');
+    if (!catWrap || !dayWrap || !hourWrap) return;
+
+    catWrap.innerHTML = '';
+    (APP_STATE.records.categories || []).forEach(cat => {
+        const catColor = cat.color || '#5aa9d6';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'grid-cell-btn category-chip-colored';
+        btn.style.setProperty('--cat-color', catColor);
+        btn.textContent = cat.name;
+        if (APP_STATE.pickedScheduleCategories.has(cat._id)) btn.classList.add('is-picked');
+        btn.addEventListener('mousedown', ev => {
+            if (ev.button !== 0) return;
+            const mode = APP_STATE.pickedScheduleCategories.has(cat._id) ? 'remove' : 'add';
+            APP_STATE.dragSelect = { active: true, targetKind: 'schedCat', mode };
+            togglePickedItem(APP_STATE.pickedScheduleCategories, cat._id, mode);
+        });
+        btn.addEventListener('mouseenter', () => {
+            if (APP_STATE.dragSelect.active && APP_STATE.dragSelect.targetKind === 'schedCat') {
+                togglePickedItem(APP_STATE.pickedScheduleCategories, cat._id, APP_STATE.dragSelect.mode);
+            }
+        });
+        catWrap.appendChild(btn);
+    });
+
+    const days = [
+        { code: 1, label: 'Lunes' },
+        { code: 2, label: 'Martes' },
+        { code: 3, label: 'Miércoles' },
+        { code: 4, label: 'Jueves' },
+        { code: 5, label: 'Viernes' },
+        { code: 6, label: 'Sábado' },
+        { code: 0, label: 'Domingo' }
+    ];
+    dayWrap.innerHTML = '';
+    days.forEach(d => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'grid-cell-btn';
+        btn.textContent = d.label;
+        if (APP_STATE.pickedScheduleDays.has(d.code)) btn.classList.add('is-picked');
+        btn.addEventListener('mousedown', ev => {
+            if (ev.button !== 0) return;
+            const mode = APP_STATE.pickedScheduleDays.has(d.code) ? 'remove' : 'add';
+            APP_STATE.dragSelect = { active: true, targetKind: 'schedDay', mode };
+            togglePickedItem(APP_STATE.pickedScheduleDays, d.code, mode);
+        });
+        btn.addEventListener('mouseenter', () => {
+            if (APP_STATE.dragSelect.active && APP_STATE.dragSelect.targetKind === 'schedDay') {
+                togglePickedItem(APP_STATE.pickedScheduleDays, d.code, APP_STATE.dragSelect.mode);
+            }
+        });
+        dayWrap.appendChild(btn);
+    });
+
+    const displayHours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    const activePeriod = APP_STATE.schedulePeriod || 'AM';
+    const periodSuffix = activePeriod.toLowerCase();
+    hourWrap.innerHTML = '';
+    displayHours.forEach(h12 => {
+        const key = getScheduleHourKey(h12, activePeriod);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'grid-cell-btn';
+        btn.textContent = `${h12}:00${periodSuffix}`;
+        if (APP_STATE.pickedScheduleHours.has(key)) btn.classList.add('is-picked');
+        btn.addEventListener('mousedown', ev => {
+            if (ev.button !== 0) return;
+            const mode = APP_STATE.pickedScheduleHours.has(key) ? 'remove' : 'add';
+            APP_STATE.dragSelect = { active: true, targetKind: 'schedHour', mode };
+            togglePickedItem(APP_STATE.pickedScheduleHours, key, mode);
+        });
+        btn.addEventListener('mouseenter', () => {
+            if (APP_STATE.dragSelect.active && APP_STATE.dragSelect.targetKind === 'schedHour') {
+                togglePickedItem(APP_STATE.pickedScheduleHours, key, APP_STATE.dragSelect.mode);
+            }
+        });
+        hourWrap.appendChild(btn);
+    });
+
+    syncTestButtonVisibility();
+}
+
+async function createSchedulesFromSelection() {
+    const campaignId = document.getElementById('scheduleCampaignSelect').value;
+    const catArray = Array.from(APP_STATE.pickedScheduleCategories);
+    const categoryIds = JSON.stringify(catArray);
+    const editId = document.getElementById('scheduleIdInput').value;
+
+    if (!campaignId || !APP_STATE.pickedScheduleDays.size || !APP_STATE.pickedScheduleHours.size) {
+        notifyStatus('Selecciona campaña, día y hora');
+        return;
+    }
+
+    const camp = (APP_STATE.records.campaigns || []).find(c => c._id === campaignId);
+    const activeCount = countActiveContactsForCategories(catArray);
+    if (!String(camp?.title || '').trim() || !String(camp?.htmlContent || '').trim()) {
+        notifyStatus('Aviso: campaña sin asunto o sin contenido HTML');
+    } else if (activeCount === 0) {
+        notifyStatus('Aviso: no hay contactos activos para esa selección');
+    }
+
+    const monday = getBaseWeekMonday();
+    const batchItems = [];
+    const hour24List = Array.from(APP_STATE.pickedScheduleHours).map(entry => {
+        const [per, hStr] = String(entry).split(':');
+        return toHour24(Number(hStr), per);
+    });
+
+    APP_STATE.pickedScheduleDays.forEach(dayCode => {
+        const offsetFromMonday = dayCode === 0 ? 6 : dayCode - 1;
+        hour24List.forEach(hourVal => {
+            const dt = new Date(
+                monday.getFullYear(),
+                monday.getMonth(),
+                monday.getDate() + offsetFromMonday,
+                hourVal,
+                0,
+                0,
+                0
+            );
+            batchItems.push({
+                campaignId,
+                categoryIds,
+                scheduledAt: dt.toISOString(),
+                status: 'pending',
+                sentLogs: '[]'
+            });
+        });
+    });
+
+    if (editId && batchItems.length === 1) {
+        await syncRecord('schedules', 'save', { _id: editId, ...batchItems[0] });
+    } else {
+        if (editId) {
+            await callBackend('api', { entity: 'schedules', action: 'remove', payload: { _id: editId } });
+        }
+        await syncRecord('schedules', 'bulkInsert', { items: batchItems });
+    }
+
+    resetFormValues('schedules');
+    notifyStatus('Schedule guardado');
+}
+
+async function cloneScheduleSingle(sch, daysOffset = 7) {
+    const dt = new Date(sch.scheduledAt);
+    const nextDt = new Date(dt.getTime() + daysOffset * 24 * 60 * 60 * 1000);
+    await syncRecord('schedules', 'save', {
+        campaignId: sch.campaignId,
+        categoryIds: sch.categoryIds || '[]',
+        scheduledAt: nextDt.toISOString(),
+        status: 'pending',
+        sentLogs: '[]'
+    });
+    notifyStatus(`Schedule clonado (+${daysOffset} días)`);
+}
+
+async function cloneWeekSchedulesToNextWeek() {
+    const all = APP_STATE.records.schedules || [];
+    if (!all.length) {
+        notifyStatus('No hay schedules para clonar');
+        return;
+    }
+    const items = all.map(sch => {
+        const dt = new Date(sch.scheduledAt);
+        const nextDt = new Date(dt.getTime() + 7 * 24 * 60 * 60 * 1000);
+        return {
+            campaignId: sch.campaignId,
+            categoryIds: sch.categoryIds || '[]',
+            scheduledAt: nextDt.toISOString(),
+            status: 'pending',
+            sentLogs: '[]'
+        };
+    });
+    await syncRecord('schedules', 'bulkInsert', { items });
+    notifyStatus(`${items.length} schedules clonados a la siguiente semana`);
+}
+
+async function runScheduleNow(sch) {
+    if (!sch || !sch._id) return;
+    const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+    const catIds = JSON.parse(sch.categoryIds || '[]');
+    const activeCount = countActiveContactsForCategories(catIds);
+    if (!String(camp?.title || '').trim() || !String(camp?.htmlContent || '').trim()) {
+        notifyStatus('No se puede ejecutar: campaña sin asunto o HTML');
+        return;
+    }
+    if (activeCount === 0) {
+        notifyStatus('No se puede ejecutar: sin contactos activos');
+        return;
+    }
+
+    const tempWrap = document.createElement('div');
+    tempWrap.innerHTML = camp.htmlContent || '';
+    const rawVars = (camp.htmlContent || '').match(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g) || [];
+    const samples = getSampleVariables();
+    const missing = Array.from(new Set(rawVars.map(v => v.replace(/\{\{|\}\}/g, '').trim()))).filter(k => !samples[k]);
+    if (missing.length) {
+        notifyStatus(`Aviso: variables sin ejemplo (${missing.join(', ')})`);
+    }
+
+    try {
+        notifyStatus('Ejecutando schedule ahora...');
+        const res = await callBackend('api', {
+            entity: 'schedules',
+            action: 'runScheduleNow',
+            payload: {
+                scheduleId: sch._id,
+                subjectSnapshot: camp.title,
+                contentHash: computeContentHash(camp.htmlContent)
+            }
+        });
+        await syncRecord('schedules', 'list');
+        await fetchWixLogs(false);
+        notifyStatus(`Ejecutado: ${res.sentCount || 0} enviados`);
+    } catch (err) {
+        notifyStatus('ERROR al ejecutar schedule');
+    }
+}
+
+async function clearSchedulesForDay(dayIndexFromMonday) {
+    const monday = getBaseWeekMonday();
+    const dayStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayIndexFromMonday, 0, 0, 0, 0);
+    const dayEnd = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayIndexFromMonday, 23, 59, 59, 999);
+
+    const targets = (APP_STATE.records.schedules || []).filter(s => {
+        const dt = new Date(s.scheduledAt);
+        return dt >= dayStart && dt <= dayEnd;
+    });
+
+    for (const sch of targets) {
+        await callBackend('api', { entity: 'schedules', action: 'remove', payload: { _id: sch._id } });
+    }
+    await syncRecord('schedules', 'list');
+    notifyStatus('Día limpiado');
+}
+
+async function clearEntireWeekSchedules() {
+    const all = APP_STATE.records.schedules || [];
+    for (const sch of all) {
+        await callBackend('api', { entity: 'schedules', action: 'remove', payload: { _id: sch._id } });
+    }
+    await syncRecord('schedules', 'list');
+    notifyStatus('Semana limpiada');
+}
+
+function renderWeeklyTimeline() {
+    const container = document.getElementById('weeklyTimelineContainer');
+    if (!container) return;
+
+    const monday = getBaseWeekMonday();
+    const dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+    const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
+        new Date(a.scheduledAt) - new Date(b.scheduledAt)
+    );
+
+    container.innerHTML = '';
+
+    for (let i = 0; i < 7; i++) {
+        const dayStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i, 0, 0, 0, 0);
+        const dayEnd = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i, 23, 59, 59, 999);
+
+        const col = document.createElement('div');
+        col.className = 'timeline-day-col';
+
+        const header = document.createElement('div');
+        header.className = 'timeline-day-header';
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'timeline-day-name';
+        titleSpan.textContent = dayNames[i];
+
+        const daySchedules = schedules.filter(s => {
+            const dt = new Date(s.scheduledAt);
+            return dt >= dayStart && dt <= dayEnd;
+        });
+
+        const countPill = document.createElement('span');
+        countPill.className = 'timeline-day-count';
+        countPill.textContent = String(daySchedules.length);
+
+        header.appendChild(titleSpan);
+        header.appendChild(countPill);
+
+        const eventsWrap = document.createElement('div');
+        eventsWrap.className = 'timeline-day-events';
+
+        if (!daySchedules.length) {
+            const emptySlot = document.createElement('div');
+            emptySlot.className = 'timeline-empty-slot';
+            emptySlot.textContent = 'Libre';
+            eventsWrap.appendChild(emptySlot);
+        }
+
+        daySchedules.forEach(sch => {
+            const dt = new Date(sch.scheduledAt);
+            const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+            const campColor = (camp && camp.color) || '#34d399';
+            const comp = getCompanyMeta(camp && camp.company);
+            const catIds = JSON.parse(sch.categoryIds || '[]');
+            const catNames = catIds
+                .map(id => (APP_STATE.records.categories || []).find(c => c._id === id)?.name)
+                .filter(Boolean)
+                .join(', ');
+
+            const evCard = document.createElement('div');
+            evCard.className = 'timeline-event-card';
+            evCard.style.setProperty('--camp-color', campColor);
+
+            const headRow = document.createElement('div');
+            headRow.className = 'timeline-event-head';
+
+            const timeWrap = document.createElement('div');
+            timeWrap.className = 'timeline-event-time-wrap';
+
+            const compDot = document.createElement('span');
+            compDot.className = 'company-dot';
+            compDot.style.setProperty('--company-color', comp.color);
+
+            const timeTag = document.createElement('span');
+            timeTag.className = 'timeline-event-time';
+            timeTag.textContent = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+            timeWrap.appendChild(compDot);
+            timeWrap.appendChild(timeTag);
+            headRow.appendChild(timeWrap);
+
+            const titleEl = document.createElement('div');
+            titleEl.className = 'timeline-event-title';
+            titleEl.textContent = camp ? camp.title : 'Campaña';
+
+            const catsEl = document.createElement('div');
+            catsEl.className = 'timeline-event-cats';
+            catsEl.textContent = `${catNames || 'Todas'} · ${sch.status || 'pending'}`;
+
+            evCard.appendChild(headRow);
+            evCard.appendChild(titleEl);
+            evCard.appendChild(catsEl);
+
+            if (APP_STATE.selectedTimelineEventId === sch._id) {
+                const toolbar = document.createElement('div');
+                toolbar.className = 'timeline-event-toolbar';
+
+                const runBtn = document.createElement('button');
+                runBtn.type = 'button';
+                runBtn.className = 'timeline-mini-icon';
+                runBtn.title = 'Ejecutar ahora';
+                runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+                runBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    runScheduleNow(sch);
+                });
+
+                const editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.className = 'timeline-mini-icon';
+                editBtn.title = 'Editar';
+                editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+                editBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    populateFormValues('schedules', sch);
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'timeline-mini-icon';
+                delBtn.title = 'Eliminar';
+                delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+                delBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    if (APP_STATE.selectedTimelineEventId === sch._id) {
+                        APP_STATE.selectedTimelineEventId = null;
+                    }
+                    deleteRecordClick('schedules', sch._id);
+                });
+
+                toolbar.appendChild(runBtn);
+                toolbar.appendChild(editBtn);
+                toolbar.appendChild(delBtn);
+                evCard.appendChild(toolbar);
+            }
+
+            evCard.addEventListener('click', ev => {
+                ev.stopPropagation();
+                APP_STATE.selectedTimelineEventId =
+                    APP_STATE.selectedTimelineEventId === sch._id ? null : sch._id;
+                renderWeeklyTimeline();
+            });
+
+            eventsWrap.appendChild(evCard);
+        });
+
+        const footer = document.createElement('div');
+        footer.className = 'timeline-day-footer';
+
+        const clearDayBtn = document.createElement('button');
+        clearDayBtn.type = 'button';
+        clearDayBtn.className = 'timeline-clear-day-btn';
+        clearDayBtn.innerHTML = '<i class="fa-solid fa-broom"></i>';
+        clearDayBtn.addEventListener('click', () => clearSchedulesForDay(i));
+        footer.appendChild(clearDayBtn);
+
+        col.appendChild(header);
+        col.appendChild(eventsWrap);
+        col.appendChild(footer);
+        container.appendChild(col);
+    }
+}
+
+function isOnlyAdminPickedInSchedule() {
+    const adminIds = new Set(
+        (APP_STATE.records.categories || [])
+            .filter(c => String(c.name || '').trim().toUpperCase() === 'ADMIN')
+            .map(c => c._id)
+    );
+    if (!adminIds.size) return false;
+    if (APP_STATE.pickedScheduleCategories.size !== 1) return false;
+    const onlyId = Array.from(APP_STATE.pickedScheduleCategories)[0];
+    return adminIds.has(onlyId);
+}
+
+function syncTestButtonVisibility() {
+    const btn = document.getElementById('sendTestAdminButton');
+    if (!btn) return;
+    btn.classList.toggle('hidden-view', !isOnlyAdminPickedInSchedule());
+}
+
+async function sendTestAdminButtonClick() {
+    const campaignId = document.getElementById('scheduleCampaignSelect')?.value;
+    if (!campaignId) {
+        notifyStatus('Selecciona una campaña primero');
+        return;
+    }
+    if (!isOnlyAdminPickedInSchedule()) {
+        notifyStatus('Selecciona solo ADMIN');
+        return;
+    }
+
+    const camp = (APP_STATE.records.campaigns || []).find(c => c._id === campaignId);
+    if (!String(camp?.title || '').trim() || !String(camp?.htmlContent || '').trim()) {
+        notifyStatus('La campaña necesita asunto y contenido HTML');
+        return;
+    }
+
+    try {
+        notifyStatus('Enviando prueba a ADMIN...');
+        const res = await callBackend('api', {
+            entity: 'campaigns',
+            action: 'sendTestCampaign',
+            payload: { campaignId }
+        });
+        notifyStatus(`Enviados: ${res.sentCount || 0} / ${res.contactsMatched || 0} ADMIN`);
+        await fetchWixLogs(false);
+    } catch (err) {
+        notifyStatus('ERROR');
+    }
+}
+
+document.getElementById('saveScheduleButton').addEventListener('click', () => saveRecordClick('schedules'));
+document.getElementById('resetScheduleButton').addEventListener('click', () => resetRecordClick('schedules'));
+document.getElementById('clearWeekSchedulesButton').addEventListener('click', clearWeekSchedulesButtonClick);
+document.getElementById('sendTestAdminButton').addEventListener('click', sendTestAdminButtonClick);
+document.querySelectorAll('.period-toggle-btn').forEach(btn => {
+    btn.addEventListener('click', () => setSchedulePeriod(btn.dataset.period));
+});
