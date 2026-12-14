@@ -116,31 +116,100 @@ async function processMappedCsvImport() {
     const catLookup = new Map(
         (APP_STATE.records.categories || []).map(c => [String(c.name || '').toLowerCase().trim(), c._id])
     );
+    const existingByEmail = new Map(
+        (APP_STATE.records.contacts || []).map(c => [normalizeEmail(c.email), c])
+    );
+    const seenCsvEmails = new Set();
 
-    const items = APP_STATE.csvRows.map(row => {
-        const email = String(row[eCol] || '').trim();
-        if (!email) return null;
+    const valid = [];
+    const duplicates = [];
+    const invalid = [];
+
+    (APP_STATE.csvRows || []).forEach((row, idx) => {
+        const rawEmail = String(row[eCol] || '').trim();
+        const email = normalizeEmail(rawEmail);
         const name = nCol ? String(row[nCol] || '').trim() : '';
         let catId = fallbackCatId;
         if (cCol) {
             const rawCat = String(row[cCol] || '').toLowerCase().trim();
             if (catLookup.has(rawCat)) catId = catLookup.get(rawCat);
         }
-        return { email, name, categoryId: catId || '', active: true };
-    }).filter(Boolean);
+        const entry = { email, name, categoryId: catId || '', active: true, _rowIndex: idx + 2, _rawEmail: rawEmail };
 
-    if (!items.length) {
+        if (!isValidEmail(email)) {
+            invalid.push(entry);
+            return;
+        }
+        if (existingByEmail.has(email) || seenCsvEmails.has(email)) {
+            duplicates.push({ ...entry, _existing: existingByEmail.get(email) || null });
+            return;
+        }
+        seenCsvEmails.add(email);
+        valid.push(entry);
+    });
+
+    if (!valid.length && !duplicates.length && !invalid.length) {
         notifyStatus('Sin filas válidas');
         return;
     }
 
-    await syncRecord('contacts', 'bulkInsert', { items });
-    document.getElementById('csvFileInput').value = '';
-    document.getElementById('csvFileMeta').textContent = 'Sin archivo cargado';
-    APP_STATE.csvHeaders = [];
-    APP_STATE.csvRows = [];
-    renderCsvMapper();
-    notifyStatus(`${items.length} contactos importados`);
+    let modal = document.getElementById('csvImportSummaryModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'csvImportSummaryModal';
+        modal.className = 'grid-panel panel-pad';
+        document.getElementById('csvMapperBox')?.insertAdjacentElement('afterend', modal);
+    }
+
+    const fmtSample = arr => arr.slice(0, 5).map(r => `<li>${r._rawEmail || r.email || '(vacío)'}</li>`).join('') || '<li>-</li>';
+    modal.classList.remove('hidden-view');
+    modal.innerHTML = `
+        <div class="panel-bar"><span class="badge-gold">RESUMEN CSV</span></div>
+        <p>Válidos: <strong>${valid.length}</strong> | Duplicados: <strong>${duplicates.length}</strong> | Inválidos: <strong>${invalid.length}</strong></p>
+        <div><strong>Válidos (primeros 5):</strong><ul>${fmtSample(valid)}</ul></div>
+        <div><strong>Duplicados (primeros 5):</strong><ul>${fmtSample(duplicates)}</ul></div>
+        <div><strong>Inválidos (primeros 5):</strong><ul>${fmtSample(invalid)}</ul></div>
+        <label><input type="checkbox" id="csvUpdateExistingCheckbox"> Actualizar existentes</label>
+        <div class="action-row">
+            <button type="button" id="confirmCsvSummaryBtn" class="btn-gold btn-sm">Ejecutar importación</button>
+            <button type="button" id="cancelCsvSummaryBtn" class="btn-teal btn-sm">Cancelar</button>
+        </div>
+    `;
+
+    document.getElementById('cancelCsvSummaryBtn').addEventListener('click', () => {
+        modal.classList.add('hidden-view');
+    });
+
+    document.getElementById('confirmCsvSummaryBtn').addEventListener('click', async () => {
+        const updateExisting = Boolean(document.getElementById('csvUpdateExistingCheckbox')?.checked);
+        const cleanValid = valid.map(({ email, name, categoryId, active }) => ({ email, name, categoryId, active }));
+
+        if (cleanValid.length) {
+            await syncRecord('contacts', 'bulkInsert', { items: cleanValid });
+        }
+
+        if (updateExisting && duplicates.length) {
+            for (const dup of duplicates) {
+                if (dup._existing && dup._existing._id) {
+                    await syncRecord('contacts', 'save', {
+                        _id: dup._existing._id,
+                        email: dup.email,
+                        name: dup.name || dup._existing.name || '',
+                        categoryId: dup.categoryId || dup._existing.categoryId || '',
+                        active: dup._existing.active !== false
+                    });
+                }
+            }
+        }
+
+        modal.classList.add('hidden-view');
+        document.getElementById('csvFileInput').value = '';
+        document.getElementById('csvFileMeta').textContent = 'Sin archivo cargado';
+        APP_STATE.csvHeaders = [];
+        APP_STATE.csvRows = [];
+        renderCsvMapper();
+        notifyStatus(`${cleanValid.length} contactos importados`);
+    });
 }
 
 function loadCsvFile(file) {

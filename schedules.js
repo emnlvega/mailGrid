@@ -198,11 +198,45 @@ function resetFormValues(modelName) {
     refreshAllColorPresets();
 }
 
-function getBaseWeekMonday() {
+function getWeekMonday(offset = 0) {
     const now = new Date();
     const day = now.getDay();
     const diffToMonday = day === 0 ? -6 : 1 - day;
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday, 0, 0, 0, 0);
+    const weekShift = Number(offset || 0) * 7;
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday + weekShift, 0, 0, 0, 0);
+}
+
+function getFailedScheduleEmails(sch) {
+    if (!sch || !sch.sentLogs) return [];
+    let parsed = sch.sentLogs;
+    if (typeof parsed === 'string') {
+        try {
+            parsed = JSON.parse(parsed);
+        } catch (err) {
+            return [];
+        }
+    }
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set();
+    const emails = [];
+    parsed.forEach(entry => {
+        if (!entry || typeof entry !== 'object') return;
+        const status = String(entry.status || '').trim().toLowerCase();
+        const email = String(entry.email || '').trim();
+        if (!email) return;
+        if (status !== 'sent' && status !== 'delivered') {
+            const key = email.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                emails.push(email);
+            }
+        }
+    });
+    return emails;
+}
+
+function getBaseWeekMonday() {
+    return getWeekMonday(0);
 }
 
 function togglePickedItem(setRef, key, forceMode = null) {
@@ -319,7 +353,7 @@ async function createSchedulesFromSelection() {
         notifyStatus('Aviso: no hay contactos activos para esa selección');
     }
 
-    const monday = getBaseWeekMonday();
+    const monday = getWeekMonday(APP_STATE.weekOffset || 0);
     const batchItems = [];
     const hour24List = Array.from(APP_STATE.pickedScheduleHours).map(entry => {
         const [per, hStr] = String(entry).split(':');
@@ -438,7 +472,7 @@ async function runScheduleNow(sch) {
 }
 
 async function clearSchedulesForDay(dayIndexFromMonday) {
-    const monday = getBaseWeekMonday();
+    const monday = getWeekMonday(APP_STATE.weekOffset || 0);
     const dayStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayIndexFromMonday, 0, 0, 0, 0);
     const dayEnd = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayIndexFromMonday, 23, 59, 59, 999);
 
@@ -455,25 +489,233 @@ async function clearSchedulesForDay(dayIndexFromMonday) {
 }
 
 async function clearEntireWeekSchedules() {
-    const all = APP_STATE.records.schedules || [];
-    for (const sch of all) {
+    const monday = getWeekMonday(APP_STATE.weekOffset || 0);
+    const weekStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate(), 0, 0, 0, 0);
+    const weekEnd = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59, 999);
+
+    const targets = (APP_STATE.records.schedules || []).filter(sch => {
+        const dt = new Date(sch.scheduledAt);
+        return dt >= weekStart && dt <= weekEnd;
+    });
+
+    for (const sch of targets) {
         await callBackend('api', { entity: 'schedules', action: 'remove', payload: { _id: sch._id } });
     }
     await syncRecord('schedules', 'list');
     notifyStatus('Semana limpiada');
 }
 
+function renderAllSchedulesList() {
+    const container = document.getElementById('allSchedulesListContainer');
+    const badge = document.getElementById('allSchedulesCountBadge');
+    if (!container) return;
+
+    const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
+        new Date(a.scheduledAt) - new Date(b.scheduledAt)
+    );
+
+    if (badge) badge.textContent = String(schedules.length);
+    container.innerHTML = '';
+
+    schedules.forEach(sch => {
+        const dt = new Date(sch.scheduledAt);
+        const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+        const campColor = (camp && camp.color) || '#34d399';
+        const comp = getCompanyMeta(camp && camp.company);
+        const catIds = JSON.parse(sch.categoryIds || '[]');
+        const catNames = catIds
+            .map(id => (APP_STATE.records.categories || []).find(c => c._id === id)?.name)
+            .filter(Boolean)
+            .join(', ');
+        const failedEmails = getFailedScheduleEmails(sch);
+
+        const row = document.createElement('div');
+        row.className = 'rich-tile';
+        row.style.setProperty('--accent-color', campColor);
+
+        const left = document.createElement('div');
+        left.className = 'all-schedules-row-main';
+
+        const top = document.createElement('div');
+        top.className = 'rich-tile-top';
+
+        const compDot = document.createElement('span');
+        compDot.className = 'company-dot';
+        compDot.style.setProperty('--company-color', comp.color);
+
+        const title = document.createElement('div');
+        title.className = 'rich-tile-title';
+        title.textContent = camp ? camp.title : 'Campaña';
+
+        top.appendChild(compDot);
+        top.appendChild(title);
+
+        const meta = document.createElement('div');
+        meta.className = 'rich-tile-meta';
+        const dateStr = dt.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+        const timeStr = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        meta.textContent = `${dateStr} · ${timeStr} · ${catNames || 'Todas'} · ${sch.status || 'pending'}`;
+
+        left.appendChild(top);
+        left.appendChild(meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'rich-tile-actions';
+
+        const runBtn = document.createElement('button');
+        runBtn.type = 'button';
+        runBtn.className = 'timeline-mini-icon';
+        runBtn.title = 'Ejecutar ahora';
+        runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+        runBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            runScheduleNow(sch);
+        });
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'timeline-mini-icon';
+        editBtn.title = 'Editar';
+        editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+        editBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            populateFormValues('schedules', sch);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'timeline-mini-icon';
+        delBtn.title = 'Eliminar';
+        delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+        delBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            if (APP_STATE.selectedTimelineEventId === sch._id) {
+                APP_STATE.selectedTimelineEventId = null;
+            }
+            deleteRecordClick('schedules', sch._id);
+        });
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'timeline-mini-icon';
+        retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
+        retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
+        retryBtn.addEventListener('click', async ev => {
+            ev.stopPropagation();
+            const emailsToRetry = getFailedScheduleEmails(sch);
+            if (!emailsToRetry.length) {
+                notifyStatus('Sin fallidos registrados');
+                return;
+            }
+            try {
+                await callBackend('api', {
+                    entity: 'schedules',
+                    action: 'retryFailed',
+                    payload: {
+                        scheduleId: sch._id,
+                        emails: emailsToRetry
+                    }
+                });
+                await syncRecord('schedules', 'list');
+                if (typeof fetchWixLogs === 'function') {
+                    await fetchWixLogs(false);
+                }
+                notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
+            } catch (err) {
+                notifyStatus('ERROR');
+            }
+        });
+
+        actions.appendChild(runBtn);
+        actions.appendChild(editBtn);
+        actions.appendChild(delBtn);
+        actions.appendChild(retryBtn);
+
+        row.appendChild(left);
+        row.appendChild(actions);
+        container.appendChild(row);
+    });
+}
+
 function renderWeeklyTimeline() {
     const container = document.getElementById('weeklyTimelineContainer');
     if (!container) return;
 
-    const monday = getBaseWeekMonday();
+    const weekOffset = Number(APP_STATE.weekOffset || 0);
+    const monday = getWeekMonday(weekOffset);
     const dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
     const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
         new Date(a.scheduledAt) - new Date(b.scheduledAt)
     );
 
     container.innerHTML = '';
+
+    const navBar = document.createElement('div');
+    navBar.className = 'timeline-week-nav';
+    navBar.addEventListener('click', ev => ev.stopPropagation());
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'timeline-week-btn';
+    prevBtn.textContent = '‹';
+    prevBtn.addEventListener('click', () => {
+        APP_STATE.weekOffset = Number(APP_STATE.weekOffset || 0) - 1;
+        renderWeeklyTimeline();
+    });
+
+    const dd = String(monday.getDate()).padStart(2, '0');
+    const mm = String(monday.getMonth() + 1).padStart(2, '0');
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'timeline-week-label';
+    labelSpan.textContent = `Semana del ${dd}/${mm}`;
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'timeline-week-btn';
+    nextBtn.textContent = '›';
+    nextBtn.addEventListener('click', () => {
+        APP_STATE.weekOffset = Number(APP_STATE.weekOffset || 0) + 1;
+        renderWeeklyTimeline();
+    });
+
+    const todayBtn = document.createElement('button');
+    todayBtn.type = 'button';
+    todayBtn.className = 'timeline-week-today-btn';
+    todayBtn.textContent = 'Hoy';
+    todayBtn.addEventListener('click', () => {
+        APP_STATE.weekOffset = 0;
+        renderWeeklyTimeline();
+    });
+
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.className = 'timeline-week-date-input';
+    const yyyy = monday.getFullYear();
+    dateInput.value = `${yyyy}-${mm}-${dd}`;
+    dateInput.addEventListener('change', () => {
+        if (!dateInput.value) return;
+        const parts = dateInput.value.split('-').map(Number);
+        if (parts.length !== 3 || parts.some(Number.isNaN)) return;
+        const pickedDate = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+        const day = pickedDate.getDay();
+        const diffToMonday = day === 0 ? -6 : 1 - day;
+        const pickedMonday = new Date(pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate() + diffToMonday, 0, 0, 0, 0);
+        const baseMonday = getWeekMonday(0);
+        const msPerDay = 24 * 60 * 60 * 1000;
+        const diffDays = Math.round((pickedMonday.getTime() - baseMonday.getTime()) / msPerDay);
+        APP_STATE.weekOffset = Math.round(diffDays / 7);
+        renderWeeklyTimeline();
+    });
+
+    navBar.appendChild(prevBtn);
+    navBar.appendChild(labelSpan);
+    navBar.appendChild(nextBtn);
+    navBar.appendChild(todayBtn);
+    navBar.appendChild(dateInput);
+    container.appendChild(navBar);
+
+    const gridWrap = document.createElement('div');
+    gridWrap.className = 'timeline-week-grid';
 
     for (let i = 0; i < 7; i++) {
         const dayStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i, 0, 0, 0, 0);
@@ -557,6 +799,7 @@ function renderWeeklyTimeline() {
             evCard.appendChild(catsEl);
 
             if (APP_STATE.selectedTimelineEventId === sch._id) {
+                const failedEmails = getFailedScheduleEmails(sch);
                 const toolbar = document.createElement('div');
                 toolbar.className = 'timeline-event-toolbar';
 
@@ -593,9 +836,41 @@ function renderWeeklyTimeline() {
                     deleteRecordClick('schedules', sch._id);
                 });
 
+                const retryBtn = document.createElement('button');
+                retryBtn.type = 'button';
+                retryBtn.className = 'timeline-mini-icon';
+                retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
+                retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
+                retryBtn.addEventListener('click', async ev => {
+                    ev.stopPropagation();
+                    const emailsToRetry = getFailedScheduleEmails(sch);
+                    if (!emailsToRetry.length) {
+                        notifyStatus('Sin fallidos registrados');
+                        return;
+                    }
+                    try {
+                        await callBackend('api', {
+                            entity: 'schedules',
+                            action: 'retryFailed',
+                            payload: {
+                                scheduleId: sch._id,
+                                emails: emailsToRetry
+                            }
+                        });
+                        await syncRecord('schedules', 'list');
+                        if (typeof fetchWixLogs === 'function') {
+                            await fetchWixLogs(false);
+                        }
+                        notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
+                    } catch (err) {
+                        notifyStatus('ERROR');
+                    }
+                });
+
                 toolbar.appendChild(runBtn);
                 toolbar.appendChild(editBtn);
                 toolbar.appendChild(delBtn);
+                toolbar.appendChild(retryBtn);
                 evCard.appendChild(toolbar);
             }
 
@@ -622,8 +897,11 @@ function renderWeeklyTimeline() {
         col.appendChild(header);
         col.appendChild(eventsWrap);
         col.appendChild(footer);
-        container.appendChild(col);
+        gridWrap.appendChild(col);
     }
+
+    container.appendChild(gridWrap);
+    renderAllSchedulesList();
 }
 
 function isOnlyAdminPickedInSchedule() {

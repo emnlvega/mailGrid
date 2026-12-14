@@ -2770,3 +2770,113 @@ select.grid-input optgroup {
   background: rgba(212, 175, 55, 0.55);
   border-color: #d4af37;
 }
+
+.timeline-week-nav {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  width: 100%;
+  margin-bottom: 0.65rem;
+  padding: 0.45rem 0.65rem;
+  background: linear-gradient(135deg, var(--grid-teal-dim) 0%, var(--bg-elevated) 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.timeline-week-btn,
+.timeline-week-today-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 0.6rem;
+  background: var(--bg-void);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.timeline-week-btn:hover,
+.timeline-week-today-btn:hover {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+  background: var(--bg-elevated);
+}
+
+.timeline-week-label {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+  padding: 0 0.25rem;
+  white-space: nowrap;
+}
+
+.timeline-week-date-input {
+  height: 28px;
+  padding: 0 0.5rem;
+  background: var(--bg-void);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  border-radius: var(--radius-sm);
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.timeline-week-date-input:hover,
+.timeline-week-date-input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
+.timeline-week-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.7rem;
+  align-items: stretch;
+  width: 100%;
+}
+
+@media (min-width: 720px) {
+  .timeline-week-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 1180px) {
+  .timeline-week-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+
+.compact-timeline.timeline-week-grid {
+  gap: 0.45rem;
+}
+
+.compact-timeline .timeline-week-grid .timeline-day-col,
+.compact-timeline.timeline-week-grid .timeline-day-col {
+  padding: 0.45rem;
+  min-height: 110px;
+}
+
+.all-schedules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.55rem;
+}
+
+.all-schedules-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}

@@ -408,6 +408,30 @@ async function loadAllRecords() {
     renderBuilderCanvas();
 }
 
+function normalizeEmail(str) {
+    return String(str || '').trim().toLowerCase();
+}
+
+function isValidEmail(str) {
+    const val = normalizeEmail(str);
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val);
+}
+
+function countActiveContactsForCategories() {
+    const problematicStatuses = new Set(['bounced', 'unsubscribed', 'invalid', 'spam']);
+    const counts = new Map();
+    (APP_STATE.records.contacts || []).forEach(c => {
+        if (c.active === false) return;
+        const st = String(c.status || '').trim().toLowerCase();
+        if (st && st !== 'active' && problematicStatuses.has(st)) return;
+        const ids = getContactCategoryIds(c);
+        ids.forEach(id => {
+            counts.set(id, (counts.get(id) || 0) + 1);
+        });
+    });
+    return counts;
+}
+
 function collectFormValues(modelName) {
     const model = RECORD_MODELS[modelName];
     const data = {};
@@ -430,15 +454,58 @@ function collectFormValues(modelName) {
     }
 
     if (modelName === 'contacts') {
+        data.email = normalizeEmail(data.email);
         data.active = true;
+        data.status = data.status || 'active';
+        const rawTags = document.getElementById('contactTagsInput')?.value || '';
+        data.tags = Array.from(
+            new Set(
+                String(rawTags)
+                    .split(',')
+                    .map(t => t.trim().toLowerCase())
+                    .filter(Boolean)
+            )
+        );
+        data.notes = String(document.getElementById('contactNotesInput')?.value || '').trim();
     }
 
     return data;
 }
 
 function updateSelectionCounters() {
+    const count = APP_STATE.selectedIds.contacts.size;
     document.getElementById('selectedCategoriesCount').textContent = `${APP_STATE.selectedIds.categories.size} sel`;
-    document.getElementById('selectedContactsCount').textContent = `${APP_STATE.selectedIds.contacts.size} seleccionados`;
+    document.getElementById('selectedContactsCount').textContent = `${count} seleccionados`;
+
+    let toggleBtn = document.getElementById('batchToggleActiveContactsButton');
+    const batchBar = document.querySelector('#section-contacts .batch-controls');
+    if (!toggleBtn && batchBar) {
+        toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.id = 'batchToggleActiveContactsButton';
+        toggleBtn.className = 'btn-teal btn-sm';
+        toggleBtn.innerHTML = '<i class="fa-solid fa-power-off"></i><span>Pausar / Activar seleccionados</span>';
+        toggleBtn.addEventListener('click', async () => {
+            const ids = Array.from(APP_STATE.selectedIds.contacts);
+            if (!ids.length) return;
+            for (const id of ids) {
+                const contact = (APP_STATE.records.contacts || []).find(c => c._id === id);
+                if (!contact) continue;
+                await syncRecord('contacts', 'save', {
+                    ...contact,
+                    _id: contact._id,
+                    active: contact.active === false ? true : false
+                });
+            }
+            APP_STATE.selectedIds.contacts.clear();
+            updateSelectionCounters();
+        });
+        batchBar.prepend(toggleBtn);
+    }
+    if (toggleBtn) {
+        toggleBtn.disabled = count === 0;
+        toggleBtn.classList.toggle('is-disabled', count === 0);
+    }
 }
 
 function applySelectionState(entity, id, forceMode = null) {
@@ -486,11 +553,23 @@ function buildTileContent(modelName, item) {
         };
     }
     const cat = resolveCategoryForContact(item);
+    const st = String(item.status || (item.active === false ? 'unsubscribed' : 'active')).toLowerCase();
+    const isPaused = item.active === false;
+    const statusColors = {
+        active: '#34d399',
+        bounced: '#f59e0b',
+        unsubscribed: '#ef4444',
+        invalid: '#f43f5e',
+        spam: '#a855f7'
+    };
     return {
         accent: (cat && cat.color) || '#5aa9d6',
         title: item.email || '',
         meta: `${item.name || 'Sin nombre'} | ${cat ? cat.name : 'Sin categoría'}`,
-        badge: cat ? cat.name : 'GENERAL'
+        badge: isPaused ? `paused · ${st}` : st,
+        status: st,
+        statusColor: statusColors[st] || '#5aa9d6',
+        isPaused
     };
 }
 
@@ -502,6 +581,93 @@ function renderRecordList(modelName) {
 
     let items = APP_STATE.records[modelName] || [];
     if (modelName === 'contacts') {
+        const nameInput = document.getElementById(RECORD_MODELS.contacts.formIds.name);
+        if (nameInput && !document.getElementById('contactTagsInput')) {
+            const tagsGroup = document.createElement('div');
+            tagsGroup.className = 'field-group';
+            tagsGroup.innerHTML = `<label for="contactTagsInput">Etiquetas</label><input type="text" id="contactTagsInput" class="grid-input" placeholder="vip, cliente, tijuana">`;
+            nameInput.parentElement.insertAdjacentElement('afterend', tagsGroup);
+        }
+        if (nameInput && !document.getElementById('contactNotesInput')) {
+            const notesGroup = document.createElement('div');
+            notesGroup.className = 'field-group';
+            notesGroup.innerHTML = `<label for="contactNotesInput">Notas</label><input type="text" id="contactNotesInput" class="grid-input" placeholder="Notas internas del contacto">`;
+            (document.getElementById('contactTagsInput')?.parentElement || nameInput.parentElement).insertAdjacentElement('afterend', notesGroup);
+        }
+
+        const problematicSet = new Set(['bounced', 'unsubscribed', 'invalid', 'spam']);
+        const toolbar = listEl.parentElement?.querySelector('.toolbar-strip');
+        let problemBtn = document.getElementById('filterProblematicContactsBtn');
+        let tagFilterSel = document.getElementById('filterContactTagSelect');
+
+        if (!problemBtn && toolbar) {
+            problemBtn = document.createElement('button');
+            problemBtn.type = 'button';
+            problemBtn.id = 'filterProblematicContactsBtn';
+            problemBtn.className = 'btn-teal btn-sm';
+            problemBtn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i><span>Solo problemáticos</span>';
+            problemBtn.addEventListener('click', () => {
+                APP_STATE.onlyProblematicContacts = !APP_STATE.onlyProblematicContacts;
+                problemBtn.classList.toggle('active-mode', Boolean(APP_STATE.onlyProblematicContacts));
+                renderRecordList('contacts');
+            });
+            toolbar.appendChild(problemBtn);
+        }
+
+        if (!tagFilterSel && toolbar) {
+            tagFilterSel = document.createElement('select');
+            tagFilterSel.id = 'filterContactTagSelect';
+            tagFilterSel.className = 'grid-input compact-select';
+            tagFilterSel.addEventListener('change', () => {
+                APP_STATE.selectedContactTag = tagFilterSel.value;
+                renderRecordList('contacts');
+            });
+            toolbar.appendChild(tagFilterSel);
+        }
+
+        if (tagFilterSel) {
+            const allTags = Array.from(
+                new Set(
+                    (APP_STATE.records.contacts || []).flatMap(c =>
+                        Array.isArray(c.tags)
+                            ? c.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean)
+                            : []
+                    )
+                )
+            ).sort();
+            tagFilterSel.innerHTML = `<option value="">Todas las etiquetas</option>` +
+                allTags.map(t => `<option value="${t}">${t}</option>`).join('');
+            tagFilterSel.value = APP_STATE.selectedContactTag || '';
+        }
+
+        const batchControls = document.querySelector('#section-contacts .batch-controls');
+        let markIssueBtn = document.getElementById('batchMarkContactIssueBtn');
+        if (!markIssueBtn && batchControls) {
+            markIssueBtn = document.createElement('button');
+            markIssueBtn.type = 'button';
+            markIssueBtn.id = 'batchMarkContactIssueBtn';
+            markIssueBtn.className = 'btn-teal btn-sm';
+            markIssueBtn.innerHTML = '<i class="fa-solid fa-ban"></i><span>Marcar como rebotado / dado de baja</span>';
+            markIssueBtn.addEventListener('click', async () => {
+                const ids = Array.from(APP_STATE.selectedIds.contacts);
+                if (!ids.length) return;
+                const choice = prompt('Estado a asignar (bounced / unsubscribed):', 'bounced');
+                const nextStatus = String(choice || '').trim().toLowerCase();
+                if (nextStatus !== 'bounced' && nextStatus !== 'unsubscribed') {
+                    notifyStatus('Estado no válido (usa bounced o unsubscribed)');
+                    return;
+                }
+                for (const id of ids) {
+                    const contact = (APP_STATE.records.contacts || []).find(c => c._id === id);
+                    if (!contact) continue;
+                    await syncRecord('contacts', 'save', { ...contact, _id: contact._id, active: false, status: nextStatus });
+                }
+                APP_STATE.selectedIds.contacts.clear();
+                updateSelectionCounters();
+            });
+            batchControls.appendChild(markIssueBtn);
+        }
+
         if (APP_STATE.selectedFilterCategory) {
             const filterCat = (APP_STATE.records.categories || []).find(
                 c => String(c._id) === String(APP_STATE.selectedFilterCategory)
@@ -518,6 +684,21 @@ function renderRecordList(modelName) {
                 return false;
             });
         }
+
+        if (APP_STATE.selectedContactTag) {
+            const targetTag = String(APP_STATE.selectedContactTag).trim().toLowerCase();
+            items = items.filter(c =>
+                Array.isArray(c.tags) && c.tags.some(t => String(t || '').trim().toLowerCase() === targetTag)
+            );
+        }
+
+        if (APP_STATE.onlyProblematicContacts) {
+            items = items.filter(c => {
+                const st = String(c.status || '').trim().toLowerCase();
+                return c.active === false || problematicSet.has(st);
+            });
+        }
+
         const q = String(APP_STATE.contactSearchQuery || '').trim().toLowerCase();
         if (q) {
             items = items.filter(c =>
@@ -541,6 +722,14 @@ function renderRecordList(modelName) {
         card.className = 'rich-tile';
         card.dataset.id = item._id;
         card.style.setProperty('--accent-color', infoData.accent);
+
+        if (modelName === 'contacts' && item.notes) {
+            card.title = String(item.notes);
+        }
+
+        if (modelName === 'contacts' && item.active === false) {
+            card.classList.add('is-paused');
+        }
 
         if (APP_STATE.selectedIds[modelName] && APP_STATE.selectedIds[modelName].has(item._id)) {
             card.classList.add('is-selected');
@@ -574,15 +763,76 @@ function renderRecordList(modelName) {
         bodyWrap.appendChild(topRow);
         bodyWrap.appendChild(metaDiv);
 
+        if (modelName === 'contacts') {
+            if (item.notes) {
+                const noteDiv = document.createElement('div');
+                noteDiv.className = 'rich-tile-meta';
+                noteDiv.textContent = `Nota: ${item.notes}`;
+                bodyWrap.appendChild(noteDiv);
+            }
+            if (Array.isArray(item.tags) && item.tags.length) {
+                const cleanTags = Array.from(
+                    new Set(item.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean))
+                );
+                if (cleanTags.length) {
+                    const tagsRow = document.createElement('div');
+                    tagsRow.className = 'contact-tags-row';
+                    cleanTags.slice(0, 3).forEach(t => {
+                        const chip = document.createElement('span');
+                        chip.className = 'mono-tag';
+                        chip.textContent = t;
+                        tagsRow.appendChild(chip);
+                    });
+                    if (cleanTags.length > 3) {
+                        const extra = document.createElement('span');
+                        extra.className = 'mono-tag';
+                        extra.textContent = `+${cleanTags.length - 3}`;
+                        tagsRow.appendChild(extra);
+                    }
+                    bodyWrap.appendChild(tagsRow);
+                }
+            }
+        }
+
         const footer = document.createElement('div');
         footer.className = 'rich-tile-footer';
 
         const tag = document.createElement('span');
         tag.className = 'mono-tag';
         tag.textContent = infoData.badge;
+        if (infoData.statusColor) {
+            tag.style.borderColor = infoData.statusColor;
+            tag.style.color = infoData.statusColor;
+        }
 
         const actions = document.createElement('div');
         actions.className = 'rich-tile-actions';
+
+        if (modelName === 'contacts') {
+            const isActive = item.active !== false;
+            const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'btn-danger-sm';
+            toggleBtn.title = isActive ? 'Pausar contacto' : 'Activar contacto';
+            toggleBtn.innerHTML = isActive ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>';
+            toggleBtn.addEventListener('click', async ev => {
+                ev.stopPropagation();
+                await syncRecord('contacts', 'save', { ...item, _id: item._id, active: !isActive });
+            });
+            actions.appendChild(toggleBtn);
+
+            const issueBtn = document.createElement('button');
+            issueBtn.type = 'button';
+            issueBtn.className = 'btn-danger-sm';
+            issueBtn.title = 'Marcar como rebotado / dado de baja';
+            issueBtn.innerHTML = '<i class="fa-solid fa-ban"></i>';
+            issueBtn.addEventListener('click', async ev => {
+                ev.stopPropagation();
+                const nextStatus = item.status === 'bounced' ? 'unsubscribed' : 'bounced';
+                await syncRecord('contacts', 'save', { ...item, _id: item._id, active: false, status: nextStatus });
+            });
+            actions.appendChild(issueBtn);
+        }
 
         if (modelName === 'campaigns') {
             const dupBtn = document.createElement('button');
@@ -718,6 +968,38 @@ async function saveRecordClick(modelName) {
         return;
     }
     const values = collectFormValues(modelName);
+
+    if (modelName === 'contacts') {
+        const emailInput = document.getElementById(RECORD_MODELS.contacts.formIds.email);
+        let errEl = document.getElementById('contactFormError');
+        if (!errEl && emailInput) {
+            errEl = document.createElement('p');
+            errEl.id = 'contactFormError';
+            errEl.className = 'feedback-line';
+            emailInput.insertAdjacentElement('afterend', errEl);
+        }
+        const normalized = normalizeEmail(values.email);
+        if (!isValidEmail(normalized)) {
+            const msg = 'Correo electrónico inválido';
+            if (errEl) errEl.textContent = msg;
+            notifyStatus(msg);
+            return;
+        }
+        const existingMap = new Map(
+            (APP_STATE.records.contacts || []).map(c => [normalizeEmail(c.email), c])
+        );
+        const matched = existingMap.get(normalized);
+        const currentId = String(values._id || '').trim();
+        if (matched && (!currentId || String(matched._id) !== currentId)) {
+            const msg = 'El correo ya existe en contactos';
+            if (errEl) errEl.textContent = msg;
+            notifyStatus(msg);
+            return;
+        }
+        if (errEl) errEl.textContent = '';
+        values.email = normalized;
+    }
+
     if (modelName === 'campaigns') {
         values.htmlContent = buildHtmlFromBlocks();
         const missingVars = checkMissingSampleVariablesWarning();
