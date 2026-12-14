@@ -297,14 +297,8 @@ async function enterWorkspace(token, showToast = true) {
     localStorage.setItem(APP_CONFIG.sessionStorageKey, token);
     document.getElementById('gateView').classList.add('hidden-view');
     document.getElementById('workspaceView').classList.remove('hidden-view');
-    try {
-        await loadAllRecords();
-        renderStatsSection();
-        await fetchWixLogs(false);
-        if (showToast) notifyStatus('Sesión activa');
-    } catch (err) {
-        notifyStatus('Error al cargar datos del CMS');
-    }
+    await loadAllRecords();
+    if (showToast) notifyStatus('Sesión activa');
 }
 
 async function authorizeUser(username) {
@@ -401,11 +395,18 @@ async function loadAllRecords() {
     for (const key of Object.keys(RECORD_MODELS)) {
         await syncRecord(key, 'list');
     }
+    try {
+        const whRes = await callBackend('api', { entity: 'webhookEvents', action: 'list', payload: {} });
+        APP_STATE.records.webhookEvents = Array.isArray(whRes.items) ? whRes.items : [];
+    } catch (err) {
+        APP_STATE.records.webhookEvents = [];
+    }
     refreshSelectorOptions();
     renderScheduleCampaignPicker();
     renderScheduleSelectors();
     renderWeeklyTimeline();
     renderBuilderCanvas();
+    renderStatsSection();
 }
 
 function normalizeEmail(str) {

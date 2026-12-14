@@ -15,11 +15,287 @@ function getScheduleHourKey(hour12, period) {
     return `${period}:${hour12}`;
 }
 
+function parseScheduleHourKey(key) {
+    const [per, hStr] = String(key || '').split(':');
+    const hour12 = Number(hStr);
+    const period = per === 'PM' ? 'PM' : 'AM';
+    if (!hour12 || Number.isNaN(hour12)) return null;
+    return { hour12, period, hour24: toHour24(hour12, period) };
+}
+
+function syncPeriodToggleButtons(period) {
+    document.querySelectorAll('.period-toggle-btn').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.period === period);
+    });
+}
+
+function getActiveClockTarget() {
+    if (APP_STATE.hoverScheduleHour) return APP_STATE.hoverScheduleHour;
+    const picked = Array.from(APP_STATE.pickedScheduleHours || []);
+    if (picked.length) {
+        const parsed = parseScheduleHourKey(picked[picked.length - 1]);
+        if (parsed) return parsed;
+    }
+    const fallbackPeriod = APP_STATE.schedulePeriod || 'AM';
+    const fallbackHour12 = 12;
+    return {
+        hour12: fallbackHour12,
+        period: fallbackPeriod,
+        hour24: toHour24(fallbackHour12, fallbackPeriod)
+    };
+}
+
+function updateClockHandsVisual(clockBox) {
+    if (!clockBox) return;
+    const target = getActiveClockTarget();
+    const hourDeg = ((target.hour12 % 12) / 12) * 360;
+    const minDeg = 0;
+
+    const hourHand = clockBox.querySelector('.schedule-large-hour-hand');
+    const minHand = clockBox.querySelector('.schedule-large-min-hand');
+    const readout = clockBox.querySelector('.schedule-large-clock-readout');
+
+    if (hourHand) {
+        hourHand.style.transform = `translate(-50%, -100%) rotate(${hourDeg}deg)`;
+    }
+    if (minHand) {
+        minHand.style.transform = `translate(-50%, -100%) rotate(${minDeg}deg)`;
+    }
+    if (readout) {
+        readout.textContent = `${target.hour12}:00 ${target.period}`;
+    }
+
+    clockBox.querySelectorAll('.schedule-clock-num').forEach(btn => {
+        const hVal = Number(btn.dataset.hour12);
+        const key = getScheduleHourKey(hVal, target.period);
+        btn.classList.toggle('is-picked', APP_STATE.pickedScheduleHours.has(key));
+        btn.classList.toggle('is-hovered', hVal === target.hour12);
+    });
+}
+
+function createLargeScheduleClockElement() {
+    const clockBox = document.createElement('div');
+    clockBox.id = 'scheduleLargeClockBox';
+    clockBox.className = 'schedule-large-clock-box';
+
+    const dial = document.createElement('div');
+    dial.className = 'schedule-large-clock-dial';
+
+    for (let h = 1; h <= 12; h++) {
+        const angleDeg = (h % 12) * 30;
+        const rad = ((angleDeg - 90) * Math.PI) / 180;
+        const radiusPct = 37;
+        const xPct = 50 + Math.cos(rad) * radiusPct;
+        const yPct = 50 + Math.sin(rad) * radiusPct;
+
+        const numBtn = document.createElement('button');
+        numBtn.type = 'button';
+        numBtn.className = 'schedule-clock-num';
+        numBtn.dataset.hour12 = String(h);
+        numBtn.style.left = `${xPct}%`;
+        numBtn.style.top = `${yPct}%`;
+        numBtn.textContent = String(h);
+
+        numBtn.addEventListener('mouseenter', () => {
+            const p = APP_STATE.schedulePeriod || 'AM';
+            APP_STATE.hoverScheduleHour = { hour12: h, period: p, hour24: toHour24(h, p) };
+            updateClockHandsVisual(clockBox);
+        });
+
+        numBtn.addEventListener('click', ev => {
+            ev.preventDefault();
+            const p = APP_STATE.schedulePeriod || 'AM';
+            const snappedHour12 = Math.round(h);
+            const key = getScheduleHourKey(snappedHour12, p);
+            const mode = APP_STATE.pickedScheduleHours.has(key) ? 'remove' : 'add';
+            togglePickedItem(APP_STATE.pickedScheduleHours, key, mode);
+        });
+
+        dial.appendChild(numBtn);
+    }
+
+    const hourHand = document.createElement('span');
+    hourHand.className = 'schedule-large-hand schedule-large-hour-hand';
+
+    const minHand = document.createElement('span');
+    minHand.className = 'schedule-large-hand schedule-large-min-hand';
+
+    const centerDot = document.createElement('span');
+    centerDot.className = 'schedule-large-center';
+
+    dial.appendChild(hourHand);
+    dial.appendChild(minHand);
+    dial.appendChild(centerDot);
+
+    dial.addEventListener('mousemove', ev => {
+        const rect = dial.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dx = ev.clientX - cx;
+        const dy = ev.clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 10) return;
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        if (deg < 0) deg += 360;
+        const snappedSlot = Math.round(deg / 30) % 12;
+        const snappedHour12 = snappedSlot === 0 ? 12 : snappedSlot;
+        const p = APP_STATE.schedulePeriod || 'AM';
+        APP_STATE.hoverScheduleHour = {
+            hour12: snappedHour12,
+            period: p,
+            hour24: toHour24(snappedHour12, p)
+        };
+        updateClockHandsVisual(clockBox);
+    });
+
+    dial.addEventListener('mouseleave', () => {
+        APP_STATE.hoverScheduleHour = null;
+        updateClockHandsVisual(clockBox);
+    });
+
+    dial.addEventListener('click', ev => {
+        if (ev.target.closest('.schedule-clock-num')) return;
+        const rect = dial.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dx = ev.clientX - cx;
+        const dy = ev.clientY - cy;
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        if (deg < 0) deg += 360;
+        const snappedSlot = Math.round(deg / 30) % 12;
+        const snappedHour12 = snappedSlot === 0 ? 12 : snappedSlot;
+        const p = APP_STATE.schedulePeriod || 'AM';
+        const key = getScheduleHourKey(snappedHour12, p);
+        const mode = APP_STATE.pickedScheduleHours.has(key) ? 'remove' : 'add';
+        togglePickedItem(APP_STATE.pickedScheduleHours, key, mode);
+    });
+
+    const readout = document.createElement('div');
+    readout.className = 'schedule-large-clock-readout';
+
+    clockBox.appendChild(dial);
+    clockBox.appendChild(readout);
+    return clockBox;
+}
+
+function syncHoursClockAndPeriodLayout(hourWrap) {
+    const hoursRow = hourWrap?.closest('.hours-ampm-row');
+    if (!hoursRow) return;
+
+    const periodToggle = hoursRow.querySelector('.period-toggle-vertical');
+    let clockBox = document.getElementById('scheduleLargeClockBox');
+    if (!clockBox) {
+        clockBox = createLargeScheduleClockElement();
+    }
+
+    hoursRow.style.display = 'flex';
+    hoursRow.style.alignItems = 'center';
+    hoursRow.style.justifyContent = 'space-between';
+    hoursRow.style.gap = '0.65rem';
+
+    if (clockBox.parentElement !== hoursRow || hoursRow.firstElementChild !== clockBox) {
+        hoursRow.prepend(clockBox);
+    }
+
+    hourWrap.style.flex = '1 1 auto';
+    hourWrap.style.minWidth = '0';
+
+    if (periodToggle) {
+        periodToggle.style.marginLeft = 'auto';
+        periodToggle.style.flexShrink = '0';
+        if (hoursRow.lastElementChild !== periodToggle) {
+            hoursRow.appendChild(periodToggle);
+        }
+    }
+
+    updateClockHandsVisual(clockBox);
+}
+
+function relocateScheduleActionsBelowDays(dayWrap) {
+    const daysPane = dayWrap?.closest('.schedule-days-pane');
+    const panel = document.querySelector('#section-schedules .compact-panel');
+    const actionsRow = panel?.querySelector('.compact-actions');
+    if (!daysPane || !actionsRow) return;
+
+    actionsRow.style.marginTop = '0.65rem';
+    if (actionsRow.parentElement !== daysPane) {
+        daysPane.appendChild(actionsRow);
+    }
+}
+
+function positionCampaignHoverPreview(btn, previewEl) {
+    const rect = btn.getBoundingClientRect();
+    const previewWidth = 340;
+    const previewHeight = 240;
+    const gap = 12;
+    let left = rect.right + gap;
+    if (left + previewWidth > window.innerWidth - 14) {
+        left = Math.max(14, rect.left - previewWidth - gap);
+    }
+    let top = rect.top - 8;
+    if (top + previewHeight > window.innerHeight - 14) {
+        top = Math.max(14, window.innerHeight - previewHeight - 14);
+    }
+    previewEl.style.left = `${left}px`;
+    previewEl.style.top = `${top}px`;
+}
+
+function hideCampaignHoverPreview() {
+    const existing = document.getElementById('scheduleCampaignHoverPreview');
+    if (existing) existing.remove();
+}
+
+function showCampaignHoverPreview(btn, camp) {
+    hideCampaignHoverPreview();
+    const comp = getCompanyMeta(camp.company);
+    const previewEl = document.createElement('div');
+    previewEl.id = 'scheduleCampaignHoverPreview';
+    previewEl.className = 'campaign-hover-preview';
+    previewEl.style.setProperty('--camp-accent', camp.color || '#34d399');
+
+    const header = document.createElement('div');
+    header.className = 'campaign-hover-preview-head';
+
+    const dot = document.createElement('span');
+    dot.className = 'campaign-choice-dot';
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'campaign-hover-preview-title';
+    titleSpan.textContent = camp.title || 'Sin asunto';
+
+    const badge = document.createElement('span');
+    badge.className = 'campaign-hover-preview-badge';
+    badge.textContent = comp.label;
+
+    header.appendChild(dot);
+    header.appendChild(titleSpan);
+    header.appendChild(badge);
+
+    const frameWrap = document.createElement('div');
+    frameWrap.className = 'campaign-hover-preview-body';
+
+    const frame = document.createElement('iframe');
+    frame.className = 'campaign-hover-preview-frame';
+    frame.setAttribute('sandbox', '');
+    frame.srcdoc = camp.htmlContent || '<p style="font-family:sans-serif;color:#64748b;padding:14px;margin:0;">Sin contenido HTML</p>';
+
+    frameWrap.appendChild(frame);
+    previewEl.appendChild(header);
+    previewEl.appendChild(frameWrap);
+    document.body.appendChild(previewEl);
+    positionCampaignHoverPreview(btn, previewEl);
+}
+
 function setSchedulePeriod(period) {
     APP_STATE.schedulePeriod = period === 'PM' ? 'PM' : 'AM';
-    document.querySelectorAll('.period-toggle-btn').forEach(btn => {
-        btn.classList.toggle('is-active', btn.dataset.period === APP_STATE.schedulePeriod);
-    });
+    if (APP_STATE.hoverScheduleHour) {
+        APP_STATE.hoverScheduleHour = {
+            ...APP_STATE.hoverScheduleHour,
+            period: APP_STATE.schedulePeriod,
+            hour24: toHour24(APP_STATE.hoverScheduleHour.hour12, APP_STATE.schedulePeriod)
+        };
+    }
+    syncPeriodToggleButtons(APP_STATE.schedulePeriod);
     renderScheduleSelectors();
 }
 
@@ -79,6 +355,8 @@ function renderScheduleCampaignPicker() {
     const input = document.getElementById('scheduleCampaignSelect');
     if (!grid || !input) return;
 
+    hideCampaignHoverPreview();
+
     const campaigns = APP_STATE.records.campaigns || [];
     if (!campaigns.length) {
         grid.innerHTML = '<span class="mono-tag">No hay campañas guardadas</span>';
@@ -123,6 +401,19 @@ function renderScheduleCampaignPicker() {
 
         btn.addEventListener('click', () => {
             setSelectedScheduleCampaign(camp._id);
+        });
+
+        btn.addEventListener('mouseenter', () => {
+            showCampaignHoverPreview(btn, camp);
+        });
+
+        btn.addEventListener('mousemove', () => {
+            const previewEl = document.getElementById('scheduleCampaignHoverPreview');
+            if (previewEl) positionCampaignHoverPreview(btn, previewEl);
+        });
+
+        btn.addEventListener('mouseleave', () => {
+            hideCampaignHoverPreview();
         });
 
         grid.appendChild(btn);
@@ -183,6 +474,7 @@ function resetFormValues(modelName) {
         APP_STATE.pickedScheduleCategories.clear();
         APP_STATE.pickedScheduleDays.clear();
         APP_STATE.pickedScheduleHours.clear();
+        APP_STATE.hoverScheduleHour = null;
         renderScheduleCampaignPicker();
         setSchedulePeriod('AM');
     }
@@ -247,6 +539,11 @@ function togglePickedItem(setRef, key, forceMode = null) {
     updateScheduleValidationBanner();
 }
 
+function renderDayHeaderBadge(dayDate) {
+    const dayNumText = String(dayDate.getDate()).padStart(2, '0');
+    return `<div class="schedule-day-date-badge"><i class="fa-regular fa-calendar"></i><span>${dayNumText}</span></div>`;
+}
+
 function renderScheduleSelectors() {
     const catWrap = document.getElementById('scheduleCategoryChips');
     const dayWrap = document.getElementById('scheduleDayGrid');
@@ -276,21 +573,27 @@ function renderScheduleSelectors() {
         catWrap.appendChild(btn);
     });
 
+    const monday = getWeekMonday(APP_STATE.weekOffset || 0);
     const days = [
-        { code: 1, label: 'Lunes' },
-        { code: 2, label: 'Martes' },
-        { code: 3, label: 'Miércoles' },
-        { code: 4, label: 'Jueves' },
-        { code: 5, label: 'Viernes' },
-        { code: 6, label: 'Sábado' },
-        { code: 0, label: 'Domingo' }
+        { code: 1, short: 'L', full: 'Lunes', offset: 0 },
+        { code: 2, short: 'M', full: 'Martes', offset: 1 },
+        { code: 3, short: 'X', full: 'Miércoles', offset: 2 },
+        { code: 4, short: 'J', full: 'Jueves', offset: 3 },
+        { code: 5, short: 'V', full: 'Viernes', offset: 4 },
+        { code: 6, short: 'S', full: 'Sábado', offset: 5 },
+        { code: 0, short: 'D', full: 'Domingo', offset: 6 }
     ];
+    dayWrap.style.display = 'grid';
+    dayWrap.style.gridTemplateColumns = 'repeat(7, minmax(0, 1fr))';
+    dayWrap.style.gap = '0.4rem';
     dayWrap.innerHTML = '';
     days.forEach(d => {
+        const dayDate = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + d.offset);
+
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'grid-cell-btn';
-        btn.textContent = d.label;
+        btn.className = 'grid-cell-btn schedule-day-square';
+        btn.innerHTML = `${renderDayHeaderBadge(dayDate)}<span class="schedule-day-letter">${d.short}</span><span class="schedule-day-full">${d.full}</span>`;
         if (APP_STATE.pickedScheduleDays.has(d.code)) btn.classList.add('is-picked');
         btn.addEventListener('mousedown', ev => {
             if (ev.button !== 0) return;
@@ -305,6 +608,8 @@ function renderScheduleSelectors() {
         });
         dayWrap.appendChild(btn);
     });
+
+    relocateScheduleActionsBelowDays(dayWrap);
 
     const displayHours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
     const activePeriod = APP_STATE.schedulePeriod || 'AM';
@@ -324,13 +629,24 @@ function renderScheduleSelectors() {
             togglePickedItem(APP_STATE.pickedScheduleHours, key, mode);
         });
         btn.addEventListener('mouseenter', () => {
+            APP_STATE.hoverScheduleHour = {
+                hour12: h12,
+                period: activePeriod,
+                hour24: toHour24(h12, activePeriod)
+            };
+            updateClockHandsVisual(document.getElementById('scheduleLargeClockBox'));
             if (APP_STATE.dragSelect.active && APP_STATE.dragSelect.targetKind === 'schedHour') {
                 togglePickedItem(APP_STATE.pickedScheduleHours, key, APP_STATE.dragSelect.mode);
             }
         });
+        btn.addEventListener('mouseleave', () => {
+            APP_STATE.hoverScheduleHour = null;
+            updateClockHandsVisual(document.getElementById('scheduleLargeClockBox'));
+        });
         hourWrap.appendChild(btn);
     });
 
+    syncHoursClockAndPeriodLayout(hourWrap);
     syncTestButtonVisibility();
 }
 
@@ -661,6 +977,7 @@ function renderWeeklyTimeline() {
     prevBtn.addEventListener('click', () => {
         APP_STATE.weekOffset = Number(APP_STATE.weekOffset || 0) - 1;
         renderWeeklyTimeline();
+        renderScheduleSelectors();
     });
 
     const dd = String(monday.getDate()).padStart(2, '0');
@@ -676,6 +993,7 @@ function renderWeeklyTimeline() {
     nextBtn.addEventListener('click', () => {
         APP_STATE.weekOffset = Number(APP_STATE.weekOffset || 0) + 1;
         renderWeeklyTimeline();
+        renderScheduleSelectors();
     });
 
     const todayBtn = document.createElement('button');
@@ -685,6 +1003,7 @@ function renderWeeklyTimeline() {
     todayBtn.addEventListener('click', () => {
         APP_STATE.weekOffset = 0;
         renderWeeklyTimeline();
+        renderScheduleSelectors();
     });
 
     const dateInput = document.createElement('input');
@@ -705,6 +1024,7 @@ function renderWeeklyTimeline() {
         const diffDays = Math.round((pickedMonday.getTime() - baseMonday.getTime()) / msPerDay);
         APP_STATE.weekOffset = Math.round(diffDays / 7);
         renderWeeklyTimeline();
+        renderScheduleSelectors();
     });
 
     navBar.appendChild(prevBtn);
