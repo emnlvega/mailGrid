@@ -45,6 +45,154 @@ function getActiveClockTarget() {
     };
 }
 
+
+function getScheduleBatchConfig(sch = {}) {
+    const rawLimit = Number(sch.batchLimit ?? sch.batchSize);
+    const batchLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 0;
+    const autoNextDay = sch.autoNextDay !== false;
+    return { batchLimit, autoNextDay };
+}
+
+function getScheduleAudienceProgress(sch = {}) {
+    const catIds = parseJsonArraySafe(sch.categoryIds).map(String);
+    const targetSet = new Set(catIds);
+    const contacts = APP_STATE.records.contacts || [];
+    const matched = contacts.filter(c => {
+        if (c.active === false) return false;
+        const st = String(c.status || '').trim().toLowerCase();
+        if (st && st !== 'active' && ['bounced', 'unsubscribed', 'invalid', 'spam'].includes(st)) return false;
+        if (!targetSet.size) return false;
+        const cCats = Array.from(getContactCategoryIds(c)).map(String);
+        return cCats.some(id => targetSet.has(id));
+    });
+
+    const logs = parseJsonArraySafe(sch.sentLogs);
+    const sentSet = new Set(
+        logs
+            .filter(l => !l.status || ['sent', 'delivered'].includes(String(l.status).toLowerCase()))
+            .map(l => String(l.email || '').trim().toLowerCase())
+            .filter(Boolean)
+    );
+
+    let sentMatched = 0;
+    matched.forEach(c => {
+        const em = String(c.email || '').trim().toLowerCase();
+        if (em && sentSet.has(em)) sentMatched++;
+    });
+
+    const total = Math.max(matched.length, sentSet.size);
+    const sent = Math.max(sentMatched, sentSet.size);
+    const pending = Math.max(0, total - sent);
+    const pct = total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0;
+    return { total, sent, pending, pct };
+}
+
+async function loadDailyEmailLimitSetting() {
+    const token = String(
+        APP_STATE.token ||
+        APP_STATE.sessionToken ||
+        APP_STATE.authToken ||
+        localStorage.getItem('sessionToken') ||
+        localStorage.getItem('token') ||
+        ''
+    ).trim();
+
+    if (!token) {
+        if (APP_STATE.dailyEmailLimit === undefined) {
+            APP_STATE.dailyEmailLimit = 300;
+        }
+        const input = document.getElementById('globalDailyLimitInput');
+        if (input) input.value = String(APP_STATE.dailyEmailLimit);
+        return;
+    }
+
+    try {
+        const res = await callBackend('api', {
+            entity: 'systemSettings',
+            action: 'getDailyLimit',
+            payload: {}
+        });
+        const val = Number(res.dailyLimit ?? 300);
+        APP_STATE.dailyEmailLimit = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 300;
+    } catch (err) {
+        APP_STATE.dailyEmailLimit = 300;
+    }
+    const input = document.getElementById('globalDailyLimitInput');
+    if (input) input.value = String(APP_STATE.dailyEmailLimit);
+}
+
+async function saveDailyEmailLimitSetting() {
+    const input = document.getElementById('globalDailyLimitInput');
+    const raw = Number(input?.value);
+    const cleanVal = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 300;
+    try {
+        const res = await callBackend('api', {
+            entity: 'systemSettings',
+            action: 'setDailyLimit',
+            payload: { dailyLimit: cleanVal }
+        });
+        APP_STATE.dailyEmailLimit = Number(res.dailyLimit ?? cleanVal);
+        if (input) input.value = String(APP_STATE.dailyEmailLimit);
+        notifyStatus(`Límite diario guardado: ${APP_STATE.dailyEmailLimit === 0 ? 'Ilimitado' : APP_STATE.dailyEmailLimit}`);
+    } catch (err) {
+        notifyStatus('ERROR');
+    }
+}
+
+function ensureScheduleBatchControls() {
+    const splitEl = document.querySelector('#section-schedules .schedule-time-split');
+    if (!splitEl || document.getElementById('scheduleBatchControlsRow')) return;
+
+    const row = document.createElement('div');
+    row.id = 'scheduleBatchControlsRow';
+    row.className = 'compact-field';
+    row.style.display = 'grid';
+    row.style.gridTemplateColumns = 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)';
+    row.style.gap = '0.55rem';
+    row.style.alignItems = 'end';
+    row.innerHTML = `
+        <div>
+            <label for="scheduleBatchLimitInput">Límite por lote (0 = todos)</label>
+            <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="300" placeholder="Ej. 50 o 300">
+        </div>
+        <div>
+            <label for="globalDailyLimitInput">Tope diario Brevo (0 = sin límite)</label>
+            <div style="display:flex;gap:0.35rem;">
+                <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${APP_STATE.dailyEmailLimit ?? 300}">
+                <button type="button" id="saveGlobalDailyLimitBtn" class="btn-gold btn-sm" title="Guardar límite diario">
+                    <i class="fa-solid fa-floppy-disk"></i>
+                </button>
+            </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:0.45rem;cursor:pointer;padding:0.52rem 0.65rem;border:1px solid rgba(148,163,184,0.22);border-radius:8px;background:rgba(15,23,42,0.55);margin:0;">
+            <input type="checkbox" id="scheduleAutoNextDayInput" checked>
+            <span style="font-size:0.78rem;color:#e2e8f0;">Continuar pendientes al día siguiente</span>
+        </label>
+    `;
+    splitEl.insertAdjacentElement('afterend', row);
+
+    document.getElementById('saveGlobalDailyLimitBtn')?.addEventListener('click', saveDailyEmailLimitSetting);
+    loadDailyEmailLimitSetting();
+}
+
+function computeCampaignProgressStats(matchedContacts = [], sentLogs = []) {
+    const total = Array.isArray(matchedContacts) ? matchedContacts.length : 0;
+    const sentSet = new Set(
+        (Array.isArray(sentLogs) ? sentLogs : [])
+            .filter(l => !l.status || ['sent', 'delivered'].includes(String(l.status).toLowerCase()))
+            .map(l => String(l.email || '').trim().toLowerCase())
+            .filter(Boolean)
+    );
+    let sentCount = 0;
+    matchedContacts.forEach(c => {
+        const em = String(c.email || '').trim().toLowerCase();
+        if (em && sentSet.has(em)) sentCount++;
+    });
+    const pendingCount = Math.max(0, total - sentCount);
+    const pct = total > 0 ? Math.min(100, Math.round((sentCount / total) * 100)) : 0;
+    return { total, sentCount, pendingCount, pct };
+}
+
 function updateClockHandsVisual(clockBox) {
     if (!clockBox) return;
     const target = getActiveClockTarget();
@@ -423,6 +571,7 @@ function renderScheduleCampaignPicker() {
 }
 
 function populateFormValues(modelName, item) {
+    ensureScheduleBatchControls();
     const model = RECORD_MODELS[modelName];
     for (const [field, elId] of Object.entries(model.formIds)) {
         const el = document.getElementById(elId);
@@ -437,6 +586,10 @@ function populateFormValues(modelName, item) {
     if (modelName === 'schedules') {
         setSelectedScheduleCampaign(item.campaignId || '');
         APP_STATE.pickedScheduleCategories = new Set(JSON.parse(item.categoryIds || '[]'));
+        const batchInput = document.getElementById('scheduleBatchLimitInput');
+        const autoNextInput = document.getElementById('scheduleAutoNextDayInput');
+        if (batchInput) batchInput.value = String(Number(item.batchLimit || 0));
+        if (autoNextInput) autoNextInput.checked = item.autoNextDay !== false;
         if (item.scheduledAt) {
             const dt = new Date(item.scheduledAt);
             const dayCode = dt.getDay();
@@ -457,6 +610,7 @@ function populateFormValues(modelName, item) {
 }
 
 function resetFormValues(modelName) {
+    ensureScheduleBatchControls();
     const model = RECORD_MODELS[modelName];
     for (const [field, elId] of Object.entries(model.formIds)) {
         const el = document.getElementById(elId);
@@ -475,6 +629,10 @@ function resetFormValues(modelName) {
         APP_STATE.pickedScheduleDays.clear();
         APP_STATE.pickedScheduleHours.clear();
         APP_STATE.hoverScheduleHour = null;
+        const batchInput = document.getElementById('scheduleBatchLimitInput');
+        const autoNextInput = document.getElementById('scheduleAutoNextDayInput');
+        if (batchInput) batchInput.value = '300';
+        if (autoNextInput) autoNextInput.checked = true;
         renderScheduleCampaignPicker();
         setSchedulePeriod('AM');
     }
@@ -545,6 +703,7 @@ function renderDayHeaderBadge(dayDate) {
 }
 
 function renderScheduleSelectors() {
+    ensureScheduleBatchControls();
     const catWrap = document.getElementById('scheduleCategoryChips');
     const dayWrap = document.getElementById('scheduleDayGrid');
     const hourWrap = document.getElementById('scheduleHourGrid');
@@ -651,10 +810,14 @@ function renderScheduleSelectors() {
 }
 
 async function createSchedulesFromSelection() {
+    ensureScheduleBatchControls();
     const campaignId = document.getElementById('scheduleCampaignSelect').value;
     const catArray = Array.from(APP_STATE.pickedScheduleCategories);
     const categoryIds = JSON.stringify(catArray);
     const editId = document.getElementById('scheduleIdInput').value;
+    const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
+    const batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
+    const autoNextDay = Boolean(document.getElementById('scheduleAutoNextDayInput')?.checked ?? true);
 
     if (!campaignId || !APP_STATE.pickedScheduleDays.size || !APP_STATE.pickedScheduleHours.size) {
         notifyStatus('Selecciona campaña, día y hora');
@@ -691,6 +854,8 @@ async function createSchedulesFromSelection() {
             batchItems.push({
                 campaignId,
                 categoryIds,
+                batchLimit,
+                autoNextDay,
                 scheduledAt: dt.toISOString(),
                 status: 'pending',
                 sentLogs: '[]'
@@ -699,7 +864,12 @@ async function createSchedulesFromSelection() {
     });
 
     if (editId && batchItems.length === 1) {
-        await syncRecord('schedules', 'save', { _id: editId, ...batchItems[0] });
+        const existing = (APP_STATE.records.schedules || []).find(s => s._id === editId);
+        await syncRecord('schedules', 'save', {
+            _id: editId,
+            ...batchItems[0],
+            sentLogs: existing?.sentLogs || '[]'
+        });
     } else {
         if (editId) {
             await callBackend('api', { entity: 'schedules', action: 'remove', payload: { _id: editId } });
@@ -759,8 +929,6 @@ async function runScheduleNow(sch) {
         return;
     }
 
-    const tempWrap = document.createElement('div');
-    tempWrap.innerHTML = camp.htmlContent || '';
     const rawVars = (camp.htmlContent || '').match(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g) || [];
     const samples = getSampleVariables();
     const missing = Array.from(new Set(rawVars.map(v => v.replace(/\{\{|\}\}/g, '').trim()))).filter(k => !samples[k]);
@@ -780,7 +948,9 @@ async function runScheduleNow(sch) {
             }
         });
         await syncRecord('schedules', 'list');
-        await fetchWixLogs(false);
+        if (typeof fetchWixLogs === 'function') {
+            await fetchWixLogs(false);
+        }
         notifyStatus(`Ejecutado: ${res.sentCount || 0} enviados`);
     } catch (err) {
         notifyStatus('ERROR al ejecutar schedule');
@@ -844,10 +1014,22 @@ function renderAllSchedulesList() {
             .filter(Boolean)
             .join(', ');
         const failedEmails = getFailedScheduleEmails(sch);
+        const batchCfg = getScheduleBatchConfig(sch);
+        const prog = getScheduleAudienceProgress(sch);
+        const isTest = Boolean(sch.isTestCampaign || sch.isTest);
 
         const row = document.createElement('div');
         row.className = 'rich-tile';
         row.style.setProperty('--accent-color', campColor);
+        row.style.cursor = 'pointer';
+
+        row.addEventListener('click', ev => {
+            if (ev.target.closest('button')) return;
+            APP_STATE.statsSelectedScheduleId = sch._id;
+            APP_STATE.statsCategoryTab = 'recipients';
+            switchSectionView('stats');
+            renderStatsSection();
+        });
 
         const left = document.createElement('div');
         left.className = 'all-schedules-row-main';
@@ -861,7 +1043,7 @@ function renderAllSchedulesList() {
 
         const title = document.createElement('div');
         title.className = 'rich-tile-title';
-        title.textContent = camp ? camp.title : 'Campaña';
+        title.textContent = `${isTest ? '[PRUEBA] ' : ''}${camp ? camp.title : 'Campaña'}`;
 
         top.appendChild(compDot);
         top.appendChild(title);
@@ -870,10 +1052,24 @@ function renderAllSchedulesList() {
         meta.className = 'rich-tile-meta';
         const dateStr = dt.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
         const timeStr = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        meta.textContent = `${dateStr} · ${timeStr} · ${catNames || 'Todas'} · ${sch.status || 'pending'}`;
+        const batchTag = batchCfg.batchLimit > 0 ? `lote:${batchCfg.batchLimit}` : 'sin límite';
+        meta.textContent = `${dateStr} · ${timeStr} · ${catNames || 'Todas'} · ${sch.status || 'pending'} · ${batchTag}`;
+
+        const progressWrap = document.createElement('div');
+        progressWrap.style.marginTop = '0.45rem';
+        progressWrap.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.22rem;">
+                <span class="mono-tag">Avance: ${prog.sent}/${prog.total} (${prog.pct}%)</span>
+                <span class="mono-tag">Pendientes: ${prog.pending}</span>
+            </div>
+            <div style="width:100%;height:6px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
+                <div style="width:${prog.pct}%;height:100%;background:${campColor};transition:width 0.25s ease;"></div>
+            </div>
+        `;
 
         left.appendChild(top);
         left.appendChild(meta);
+        left.appendChild(progressWrap);
 
         const actions = document.createElement('div');
         actions.className = 'rich-tile-actions';
@@ -881,7 +1077,7 @@ function renderAllSchedulesList() {
         const runBtn = document.createElement('button');
         runBtn.type = 'button';
         runBtn.className = 'timeline-mini-icon';
-        runBtn.title = 'Ejecutar ahora';
+        runBtn.title = 'Ejecutar lote ahora';
         runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
         runBtn.addEventListener('click', ev => {
             ev.stopPropagation();
@@ -1083,6 +1279,7 @@ function renderWeeklyTimeline() {
                 .map(id => (APP_STATE.records.categories || []).find(c => c._id === id)?.name)
                 .filter(Boolean)
                 .join(', ');
+            const prog = getScheduleAudienceProgress(sch);
 
             const evCard = document.createElement('div');
             evCard.className = 'timeline-event-card';
@@ -1112,7 +1309,7 @@ function renderWeeklyTimeline() {
 
             const catsEl = document.createElement('div');
             catsEl.className = 'timeline-event-cats';
-            catsEl.textContent = `${catNames || 'Todas'} · ${sch.status || 'pending'}`;
+            catsEl.textContent = `${catNames || 'Todas'} · ${prog.sent}/${prog.total} (${prog.pct}%) · ${sch.status || 'pending'}`;
 
             evCard.appendChild(headRow);
             evCard.appendChild(titleEl);
@@ -1126,7 +1323,7 @@ function renderWeeklyTimeline() {
                 const runBtn = document.createElement('button');
                 runBtn.type = 'button';
                 runBtn.className = 'timeline-mini-icon';
-                runBtn.title = 'Ejecutar ahora';
+                runBtn.title = 'Ejecutar lote ahora';
                 runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
                 runBtn.addEventListener('click', ev => {
                     ev.stopPropagation();
@@ -1259,14 +1456,56 @@ async function sendTestAdminButtonClick() {
         return;
     }
 
+    const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
+    const batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
+
+    const adminCatIds = (APP_STATE.records.categories || [])
+        .filter(c => String(c.name || '').trim().toUpperCase() === 'ADMIN')
+        .map(c => String(c._id));
+
+    const adminContacts = (APP_STATE.records.contacts || []).filter(c => {
+        if (c.active === false) return false;
+        const ids = Array.from(getContactCategoryIds(c)).map(String);
+        return ids.some(id => adminCatIds.includes(id));
+    });
+
     try {
         notifyStatus('Enviando prueba a ADMIN...');
         const res = await callBackend('api', {
             entity: 'campaigns',
             action: 'sendTestCampaign',
-            payload: { campaignId }
+            payload: { campaignId, batchLimit }
         });
-        notifyStatus(`Enviados: ${res.sentCount || 0} / ${res.contactsMatched || 0} ADMIN`);
+
+        const nowIso = new Date().toISOString();
+        const sentEmails = Array.isArray(res.sentEmails)
+            ? res.sentEmails
+            : adminContacts.slice(0, Number(res.sentCount || adminContacts.length)).map(c => c.email);
+
+        const sentLogs = sentEmails.map(email => ({
+            email,
+            status: 'sent',
+            date: nowIso,
+            subject: camp.title
+        }));
+
+        const testEntry = {
+            _id: `test-${campaignId}-${Date.now()}`,
+            campaignId,
+            categoryIds: JSON.stringify(adminCatIds),
+            scheduledAt: nowIso,
+            status: 'sent',
+            isTestCampaign: true,
+            sentLogs: JSON.stringify(sentLogs)
+        };
+
+        APP_STATE.records.schedules = [
+            testEntry,
+            ...(APP_STATE.records.schedules || [])
+        ];
+        renderStatsSection();
+
+        notifyStatus(`Enviados: ${res.sentCount || sentLogs.length} / ${res.contactsMatched || adminContacts.length} ADMIN`);
         await fetchWixLogs(false);
     } catch (err) {
         notifyStatus('ERROR');

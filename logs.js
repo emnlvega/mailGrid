@@ -1,3 +1,33 @@
+function formatTijuanaLogTimestamp(rawValue) {
+    if (!rawValue) return '';
+    const date = rawValue instanceof Date ? rawValue : new Date(rawValue);
+    if (Number.isNaN(date.getTime())) return String(rawValue);
+
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'America/Tijuana',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+    }).formatToParts(date);
+
+    const map = {};
+    parts.forEach(p => {
+        if (p.type !== 'literal') map[p.type] = p.value;
+    });
+
+    const hour = map.hour || '00';
+    const minute = map.minute || '00';
+    const period = String(map.dayPeriod || '').toLowerCase();
+    const day = map.day || '00';
+    const month = map.month || '00';
+    const year = map.year || '0000';
+
+    return `${hour}:${minute}${period}, ${day}/${month}/${year}`;
+}
+
 function renderFilteredWixLogs() {
     const container = document.getElementById('wixLogsContainer');
     const badge = document.getElementById('wixLogsCountBadge');
@@ -25,11 +55,12 @@ function renderFilteredWixLogs() {
     container.innerHTML = filtered.map(entry => {
         const lvl = String(entry.level || 'info').toLowerCase();
         const isErr = lvl === 'error' || entry.status === 'error';
+        const tsFormatted = formatTijuanaLogTimestamp(entry.timestamp || entry._createdDate || '');
         return `
             <div class="wix-log-item ${isErr ? 'is-error' : ''}">
                 <div class="wix-log-head">
                     <span>[${lvl.toUpperCase()}] ${entry.source || 'WIX'}</span>
-                    <span>${entry.timestamp || ''}</span>
+                    <span>${tsFormatted}</span>
                 </div>
                 <div class="wix-log-msg">${entry.message || JSON.stringify(entry)}</div>
             </div>

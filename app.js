@@ -476,6 +476,12 @@ function collectFormValues(modelName) {
         data.notes = String(document.getElementById('contactNotesInput')?.value || '').trim();
     }
 
+    if (modelName === 'schedules') {
+        const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
+        data.batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
+        data.autoNextDay = Boolean(document.getElementById('scheduleAutoNextDayInput')?.checked ?? true);
+    }
+
     return data;
 }
 
