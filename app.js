@@ -75,7 +75,13 @@ const APP_STATE = {
         contacts: [],
         campaigns: [],
         schedules: []
-    }
+    },
+    contactStatusFilter: 'all',
+    contactSortBy: 'recent',
+    selectedContactTag: '',
+    contactsPage: 1,
+    contactsPageSize: 24,
+    lastSelectedContactId: null
 };
 
 const RECORD_MODELS = {
@@ -478,34 +484,9 @@ function updateSelectionCounters() {
     document.getElementById('selectedCategoriesCount').textContent = `${APP_STATE.selectedIds.categories.size} sel`;
     document.getElementById('selectedContactsCount').textContent = `${count} seleccionados`;
 
-    let toggleBtn = document.getElementById('batchToggleActiveContactsButton');
-    const batchBar = document.querySelector('#section-contacts .batch-controls');
-    if (!toggleBtn && batchBar) {
-        toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.id = 'batchToggleActiveContactsButton';
-        toggleBtn.className = 'btn-teal btn-sm';
-        toggleBtn.innerHTML = '<i class="fa-solid fa-power-off"></i><span>Pausar / Activar seleccionados</span>';
-        toggleBtn.addEventListener('click', async () => {
-            const ids = Array.from(APP_STATE.selectedIds.contacts);
-            if (!ids.length) return;
-            for (const id of ids) {
-                const contact = (APP_STATE.records.contacts || []).find(c => c._id === id);
-                if (!contact) continue;
-                await syncRecord('contacts', 'save', {
-                    ...contact,
-                    _id: contact._id,
-                    active: contact.active === false ? true : false
-                });
-            }
-            APP_STATE.selectedIds.contacts.clear();
-            updateSelectionCounters();
-        });
-        batchBar.prepend(toggleBtn);
-    }
-    if (toggleBtn) {
-        toggleBtn.disabled = count === 0;
-        toggleBtn.classList.toggle('is-disabled', count === 0);
+    const batchDock = document.getElementById('contactsBatchBar');
+    if (batchDock) {
+        batchDock.classList.toggle('hidden-view', count === 0);
     }
 }
 
@@ -517,8 +498,19 @@ function applySelectionState(entity, id, forceMode = null) {
     else set.delete(id);
 
     const container = document.getElementById(RECORD_MODELS[entity].listContainerId);
-    const card = container.querySelector(`[data-id="${id}"]`);
-    if (card) card.classList.toggle('is-selected', set.has(id));
+    const card = container?.querySelector(`[data-id="${id}"]`);
+    if (card) {
+        const selected = set.has(id);
+        card.classList.toggle('is-selected', selected);
+        card.setAttribute('aria-selected', String(selected));
+        const checkBtn = card.querySelector('.tile-select-check');
+        if (checkBtn) {
+            checkBtn.setAttribute('aria-pressed', String(selected));
+            checkBtn.innerHTML = selected
+                ? '<i class="fa-solid fa-square-check"></i>'
+                : '<i class="fa-regular fa-square"></i>';
+        }
+    }
     updateSelectionCounters();
 }
 
@@ -581,6 +573,8 @@ function renderRecordList(modelName) {
     const badgeEl = document.getElementById(model.countBadgeId);
 
     let items = APP_STATE.records[modelName] || [];
+    let visibleIds = [];
+
     if (modelName === 'contacts') {
         const nameInput = document.getElementById(RECORD_MODELS.contacts.formIds.name);
         if (nameInput && !document.getElementById('contactTagsInput')) {
@@ -596,36 +590,7 @@ function renderRecordList(modelName) {
             (document.getElementById('contactTagsInput')?.parentElement || nameInput.parentElement).insertAdjacentElement('afterend', notesGroup);
         }
 
-        const problematicSet = new Set(['bounced', 'unsubscribed', 'invalid', 'spam']);
-        const toolbar = listEl.parentElement?.querySelector('.toolbar-strip');
-        let problemBtn = document.getElementById('filterProblematicContactsBtn');
-        let tagFilterSel = document.getElementById('filterContactTagSelect');
-
-        if (!problemBtn && toolbar) {
-            problemBtn = document.createElement('button');
-            problemBtn.type = 'button';
-            problemBtn.id = 'filterProblematicContactsBtn';
-            problemBtn.className = 'btn-teal btn-sm';
-            problemBtn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i><span>Solo problemáticos</span>';
-            problemBtn.addEventListener('click', () => {
-                APP_STATE.onlyProblematicContacts = !APP_STATE.onlyProblematicContacts;
-                problemBtn.classList.toggle('active-mode', Boolean(APP_STATE.onlyProblematicContacts));
-                renderRecordList('contacts');
-            });
-            toolbar.appendChild(problemBtn);
-        }
-
-        if (!tagFilterSel && toolbar) {
-            tagFilterSel = document.createElement('select');
-            tagFilterSel.id = 'filterContactTagSelect';
-            tagFilterSel.className = 'grid-input compact-select';
-            tagFilterSel.addEventListener('change', () => {
-                APP_STATE.selectedContactTag = tagFilterSel.value;
-                renderRecordList('contacts');
-            });
-            toolbar.appendChild(tagFilterSel);
-        }
-
+        const tagFilterSel = document.getElementById('filterContactTagSelect');
         if (tagFilterSel) {
             const allTags = Array.from(
                 new Set(
@@ -641,72 +606,14 @@ function renderRecordList(modelName) {
             tagFilterSel.value = APP_STATE.selectedContactTag || '';
         }
 
-        const batchControls = document.querySelector('#section-contacts .batch-controls');
-        let markIssueBtn = document.getElementById('batchMarkContactIssueBtn');
-        if (!markIssueBtn && batchControls) {
-            markIssueBtn = document.createElement('button');
-            markIssueBtn.type = 'button';
-            markIssueBtn.id = 'batchMarkContactIssueBtn';
-            markIssueBtn.className = 'btn-teal btn-sm';
-            markIssueBtn.innerHTML = '<i class="fa-solid fa-ban"></i><span>Marcar como rebotado / dado de baja</span>';
-            markIssueBtn.addEventListener('click', async () => {
-                const ids = Array.from(APP_STATE.selectedIds.contacts);
-                if (!ids.length) return;
-                const choice = prompt('Estado a asignar (bounced / unsubscribed):', 'bounced');
-                const nextStatus = String(choice || '').trim().toLowerCase();
-                if (nextStatus !== 'bounced' && nextStatus !== 'unsubscribed') {
-                    notifyStatus('Estado no válido (usa bounced o unsubscribed)');
-                    return;
-                }
-                for (const id of ids) {
-                    const contact = (APP_STATE.records.contacts || []).find(c => c._id === id);
-                    if (!contact) continue;
-                    await syncRecord('contacts', 'save', { ...contact, _id: contact._id, active: false, status: nextStatus });
-                }
-                APP_STATE.selectedIds.contacts.clear();
-                updateSelectionCounters();
-            });
-            batchControls.appendChild(markIssueBtn);
-        }
-
-        if (APP_STATE.selectedFilterCategory) {
-            const filterCat = (APP_STATE.records.categories || []).find(
-                c => String(c._id) === String(APP_STATE.selectedFilterCategory)
-            );
-            const filterName = filterCat ? String(filterCat.name || '').trim().toLowerCase() : '';
-            items = items.filter(c => {
-                const ids = getContactCategoryIds(c);
-                if (ids.has(String(APP_STATE.selectedFilterCategory))) return true;
-                if (filterName) {
-                    for (const v of ids) {
-                        if (v.toLowerCase() === filterName) return true;
-                    }
-                }
-                return false;
-            });
-        }
-
-        if (APP_STATE.selectedContactTag) {
-            const targetTag = String(APP_STATE.selectedContactTag).trim().toLowerCase();
-            items = items.filter(c =>
-                Array.isArray(c.tags) && c.tags.some(t => String(t || '').trim().toLowerCase() === targetTag)
-            );
-        }
-
-        if (APP_STATE.onlyProblematicContacts) {
-            items = items.filter(c => {
-                const st = String(c.status || '').trim().toLowerCase();
-                return c.active === false || problematicSet.has(st);
-            });
-        }
-
-        const q = String(APP_STATE.contactSearchQuery || '').trim().toLowerCase();
-        if (q) {
-            items = items.filter(c =>
-                String(c.name || '').toLowerCase().includes(q) ||
-                String(c.email || '').toLowerCase().includes(q)
-            );
-        }
+        const filteredItems = getFilteredSortedContacts();
+        const pageMeta = getPaginatedContacts(filteredItems);
+        items = pageMeta.pageItems;
+        visibleIds = items.map(c => c._id);
+        badgeEl.textContent = `${pageMeta.total} total`;
+        renderContactsPaginationBar(pageMeta);
+    } else {
+        badgeEl.textContent = String(items.length);
     }
 
     if (APP_STATE.viewMode[modelName]) {
@@ -714,15 +621,29 @@ function renderRecordList(modelName) {
         listEl.classList.toggle('stack-list', APP_STATE.viewMode[modelName] === 'list');
     }
 
-    badgeEl.textContent = String(items.length);
+    listEl.setAttribute('role', 'listbox');
+    listEl.setAttribute('aria-multiselectable', 'true');
     listEl.innerHTML = '';
+
+    if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'contacts-empty-state';
+        empty.innerHTML = `<i class="fa-solid fa-magnifying-glass"></i><span>Sin resultados con los filtros actuales</span>`;
+        listEl.appendChild(empty);
+        if (modelName === 'contacts' || modelName === 'categories') updateSelectionCounters();
+        return;
+    }
 
     items.forEach(item => {
         const infoData = buildTileContent(modelName, item);
+        const isSelected = Boolean(APP_STATE.selectedIds[modelName]?.has(item._id));
         const card = document.createElement('div');
         card.className = 'rich-tile';
         card.dataset.id = item._id;
         card.style.setProperty('--accent-color', infoData.accent);
+        card.setAttribute('role', 'option');
+        card.setAttribute('aria-selected', String(isSelected));
+        card.setAttribute('tabindex', '0');
 
         if (modelName === 'contacts' && item.notes) {
             card.title = String(item.notes);
@@ -732,12 +653,33 @@ function renderRecordList(modelName) {
             card.classList.add('is-paused');
         }
 
-        if (APP_STATE.selectedIds[modelName] && APP_STATE.selectedIds[modelName].has(item._id)) {
+        if (isSelected) {
             card.classList.add('is-selected');
         }
 
         const topRow = document.createElement('div');
         topRow.className = 'rich-tile-top';
+
+        if (modelName === 'contacts' || modelName === 'categories') {
+            const checkBtn = document.createElement('button');
+            checkBtn.type = 'button';
+            checkBtn.className = 'tile-select-check';
+            checkBtn.setAttribute('aria-label', `Seleccionar ${infoData.title}`);
+            checkBtn.setAttribute('aria-pressed', String(isSelected));
+            checkBtn.innerHTML = isSelected
+                ? '<i class="fa-solid fa-square-check"></i>'
+                : '<i class="fa-regular fa-square"></i>';
+            checkBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                if (modelName === 'contacts' && ev.shiftKey && APP_STATE.lastSelectedContactId) {
+                    selectContactRange(visibleIds, APP_STATE.lastSelectedContactId, item._id, 'add');
+                } else {
+                    applySelectionState(modelName, item._id);
+                }
+                if (modelName === 'contacts') APP_STATE.lastSelectedContactId = item._id;
+            });
+            topRow.appendChild(checkBtn);
+        }
 
         const dot = document.createElement('span');
         dot.className = 'color-dot';
@@ -815,6 +757,7 @@ function renderRecordList(modelName) {
             toggleBtn.type = 'button';
             toggleBtn.className = 'btn-danger-sm';
             toggleBtn.title = isActive ? 'Pausar contacto' : 'Activar contacto';
+            toggleBtn.setAttribute('aria-label', isActive ? 'Pausar contacto' : 'Activar contacto');
             toggleBtn.innerHTML = isActive ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>';
             toggleBtn.addEventListener('click', async ev => {
                 ev.stopPropagation();
@@ -826,6 +769,7 @@ function renderRecordList(modelName) {
             issueBtn.type = 'button';
             issueBtn.className = 'btn-danger-sm';
             issueBtn.title = 'Marcar como rebotado / dado de baja';
+            issueBtn.setAttribute('aria-label', 'Marcar como rebotado o dado de baja');
             issueBtn.innerHTML = '<i class="fa-solid fa-ban"></i>';
             issueBtn.addEventListener('click', async ev => {
                 ev.stopPropagation();
@@ -851,6 +795,7 @@ function renderRecordList(modelName) {
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'btn-danger-sm';
+        editBtn.setAttribute('aria-label', `Editar ${infoData.title}`);
         editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
         editBtn.addEventListener('click', ev => {
             ev.stopPropagation();
@@ -860,6 +805,7 @@ function renderRecordList(modelName) {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'btn-danger-sm';
+        delBtn.setAttribute('aria-label', `Eliminar ${infoData.title}`);
         delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
         delBtn.addEventListener('click', ev => {
             ev.stopPropagation();
@@ -879,8 +825,22 @@ function renderRecordList(modelName) {
         }
 
         if (modelName === 'contacts' || modelName === 'categories') {
+            card.addEventListener('keydown', ev => {
+                if (ev.key === ' ' || ev.key === 'Enter') {
+                    if (ev.target.closest('button')) return;
+                    ev.preventDefault();
+                    applySelectionState(modelName, item._id);
+                    if (modelName === 'contacts') APP_STATE.lastSelectedContactId = item._id;
+                }
+            });
+
             card.addEventListener('mousedown', ev => {
                 if (ev.button !== 0 || ev.target.closest('button')) return;
+                if (modelName === 'contacts' && ev.shiftKey && APP_STATE.lastSelectedContactId) {
+                    selectContactRange(visibleIds, APP_STATE.lastSelectedContactId, item._id, 'add');
+                    APP_STATE.lastSelectedContactId = item._id;
+                    return;
+                }
                 const willAdd = !APP_STATE.selectedIds[modelName].has(item._id);
                 APP_STATE.dragSelect = {
                     active: true,
@@ -888,6 +848,7 @@ function renderRecordList(modelName) {
                     mode: willAdd ? 'add' : 'remove'
                 };
                 applySelectionState(modelName, item._id, APP_STATE.dragSelect.mode);
+                if (modelName === 'contacts') APP_STATE.lastSelectedContactId = item._id;
             });
 
             card.addEventListener('mouseenter', () => {
@@ -923,7 +884,7 @@ function refreshSelectorOptions() {
     syncCustomDropdownFromSelect(batchCatSel);
 
     const filterCatSel = document.getElementById('filterCategorySelect');
-    filterCatSel.innerHTML = `<option value="">Todas las categorías</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
+    filterCatSel.innerHTML = `<option value="">Todas las categorías</option><option value="__none__">Sin categoría</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
     filterCatSel.value = APP_STATE.selectedFilterCategory;
     syncCustomDropdownFromSelect(filterCatSel);
 

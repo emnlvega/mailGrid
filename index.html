@@ -471,50 +471,85 @@
                         </div>
                     </div>
 
-                    <div class="grid-panel panel-pad">
+                    <div class="grid-panel panel-pad subscribers-panel">
                         <div class="panel-bar">
                             <span class="badge-teal">SUBSCRIBERS</span>
-                            <span id="contactsCountBadge" class="mono-tag">0</span>
-                        </div>
-
-                        <div class="toolbar-strip">
-                            <div class="action-row">
-                                <button type="button" id="contactsViewGridButton" class="btn-teal btn-sm active-mode">
-                                    <i class="fa-solid fa-grip"></i>
-                                    <span>Grid</span>
-                                </button>
-                                <button type="button" id="contactsViewListButton" class="btn-teal btn-sm">
-                                    <i class="fa-solid fa-list"></i>
-                                    <span>Lista</span>
-                                </button>
-                            </div>
-                            <div class="filter-controls-inline">
-                                <input type="text" id="contactSearchInput" class="grid-input compact-select" placeholder="Buscar nombre o correo...">
-                                <select id="filterCategorySelect" class="grid-input compact-select"></select>
+                            <div class="subscribers-bar-meta">
+                                <span id="contactsCountBadge" class="mono-tag">0 total</span>
+                                <div class="segmented-switch" role="group" aria-label="Modo de vista">
+                                    <button type="button" id="contactsViewGridButton" class="seg-btn active-mode" aria-label="Vista en cuadrícula" title="Grid">
+                                        <i class="fa-solid fa-grip"></i>
+                                    </button>
+                                    <button type="button" id="contactsViewListButton" class="seg-btn" aria-label="Vista en lista" title="Lista">
+                                        <i class="fa-solid fa-list"></i>
+                                    </button>
+                                </div>
                             </div>
                         </div>
 
-                        <div class="batch-bar">
-                            <span id="selectedContactsCount" class="mono-tag">0 seleccionados</span>
-                            <div class="batch-controls">
-                                <select id="batchCategorySelect" class="grid-input compact-select"></select>
+                        <div class="subscribers-toolbar">
+                            <div class="subscribers-search-row" role="search">
+                                <i class="fa-solid fa-magnifying-glass"></i>
+                                <input type="search" id="contactSearchInput" class="grid-input" placeholder="Buscar nombre, correo, @dominio, categoría, nota o estado..." aria-label="Búsqueda semántica de contactos">
+                                <button type="button" id="clearContactSearchBtn" class="icon-clear-btn hidden-view" aria-label="Limpiar búsqueda">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                            </div>
+
+                            <div class="subscribers-filters-row">
+                                <div class="status-pill-strip" role="group" aria-label="Filtros rápidos de estado">
+                                    <button type="button" class="filter-chip active-mode" data-contact-status-filter="all">Todos</button>
+                                    <button type="button" class="filter-chip" data-contact-status-filter="active">Activos</button>
+                                    <button type="button" class="filter-chip" data-contact-status-filter="paused">Pausados</button>
+                                    <button type="button" class="filter-chip" data-contact-status-filter="uncategorized">Sin cat.</button>
+                                    <button type="button" class="filter-chip" data-contact-status-filter="problematic">Problemáticos</button>
+                                </div>
+
+                                <div class="subscribers-selects-group">
+                                    <select id="filterCategorySelect" class="grid-input compact-select" aria-label="Filtrar por categoría"></select>
+                                    <select id="filterContactTagSelect" class="grid-input compact-select" aria-label="Filtrar por etiqueta">
+                                        <option value="">Etiquetas</option>
+                                    </select>
+                                    <select id="contactSortSelect" class="grid-input compact-select" aria-label="Ordenar contactos">
+                                        <option value="recent">Recientes</option>
+                                        <option value="name_asc">Nombre A-Z</option>
+                                        <option value="email_asc">Correo A-Z</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="contactsBatchBar" class="subscribers-batch-dock hidden-view" role="region" aria-label="Acciones en lote">
+                            <div class="batch-dock-left">
+                                <span id="selectedContactsCount" class="badge-gold" aria-live="polite">0 seleccionados</span>
+                                <button type="button" id="selectAllFilteredContactsButton" class="btn-teal btn-sm">
+                                    <i class="fa-solid fa-object-group"></i>
+                                    <span>Sel. todos los filtrados</span>
+                                </button>
+                            </div>
+                            <div id="contactsBatchControls" class="batch-dock-right">
+                                <select id="batchCategorySelect" class="grid-input compact-select" aria-label="Categoría para asignar en lote"></select>
                                 <button type="button" id="batchAssignCategoryButton" class="btn-gold btn-sm">
                                     <i class="fa-solid fa-layer-group"></i>
                                     <span>Asignar</span>
                                 </button>
-                                <button type="button" id="batchRemoveCategoryButton" class="btn-teal btn-sm">
+                                <button type="button" id="batchRemoveCategoryButton" class="btn-teal btn-sm" title="Quitar categoría">
                                     <i class="fa-solid fa-tag"></i>
-                                    <span>Quitar Cat</span>
+                                    <span>Quitar</span>
                                 </button>
-                                <button type="button" id="batchDeleteContactsButton" class="btn-teal btn-sm">
+                                <button type="button" id="batchToggleActiveContactsButton" class="btn-teal btn-sm" title="Pausar o activar seleccionados">
+                                    <i class="fa-solid fa-power-off"></i>
+                                </button>
+                                <button type="button" id="batchDeleteContactsButton" class="btn-danger-sm" title="Eliminar seleccionados" aria-label="Eliminar seleccionados">
                                     <i class="fa-solid fa-trash"></i>
                                 </button>
-                                <button type="button" id="clearContactsSelectionButton" class="btn-teal btn-sm">
+                                <button type="button" id="clearContactsSelectionButton" class="btn-danger-sm" title="Deseleccionar todo" aria-label="Limpiar selección">
                                     <i class="fa-solid fa-xmark"></i>
                                 </button>
                             </div>
                         </div>
 
+                        <div id="contactsPaginationBar" class="subscribers-subbar"></div>
                         <div id="contactsListContainer" class="grid-cards selectable-zone"></div>
                     </div>
                 </div>

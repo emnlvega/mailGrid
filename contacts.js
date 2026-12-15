@@ -1,3 +1,200 @@
+function normalizeSearchText(value) {
+    return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+}
+
+function buildContactSemanticIndex(contact) {
+    const cat = resolveCategoryForContact(contact);
+    const domain = String(contact.email || '').split('@')[1] || '';
+    const isPaused = contact.active === false;
+    const status = String(contact.status || (isPaused ? 'unsubscribed' : 'active')).toLowerCase();
+    const tags = Array.isArray(contact.tags) ? contact.tags.join(' ') : '';
+
+    return normalizeSearchText([
+        contact.name,
+        contact.email,
+        domain,
+        cat ? cat.name : 'sin categoria',
+        isPaused ? 'pausado inactivo paused' : 'activo active',
+        status === 'bounced' ? 'rebotado bounce bounced' : '',
+        status === 'unsubscribed' ? 'baja desuscrito unsubscribed' : '',
+        status,
+        tags,
+        contact.notes
+    ].filter(Boolean).join(' '));
+}
+
+function getFilteredSortedContacts() {
+    const problematicSet = new Set(['bounced', 'unsubscribed', 'invalid', 'spam']);
+    let items = [...(APP_STATE.records.contacts || [])];
+
+    if (APP_STATE.selectedFilterCategory === '__none__') {
+        items = items.filter(c => !resolveCategoryForContact(c));
+    } else if (APP_STATE.selectedFilterCategory) {
+        const filterCat = (APP_STATE.records.categories || []).find(
+            c => String(c._id) === String(APP_STATE.selectedFilterCategory)
+        );
+        const filterName = filterCat ? String(filterCat.name || '').trim().toLowerCase() : '';
+        items = items.filter(c => {
+            const ids = getContactCategoryIds(c);
+            if (ids.has(String(APP_STATE.selectedFilterCategory))) return true;
+            if (filterName) {
+                for (const v of ids) {
+                    if (v.toLowerCase() === filterName) return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    if (APP_STATE.selectedContactTag) {
+        const targetTag = normalizeSearchText(APP_STATE.selectedContactTag);
+        items = items.filter(c =>
+            Array.isArray(c.tags) && c.tags.some(t => normalizeSearchText(t) === targetTag)
+        );
+    }
+
+    const statusFilter = APP_STATE.contactStatusFilter || 'all';
+    if (statusFilter === 'active') {
+        items = items.filter(c => c.active !== false && !problematicSet.has(String(c.status || '').toLowerCase()));
+    } else if (statusFilter === 'paused') {
+        items = items.filter(c => c.active === false);
+    } else if (statusFilter === 'problematic' || APP_STATE.onlyProblematicContacts) {
+        items = items.filter(c => {
+            const st = String(c.status || '').trim().toLowerCase();
+            return c.active === false || problematicSet.has(st);
+        });
+    } else if (statusFilter === 'uncategorized') {
+        items = items.filter(c => !resolveCategoryForContact(c));
+    }
+
+    const tokens = normalizeSearchText(APP_STATE.contactSearchQuery)
+        .split(/\s+/)
+        .filter(Boolean);
+
+    if (tokens.length) {
+        items = items.filter(c => {
+            const corpus = buildContactSemanticIndex(c);
+            return tokens.every(tok => corpus.includes(tok));
+        });
+    }
+
+    const sortBy = APP_STATE.contactSortBy || 'recent';
+    if (sortBy === 'name_asc') {
+        items.sort((a, b) => String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''), 'es', { sensitivity: 'base' }));
+    } else if (sortBy === 'email_asc') {
+        items.sort((a, b) => String(a.email || '').localeCompare(String(b.email || ''), 'es', { sensitivity: 'base' }));
+    }
+
+    return items;
+}
+
+function getPaginatedContacts(filteredItems) {
+    const pageSize = Number(APP_STATE.contactsPageSize || 24);
+    const total = filteredItems.length;
+    if (pageSize <= 0) {
+        return { pageItems: filteredItems, total, page: 1, totalPages: 1, startIdx: total ? 1 : 0, endIdx: total };
+    }
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(Math.max(1, Number(APP_STATE.contactsPage || 1)), totalPages);
+    APP_STATE.contactsPage = page;
+    const start = (page - 1) * pageSize;
+    const pageItems = filteredItems.slice(start, start + pageSize);
+    return {
+        pageItems,
+        total,
+        page,
+        totalPages,
+        startIdx: total ? start + 1 : 0,
+        endIdx: start + pageItems.length
+    };
+}
+
+function selectContactRange(visibleIds, anchorId, targetId, mode = 'add') {
+    const a = visibleIds.indexOf(anchorId);
+    const b = visibleIds.indexOf(targetId);
+    if (a === -1 || b === -1) {
+        applySelectionState('contacts', targetId, mode);
+        return;
+    }
+    const [from, to] = a < b ? [a, b] : [b, a];
+    for (let i = from; i <= to; i++) {
+        applySelectionState('contacts', visibleIds[i], mode);
+    }
+}
+
+function selectContactsScope(scope = 'page') {
+    const filtered = getFilteredSortedContacts();
+    const targetList = scope === 'all' ? filtered : getPaginatedContacts(filtered).pageItems;
+    if (!targetList.length) return;
+    targetList.forEach(item => applySelectionState('contacts', item._id, 'add'));
+    notifyStatus(`${targetList.length} contactos seleccionados`);
+}
+
+function renderContactsPaginationBar(meta) {
+    const bar = document.getElementById('contactsPaginationBar');
+    if (!bar) return;
+    const allPageSelected = meta.pageItems.length > 0 && meta.pageItems.every(c => APP_STATE.selectedIds.contacts.has(c._id));
+
+    bar.innerHTML = `
+        <div class="subbar-left">
+            <button type="button" id="selectPageContactsButton" class="subbar-select-all ${allPageSelected ? 'is-active' : ''}" aria-pressed="${allPageSelected}" title="Seleccionar o deseleccionar esta página">
+                <i class="${allPageSelected ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}"></i>
+                <span>Página (${meta.startIdx}-${meta.endIdx} de ${meta.total})</span>
+            </button>
+            <button type="button" id="quickSelectAllContactsLink" class="subbar-link-btn">
+                Seleccionar todos (${meta.total})
+            </button>
+        </div>
+        <div class="subbar-right" role="navigation" aria-label="Paginación de contactos">
+            <select id="contactsPageSizeSelect" class="grid-input compact-select" aria-label="Contactos por página">
+                <option value="24" ${APP_STATE.contactsPageSize === 24 ? 'selected' : ''}>24</option>
+                <option value="48" ${APP_STATE.contactsPageSize === 48 ? 'selected' : ''}>48</option>
+                <option value="96" ${APP_STATE.contactsPageSize === 96 ? 'selected' : ''}>96</option>
+                <option value="0" ${APP_STATE.contactsPageSize === 0 ? 'selected' : ''}>Todos</option>
+            </select>
+            <div class="pager-stepper">
+                <button type="button" id="contactsPrevPageBtn" class="pager-btn" ${meta.page <= 1 ? 'disabled' : ''} aria-label="Página anterior">
+                    <i class="fa-solid fa-chevron-left"></i>
+                </button>
+                <span class="mono-tag pager-label">${meta.page} / ${meta.totalPages}</span>
+                <button type="button" id="contactsNextPageBtn" class="pager-btn" ${meta.page >= meta.totalPages ? 'disabled' : ''} aria-label="Página siguiente">
+                    <i class="fa-solid fa-chevron-right"></i>
+                </button>
+            </div>
+        </div>
+    `;
+
+    document.getElementById('selectPageContactsButton')?.addEventListener('click', () => {
+        if (allPageSelected) {
+            meta.pageItems.forEach(item => applySelectionState('contacts', item._id, 'remove'));
+        } else {
+            selectContactsScope('page');
+        }
+        renderContactsPaginationBar(meta);
+    });
+    document.getElementById('quickSelectAllContactsLink')?.addEventListener('click', () => {
+        selectContactsScope('all');
+        renderContactsPaginationBar(meta);
+    });
+    document.getElementById('contactsPageSizeSelect')?.addEventListener('change', ev => {
+        APP_STATE.contactsPageSize = Number(ev.target.value);
+        APP_STATE.contactsPage = 1;
+        renderRecordList('contacts');
+    });
+    document.getElementById('contactsPrevPageBtn')?.addEventListener('click', () => {
+        APP_STATE.contactsPage = Math.max(1, APP_STATE.contactsPage - 1);
+        renderRecordList('contacts');
+    });
+    document.getElementById('contactsNextPageBtn')?.addEventListener('click', () => {
+        APP_STATE.contactsPage = Math.min(meta.totalPages, APP_STATE.contactsPage + 1);
+        renderRecordList('contacts');
+    });
+}
+
 function parseCsvLine(line, delimiter = ',') {
     const cells = [];
     let current = '';
@@ -286,7 +483,49 @@ async function batchDeleteSelected(entity) {
 
 document.getElementById('contactSearchInput').addEventListener('input', ev => {
     APP_STATE.contactSearchQuery = ev.target.value;
+    APP_STATE.contactsPage = 1;
     renderRecordList('contacts');
+});
+document.getElementById('clearContactSearchBtn')?.addEventListener('click', () => {
+    const input = document.getElementById('contactSearchInput');
+    if (input) input.value = '';
+    APP_STATE.contactSearchQuery = '';
+    APP_STATE.contactsPage = 1;
+    renderRecordList('contacts');
+    input?.focus();
+});
+document.getElementById('contactSortSelect')?.addEventListener('change', ev => {
+    APP_STATE.contactSortBy = ev.target.value;
+    APP_STATE.contactsPage = 1;
+    renderRecordList('contacts');
+});
+document.getElementById('filterContactTagSelect')?.addEventListener('change', ev => {
+    APP_STATE.selectedContactTag = ev.target.value;
+    APP_STATE.contactsPage = 1;
+    renderRecordList('contacts');
+});
+document.querySelectorAll('[data-contact-status-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+        APP_STATE.contactStatusFilter = btn.dataset.contactStatusFilter;
+        APP_STATE.contactsPage = 1;
+        document.querySelectorAll('[data-contact-status-filter]').forEach(b => {
+            b.classList.toggle('active-mode', b === btn);
+        });
+        renderRecordList('contacts');
+    });
+});
+document.getElementById('selectPageContactsButton')?.addEventListener('click', () => selectContactsScope('page'));
+document.getElementById('selectAllFilteredContactsButton')?.addEventListener('click', () => selectContactsScope('all'));
+document.addEventListener('keydown', ev => {
+    if (APP_STATE.activeSection !== 'contacts') return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') {
+        ev.preventDefault();
+        selectContactsScope('all');
+    } else if (ev.key === 'Escape' && APP_STATE.selectedIds.contacts.size) {
+        clearSelectionClick('contacts');
+    }
 });
 document.getElementById('saveContactButton').addEventListener('click', () => saveRecordClick('contacts'));
 document.getElementById('resetContactButton').addEventListener('click', () => resetRecordClick('contacts'));
@@ -310,9 +549,34 @@ csvDropzone.addEventListener('drop', ev => {
     const file = ev.dataTransfer?.files?.[0];
     if (file) loadCsvFile(file);
 });
+document.getElementById('batchToggleActiveContactsButton')?.addEventListener('click', async () => {
+    const ids = Array.from(APP_STATE.selectedIds.contacts);
+    if (!ids.length) return;
+    for (const id of ids) {
+        const contact = (APP_STATE.records.contacts || []).find(c => c._id === id);
+        if (!contact) continue;
+        await syncRecord('contacts', 'save', {
+            ...contact,
+            _id: contact._id,
+            active: contact.active === false
+        });
+    }
+    APP_STATE.selectedIds.contacts.clear();
+    updateSelectionCounters();
+});
+
+document.getElementById('contactSearchInput').addEventListener('input', ev => {
+    APP_STATE.contactSearchQuery = ev.target.value;
+    APP_STATE.contactsPage = 1;
+    document.getElementById('clearContactSearchBtn')?.classList.toggle('hidden-view', !ev.target.value);
+    renderRecordList('contacts');
+});
 document.getElementById('csvFileInput').addEventListener('change', csvFileChange);
 document.getElementById('mapEmailSelect').addEventListener('change', renderCsvPreview);
 document.getElementById('mapNameSelect').addEventListener('change', renderCsvPreview);
 document.getElementById('mapCategorySelect').addEventListener('change', renderCsvPreview);
 document.getElementById('importCsvButton').addEventListener('click', importCsvButtonClick);
-document.getElementById('filterCategorySelect').addEventListener('change', filterCategoryChange);
+document.getElementById('filterCategorySelect').addEventListener('change', () => {
+    APP_STATE.contactsPage = 1;
+    filterCategoryChange();
+});

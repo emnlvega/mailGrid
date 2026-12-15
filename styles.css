@@ -3107,3 +3107,316 @@ select.grid-input optgroup {
     border-radius: 7px;
     background: #ffffff;
 }
+
+.subscribers-panel {
+    gap: 0.75rem;
+}
+
+.subscribers-bar-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.segmented-switch {
+    display: inline-flex;
+    background: var(--bg-void);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+}
+
+.seg-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    width: 28px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.78rem;
+}
+
+.seg-btn:hover {
+    color: var(--text-main);
+}
+
+.seg-btn.active-mode {
+    background: var(--gold-dim);
+    color: var(--gold-bright);
+}
+
+.subscribers-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.75rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    position: relative;
+    z-index: 40;
+}
+
+.subscribers-search-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.subscribers-search-row > i {
+    position: absolute;
+    left: 0.85rem;
+    color: var(--text-muted);
+    font-size: 0.82rem;
+    pointer-events: none;
+}
+
+.subscribers-search-row .grid-input {
+    padding-left: 2.25rem;
+    padding-right: 2.25rem;
+    height: 36px;
+}
+
+.icon-clear-btn {
+    position: absolute;
+    right: 0.45rem;
+    width: 24px;
+    height: 24px;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+}
+
+.icon-clear-btn:hover {
+    color: var(--text-main);
+    background: var(--bg-elevated);
+}
+
+.subscribers-filters-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.status-pill-strip {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.filter-chip {
+    background: var(--bg-void);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font-family: var(--font-body);
+    font-size: 0.75rem;
+    font-weight: 500;
+    padding: 0.32rem 0.65rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.filter-chip:hover {
+    border-color: var(--border-teal);
+    color: var(--text-main);
+}
+
+.filter-chip.active-mode {
+    background: var(--grid-teal-dim);
+    border-color: var(--grid-teal);
+    color: var(--grid-teal);
+    font-weight: 600;
+}
+
+.subscribers-selects-group {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+#section-contacts .subscribers-selects-group .mg-dropdown {
+    width: auto;
+    min-width: 138px;
+}
+
+#section-contacts .subscribers-selects-group .mg-dropdown-trigger {
+    padding: 0.34rem 0.6rem;
+    font-size: 0.76rem;
+    height: 30px;
+}
+
+.subscribers-batch-dock {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    padding: 0.55rem 0.75rem;
+    background: linear-gradient(135deg, var(--gold-dim) 0%, var(--bg-elevated) 100%);
+    border: 1px solid var(--border-gold);
+    border-radius: var(--radius-md);
+    position: relative;
+    z-index: 30;
+}
+
+.batch-dock-left,
+.batch-dock-right {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+#section-contacts .batch-dock-right .mg-dropdown {
+    width: auto;
+    min-width: 145px;
+}
+
+#section-contacts .batch-dock-right .mg-dropdown-trigger {
+    padding: 0.36rem 0.6rem;
+    font-size: 0.76rem;
+    height: 30px;
+}
+
+.subscribers-subbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    padding: 0.35rem 0.25rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.subbar-left,
+.subbar-right {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.subbar-select-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    cursor: pointer;
+    padding: 0.2rem 0.35rem;
+    border-radius: 4px;
+}
+
+.subbar-select-all:hover,
+.subbar-select-all.is-active {
+    color: var(--gold-bright);
+}
+
+.subbar-link-btn {
+    background: transparent;
+    border: none;
+    color: var(--grid-teal);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.subbar-link-btn:hover {
+    color: var(--gold-bright);
+}
+
+#section-contacts .subscribers-subbar .compact-select {
+    min-width: 68px;
+    padding: 0.25rem 1.6rem 0.25rem 0.5rem;
+    font-size: 0.74rem;
+    height: 28px;
+}
+
+.pager-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: var(--bg-void);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 2px 4px;
+}
+
+.pager-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-main);
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.72rem;
+}
+
+.pager-btn:hover:not(:disabled) {
+    background: var(--bg-elevated);
+    color: var(--gold-bright);
+}
+
+.pager-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.pager-label {
+    padding: 0 0.35rem;
+    font-size: 0.72rem;
+}
+
+.tile-select-check {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 0.92rem;
+    cursor: pointer;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.rich-tile.is-selected .tile-select-check {
+    color: var(--gold-bright);
+}
+
+.contacts-empty-state {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    padding: 2.25rem 1rem;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
