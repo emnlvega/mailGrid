@@ -1759,27 +1759,6 @@ function renderStatsSection() {
         if (inspectView) inspectView.remove();
 
         const activeContactsCount = contacts.filter(c => c.active !== false).length;
-        const scheduleGridHtml = entries.length
-            ? entries.map(sch => {
-                const isPicked = current && sch.scheduleId === current.scheduleId;
-                const dtStr = sch.scheduledAt ? new Date(sch.scheduledAt).toLocaleString() : 'Sin fecha';
-                const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
-                return `
-                    <div class="rich-tile ${isPicked ? 'is-selected' : ''}" data-pick-schedule="${sch.scheduleId}" style="--accent-color:${sch.color};">
-                        <div class="rich-tile-top">
-                            <span class="color-dot"></span>
-                            <div class="rich-tile-title">${sch.title}</div>
-                        </div>
-                        <div class="rich-tile-meta">${dtStr} · ${sch.catNames.join(', ')}</div>
-                        <div class="rich-tile-footer">
-                            <span class="mono-tag">env:${rep.sentCount}/${rep.total} (${rep.pct}%) · pend:${rep.pendingCount}</span>
-                            <span class="mono-tag">${isPicked ? 'SELECCIONADO' : 'VER'}</span>
-                        </div>
-                    </div>
-                `;
-            }).join('')
-            : '<span class="mono-tag">No hay schedules registrados aún</span>';
-
         const globalTab = APP_STATE.statsGlobalCategoryTab || 'recipients';
         const pagePrefix = `statsGlobal_${globalTab}`;
         const pageSize = Number(APP_STATE[`${pagePrefix}PageSize`] || 5);
@@ -1980,13 +1959,68 @@ function renderStatsSection() {
             `;
         }
 
+        const scheduleSig = entries.map(sch => {
+            const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
+            const schRecord = schedules.find(s => String(s._id) === String(sch.scheduleId));
+            const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.title);
+            return `${sch.scheduleId}:${sch.title}:${sch.color}:${sch.scheduledAt}:${sch.catNames.join(',')}:${rep.sentCount}/${rep.total}:${computeContentHash((campRecord && campRecord.htmlContent) || '')}`;
+        }).join('|');
+
+        const existingScheduleGrid = body.querySelector('#mgStatsSchedulesGrid');
+        const existingGlobalCategoryHost = body.querySelector('#mgStatsGlobalCategoryHost');
+        const existingGlobalKpisHost = body.querySelector('#mgStatsGlobalKpisHost');
+
+        if (existingScheduleGrid && existingScheduleGrid.dataset.renderedSig === scheduleSig && existingGlobalCategoryHost && existingGlobalKpisHost) {
+            body.querySelector('#mgStatsSchedulesCount').textContent = `${entries.length} SCHEDULES`;
+            existingScheduleGrid.querySelectorAll('[data-pick-schedule]').forEach(card => {
+                const isPicked = current && card.dataset.pickSchedule === current.scheduleId;
+                card.classList.toggle('is-selected', Boolean(isPicked));
+                const statusTag = card.querySelector('[data-pick-status]');
+                if (statusTag) statusTag.textContent = isPicked ? 'SELECCIONADO' : 'VER';
+            });
+            existingGlobalCategoryHost.innerHTML = globalCategoryBodyHtml;
+            bindPaginatedContactListEvents(body.querySelector('#mgGlobalPaginatedHost'), pagePrefix, paginatedCount, pageSize);
+            body.querySelectorAll('[data-global-cat]').forEach(btn => {
+                const isActive = btn.dataset.globalCat === globalTab;
+                btn.style.background = isActive ? '#ffffff' : '';
+                btn.style.color = isActive ? '#0a0f16' : '';
+                btn.style.borderColor = 'transparent';
+            });
+            return;
+        }
+
+        const scheduleGridHtml = entries.length
+            ? entries.map(sch => {
+                const isPicked = current && sch.scheduleId === current.scheduleId;
+                const dtStr = sch.scheduledAt ? new Date(sch.scheduledAt).toLocaleString() : 'Sin fecha';
+                const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
+                const schRecord = schedules.find(s => String(s._id) === String(sch.scheduleId));
+                const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.title);
+                const backdropHtml = buildCampaignBackdropHtml(campRecord && campRecord.htmlContent, sch.color);
+                return `
+                    <div class="rich-tile ${isPicked ? 'is-selected' : ''}" data-pick-schedule="${sch.scheduleId}" style="--accent-color:${sch.color};position:relative;overflow:hidden;">
+                        ${backdropHtml}
+                        <div class="rich-tile-top" style="position:relative;z-index:1;">
+                            <span class="color-dot"></span>
+                            <div class="rich-tile-title">${sch.title}</div>
+                        </div>
+                        <div class="rich-tile-meta" style="position:relative;z-index:1;">${dtStr} · ${sch.catNames.join(', ')}</div>
+                        <div class="rich-tile-footer" style="position:relative;z-index:1;">
+                            <span class="mono-tag">env:${rep.sentCount}/${rep.total} (${rep.pct}%) · pend:${rep.pendingCount}</span>
+                            <span class="mono-tag" data-pick-status>${isPicked ? 'SELECCIONADO' : 'VER'}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('')
+            : '<span class="mono-tag">No hay schedules registrados aún</span>';
+
         body.innerHTML = `
             <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
                 <div class="panel-bar">
                     <span class="badge-gold">SCHEDULES (HAZ CLIC PARA INSPECCIONAR)</span>
-                    <span class="mono-tag">${entries.length} SCHEDULES</span>
+                    <span id="mgStatsSchedulesCount" class="mono-tag">${entries.length} SCHEDULES</span>
                 </div>
-                <div class="grid-cards">${scheduleGridHtml}</div>
+                <div id="mgStatsSchedulesGrid" class="grid-cards" data-rendered-sig="${escapeHtmlBasic(scheduleSig)}">${scheduleGridHtml}</div>
             </div>
 
             <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
@@ -2012,10 +2046,10 @@ function renderStatsSection() {
                         <span>Unsubscribes &amp; Spam</span>
                     </button>
                 </div>
-                <div>${globalCategoryBodyHtml}</div>
+                <div id="mgStatsGlobalCategoryHost">${globalCategoryBodyHtml}</div>
             </div>
 
-            <div class="stats-kpi-grid">
+            <div id="mgStatsGlobalKpisHost" class="stats-kpi-grid">
                 <div class="stat-kpi-card" style="border-color:rgba(56,189,248,0.55);background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(14,165,233,0.06));">
                     <div class="stat-kpi-label">ENVIADOS GLOBALES</div>
                     <div class="stat-kpi-value" style="color:#7dd3fc;">${data.totalSent}</div>

@@ -103,6 +103,10 @@ async function loadDailyEmailLimitSetting() {
         }
         const input = document.getElementById('globalDailyLimitInput');
         if (input) input.value = String(APP_STATE.dailyEmailLimit);
+        const batchInput = document.getElementById('scheduleBatchLimitInput');
+        if (batchInput && document.activeElement !== batchInput) {
+            batchInput.value = String(APP_STATE.dailyEmailLimit);
+        }
         return;
     }
 
@@ -115,10 +119,16 @@ async function loadDailyEmailLimitSetting() {
         const val = Number(res.dailyLimit ?? 300);
         APP_STATE.dailyEmailLimit = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 300;
     } catch (err) {
-        APP_STATE.dailyEmailLimit = 300;
+        if (APP_STATE.dailyEmailLimit === undefined) {
+            APP_STATE.dailyEmailLimit = 300;
+        }
     }
     const input = document.getElementById('globalDailyLimitInput');
     if (input) input.value = String(APP_STATE.dailyEmailLimit);
+    const batchInput = document.getElementById('scheduleBatchLimitInput');
+    if (batchInput && document.activeElement !== batchInput) {
+        batchInput.value = String(APP_STATE.dailyEmailLimit);
+    }
 }
 
 async function saveDailyEmailLimitSetting() {
@@ -131,9 +141,12 @@ async function saveDailyEmailLimitSetting() {
             action: 'setDailyLimit',
             payload: { dailyLimit: cleanVal }
         });
-        APP_STATE.dailyEmailLimit = Number(res.dailyLimit ?? cleanVal);
-        if (input) input.value = String(APP_STATE.dailyEmailLimit);
-        notifyStatus(`Límite diario guardado: ${APP_STATE.dailyEmailLimit === 0 ? 'Ilimitado' : APP_STATE.dailyEmailLimit}`);
+        const savedLimit = Number(res.dailyLimit ?? cleanVal);
+        APP_STATE.dailyEmailLimit = savedLimit;
+        if (input) input.value = String(savedLimit);
+        const batchInput = document.getElementById('scheduleBatchLimitInput');
+        if (batchInput) batchInput.value = String(savedLimit);
+        notifyStatus(`Límite diario guardado: ${savedLimit === 0 ? 'Ilimitado' : savedLimit}`);
     } catch (err) {
         notifyStatus('ERROR');
     }
@@ -143,6 +156,7 @@ function ensureScheduleBatchControls() {
     const splitEl = document.querySelector('#section-schedules .schedule-time-split');
     if (!splitEl || document.getElementById('scheduleBatchControlsRow')) return;
 
+    const defaultLimit = String(APP_STATE.dailyEmailLimit ?? 300);
     const row = document.createElement('div');
     row.id = 'scheduleBatchControlsRow';
     row.className = 'compact-field';
@@ -153,12 +167,12 @@ function ensureScheduleBatchControls() {
     row.innerHTML = `
         <div>
             <label for="scheduleBatchLimitInput">Límite por lote (0 = todos)</label>
-            <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="300" placeholder="Ej. 50 o 300">
+            <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="${defaultLimit}" placeholder="Ej. 50 o 300">
         </div>
         <div>
             <label for="globalDailyLimitInput">Tope diario Brevo (0 = sin límite)</label>
             <div style="display:flex;gap:0.35rem;">
-                <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${APP_STATE.dailyEmailLimit ?? 300}">
+                <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${defaultLimit}">
                 <button type="button" id="saveGlobalDailyLimitBtn" class="btn-gold btn-sm" title="Guardar límite diario">
                     <i class="fa-solid fa-floppy-disk"></i>
                 </button>
@@ -503,11 +517,10 @@ function renderScheduleCampaignPicker() {
     const input = document.getElementById('scheduleCampaignSelect');
     if (!grid || !input) return;
 
-    hideCampaignHoverPreview();
-
     const campaigns = APP_STATE.records.campaigns || [];
     if (!campaigns.length) {
         grid.innerHTML = '<span class="mono-tag">No hay campañas guardadas</span>';
+        grid.dataset.renderedSig = '';
         input.value = '';
         updateScheduleValidationBanner();
         return;
@@ -517,18 +530,44 @@ function renderScheduleCampaignPicker() {
         input.value = campaigns[0]._id;
     }
 
+    const sig = campaigns
+        .map(c => `${c._id}:${c.color || ''}:${c.company || ''}:${c.title || ''}:${computeContentHash(c.htmlContent || '')}`)
+        .join('|');
+
+    if (grid.dataset.renderedSig === sig && grid.children.length === campaigns.length) {
+        grid.querySelectorAll('.campaign-choice-card').forEach(btn => {
+            btn.classList.toggle('is-picked', btn.dataset.campaignId === input.value);
+        });
+        updateScheduleValidationBanner();
+        return;
+    }
+
+    grid.dataset.renderedSig = sig;
     grid.innerHTML = '';
     campaigns.forEach(camp => {
         const accent = camp.color || '#34d399';
         const comp = getCompanyMeta(camp.company);
+        const backdropHtml = buildCampaignBackdropHtml(camp.htmlContent, accent);
+
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'campaign-choice-card';
+        btn.dataset.campaignId = camp._id;
         btn.style.setProperty('--camp-accent', accent);
+        btn.style.position = 'relative';
+        btn.style.overflow = 'hidden';
+        btn.style.minHeight = '64px';
+        btn.style.padding = '0.75rem 0.85rem';
         if (input.value === camp._id) btn.classList.add('is-picked');
+
+        if (backdropHtml) {
+            btn.insertAdjacentHTML('afterbegin', backdropHtml);
+        }
 
         const left = document.createElement('span');
         left.className = 'campaign-choice-left';
+        left.style.position = 'relative';
+        left.style.zIndex = '1';
 
         const dot = document.createElement('span');
         dot.className = 'campaign-choice-dot';
@@ -543,25 +582,14 @@ function renderScheduleCampaignPicker() {
         const compDot = document.createElement('span');
         compDot.className = 'company-dot';
         compDot.style.setProperty('--company-color', comp.color);
+        compDot.style.position = 'relative';
+        compDot.style.zIndex = '1';
 
         btn.appendChild(left);
         btn.appendChild(compDot);
 
         btn.addEventListener('click', () => {
             setSelectedScheduleCampaign(camp._id);
-        });
-
-        btn.addEventListener('mouseenter', () => {
-            showCampaignHoverPreview(btn, camp);
-        });
-
-        btn.addEventListener('mousemove', () => {
-            const previewEl = document.getElementById('scheduleCampaignHoverPreview');
-            if (previewEl) positionCampaignHoverPreview(btn, previewEl);
-        });
-
-        btn.addEventListener('mouseleave', () => {
-            hideCampaignHoverPreview();
         });
 
         grid.appendChild(btn);
@@ -631,7 +659,7 @@ function resetFormValues(modelName) {
         APP_STATE.hoverScheduleHour = null;
         const batchInput = document.getElementById('scheduleBatchLimitInput');
         const autoNextInput = document.getElementById('scheduleAutoNextDayInput');
-        if (batchInput) batchInput.value = '300';
+        if (batchInput) batchInput.value = String(APP_STATE.dailyEmailLimit ?? 300);
         if (autoNextInput) autoNextInput.checked = true;
         renderScheduleCampaignPicker();
         setSchedulePeriod('AM');
@@ -997,10 +1025,23 @@ function renderAllSchedulesList() {
     if (!container) return;
 
     const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
-        new Date(a.scheduledAt) - new Date(b.scheduledAt)
+        new Date(b.scheduledAt) - new Date(a.scheduledAt)
     );
 
     if (badge) badge.textContent = String(schedules.length);
+
+    const sig = schedules.map(sch => {
+        const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+        const prog = getScheduleAudienceProgress(sch);
+        const failedLen = getFailedScheduleEmails(sch).length;
+        return `${sch._id}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${failedLen}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+    }).join('|');
+
+    if (container.dataset.renderedSig === sig && container.children.length === schedules.length) {
+        return;
+    }
+
+    container.dataset.renderedSig = sig;
     container.innerHTML = '';
 
     schedules.forEach(sch => {
@@ -1017,11 +1058,18 @@ function renderAllSchedulesList() {
         const batchCfg = getScheduleBatchConfig(sch);
         const prog = getScheduleAudienceProgress(sch);
         const isTest = Boolean(sch.isTestCampaign || sch.isTest);
+        const backdropHtml = buildCampaignBackdropHtml(camp && camp.htmlContent, campColor);
 
         const row = document.createElement('div');
         row.className = 'rich-tile';
         row.style.setProperty('--accent-color', campColor);
+        row.style.position = 'relative';
+        row.style.overflow = 'hidden';
         row.style.cursor = 'pointer';
+
+        if (backdropHtml) {
+            row.insertAdjacentHTML('afterbegin', backdropHtml);
+        }
 
         row.addEventListener('click', ev => {
             if (ev.target.closest('button')) return;
@@ -1033,6 +1081,8 @@ function renderAllSchedulesList() {
 
         const left = document.createElement('div');
         left.className = 'all-schedules-row-main';
+        left.style.position = 'relative';
+        left.style.zIndex = '1';
 
         const top = document.createElement('div');
         top.className = 'rich-tile-top';
@@ -1073,6 +1123,8 @@ function renderAllSchedulesList() {
 
         const actions = document.createElement('div');
         actions.className = 'rich-tile-actions';
+        actions.style.position = 'relative';
+        actions.style.zIndex = '1';
 
         const runBtn = document.createElement('button');
         runBtn.type = 'button';
@@ -1157,9 +1209,107 @@ function renderWeeklyTimeline() {
     const monday = getWeekMonday(weekOffset);
     const dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
     const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
-        new Date(a.scheduledAt) - new Date(b.scheduledAt)
+        new Date(b.scheduledAt) - new Date(a.scheduledAt)
     );
 
+    const sig = `${weekOffset}|` + schedules.map(sch => {
+        const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+        const prog = getScheduleAudienceProgress(sch);
+        return `${sch._id}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+    }).join('|');
+
+    if (container.dataset.renderedSig === sig && container.querySelector('.timeline-week-grid')) {
+        container.querySelectorAll('.timeline-event-card').forEach(card => {
+            const schId = card.dataset.scheduleId;
+            const existingToolbar = card.querySelector('.timeline-event-toolbar');
+            const isSelected = APP_STATE.selectedTimelineEventId === schId;
+            if (!isSelected && existingToolbar) {
+                existingToolbar.remove();
+            } else if (isSelected && !existingToolbar) {
+                const sch = schedules.find(s => s._id === schId);
+                if (!sch) return;
+                const failedEmails = getFailedScheduleEmails(sch);
+                const toolbar = document.createElement('div');
+                toolbar.className = 'timeline-event-toolbar';
+                toolbar.style.position = 'relative';
+                toolbar.style.zIndex = '1';
+
+                const runBtn = document.createElement('button');
+                runBtn.type = 'button';
+                runBtn.className = 'timeline-mini-icon';
+                runBtn.title = 'Ejecutar lote ahora';
+                runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+                runBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    runScheduleNow(sch);
+                });
+
+                const editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.className = 'timeline-mini-icon';
+                editBtn.title = 'Editar';
+                editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+                editBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    populateFormValues('schedules', sch);
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'timeline-mini-icon';
+                delBtn.title = 'Eliminar';
+                delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+                delBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    if (APP_STATE.selectedTimelineEventId === sch._id) {
+                        APP_STATE.selectedTimelineEventId = null;
+                    }
+                    deleteRecordClick('schedules', sch._id);
+                });
+
+                const retryBtn = document.createElement('button');
+                retryBtn.type = 'button';
+                retryBtn.className = 'timeline-mini-icon';
+                retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
+                retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
+                retryBtn.addEventListener('click', async ev => {
+                    ev.stopPropagation();
+                    const emailsToRetry = getFailedScheduleEmails(sch);
+                    if (!emailsToRetry.length) {
+                        notifyStatus('Sin fallidos registrados');
+                        return;
+                    }
+                    try {
+                        await callBackend('api', {
+                            entity: 'schedules',
+                            action: 'retryFailed',
+                            payload: {
+                                scheduleId: sch._id,
+                                emails: emailsToRetry
+                            }
+                        });
+                        await syncRecord('schedules', 'list');
+                        if (typeof fetchWixLogs === 'function') {
+                            await fetchWixLogs(false);
+                        }
+                        notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
+                    } catch (err) {
+                        notifyStatus('ERROR');
+                    }
+                });
+
+                toolbar.appendChild(runBtn);
+                toolbar.appendChild(editBtn);
+                toolbar.appendChild(delBtn);
+                toolbar.appendChild(retryBtn);
+                card.appendChild(toolbar);
+            }
+        });
+        renderAllSchedulesList();
+        return;
+    }
+
+    container.dataset.renderedSig = sig;
     container.innerHTML = '';
 
     const navBar = document.createElement('div');
@@ -1280,13 +1430,23 @@ function renderWeeklyTimeline() {
                 .filter(Boolean)
                 .join(', ');
             const prog = getScheduleAudienceProgress(sch);
+            const backdropHtml = buildCampaignBackdropHtml(camp && camp.htmlContent, campColor);
 
             const evCard = document.createElement('div');
             evCard.className = 'timeline-event-card';
+            evCard.dataset.scheduleId = sch._id;
             evCard.style.setProperty('--camp-color', campColor);
+            evCard.style.position = 'relative';
+            evCard.style.overflow = 'hidden';
+
+            if (backdropHtml) {
+                evCard.insertAdjacentHTML('afterbegin', backdropHtml);
+            }
 
             const headRow = document.createElement('div');
             headRow.className = 'timeline-event-head';
+            headRow.style.position = 'relative';
+            headRow.style.zIndex = '1';
 
             const timeWrap = document.createElement('div');
             timeWrap.className = 'timeline-event-time-wrap';
@@ -1305,10 +1465,14 @@ function renderWeeklyTimeline() {
 
             const titleEl = document.createElement('div');
             titleEl.className = 'timeline-event-title';
+            titleEl.style.position = 'relative';
+            titleEl.style.zIndex = '1';
             titleEl.textContent = camp ? camp.title : 'Campaña';
 
             const catsEl = document.createElement('div');
             catsEl.className = 'timeline-event-cats';
+            catsEl.style.position = 'relative';
+            catsEl.style.zIndex = '1';
             catsEl.textContent = `${catNames || 'Todas'} · ${prog.sent}/${prog.total} (${prog.pct}%) · ${sch.status || 'pending'}`;
 
             evCard.appendChild(headRow);
@@ -1319,6 +1483,8 @@ function renderWeeklyTimeline() {
                 const failedEmails = getFailedScheduleEmails(sch);
                 const toolbar = document.createElement('div');
                 toolbar.className = 'timeline-event-toolbar';
+                toolbar.style.position = 'relative';
+                toolbar.style.zIndex = '1';
 
                 const runBtn = document.createElement('button');
                 runBtn.type = 'button';
@@ -1503,6 +1669,11 @@ async function sendTestAdminButtonClick() {
             testEntry,
             ...(APP_STATE.records.schedules || [])
         ];
+        const timelineEl = document.getElementById('weeklyTimelineContainer');
+        const allListEl = document.getElementById('allSchedulesListContainer');
+        if (timelineEl) timelineEl.dataset.renderedSig = '';
+        if (allListEl) allListEl.dataset.renderedSig = '';
+        renderWeeklyTimeline();
         renderStatsSection();
 
         notifyStatus(`Enviados: ${res.sentCount || sentLogs.length} / ${res.contactsMatched || adminContacts.length} ADMIN`);

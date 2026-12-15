@@ -1009,6 +1009,29 @@ function viewModeClick(entity, mode) {
     renderRecordList(entity);
 }
 
+function buildCampaignBackdropHtml(htmlContent, tintColor) {
+    const safeHtml = String(htmlContent || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    if (!safeHtml.trim()) return '';
+    if (!APP_STATE.campaignBackdropSrcdoc) {
+        APP_STATE.campaignBackdropSrcdoc = new Map();
+    }
+    const htmlHash = computeContentHash(safeHtml);
+    let escapedSrcdoc = APP_STATE.campaignBackdropSrcdoc.get(htmlHash);
+    if (!escapedSrcdoc) {
+        escapedSrcdoc = safeHtml
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;');
+        APP_STATE.campaignBackdropSrcdoc.set(htmlHash, escapedSrcdoc);
+    }
+    const safeColor = tintColor || '#34d399';
+    return `
+        <div class="mg-card-html-backdrop" aria-hidden="true" style="position:absolute;inset:0;z-index:0;overflow:hidden;border-radius:inherit;pointer-events:none;">
+            <iframe srcdoc="${escapedSrcdoc}" sandbox="" tabindex="-1" loading="eager" style="position:absolute;top:0;left:0;width:600px;height:900px;border:none;transform:scale(0.55);transform-origin:top left;opacity:0.55;pointer-events:none;background:#000000;"></iframe>
+            <div style="position:absolute;inset:0;background:linear-gradient(135deg,color-mix(in srgb,${safeColor} 28%,#0a0f16 72%),rgba(10,15,22,0.55));"></div>
+        </div>
+    `;
+}
+
 function clearSelectionClick(entity) {
     APP_STATE.selectedIds[entity].clear();
     renderRecordList(entity);
