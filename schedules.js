@@ -959,7 +959,7 @@ async function createSchedulesFromSelection() {
     const campaignId = document.getElementById('scheduleCampaignSelect').value;
     const catArray = Array.from(APP_STATE.pickedScheduleCategories);
     const categoryIds = JSON.stringify(catArray);
-    const editId = document.getElementById('scheduleIdInput').value;
+    const editId = String(document.getElementById('scheduleIdInput').value || '').trim();
     const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
     const batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
     const autoNextDay = Boolean(document.getElementById('scheduleAutoNextDayInput')?.checked ?? true);
@@ -1008,17 +1008,28 @@ async function createSchedulesFromSelection() {
         });
     });
 
-    if (editId && batchItems.length === 1) {
-        const existing = (APP_STATE.records.schedules || []).find(s => s._id === editId);
+    if (editId) {
+        const existing = (APP_STATE.records.schedules || []).find(s => String(s._id) === editId);
+        const preservedLogs = existing?.sentLogs || '[]';
+        const prog = existing ? getScheduleAudienceProgress({ ...existing, categoryIds }) : { pending: 1 };
+        const nextStatus = prog.pending > 0 ? 'pending' : (existing?.status || 'sent');
+
         await syncRecord('schedules', 'save', {
+            ...(existing || {}),
             _id: editId,
             ...batchItems[0],
-            sentLogs: existing?.sentLogs || '[]'
+            status: nextStatus,
+            sentLogs: preservedLogs
         });
-    } else {
-        if (editId) {
-            await callBackend('api', { entity: 'schedules', action: 'remove', payload: { _id: editId } });
+
+        if (batchItems.length > 1) {
+            const extraItems = batchItems.slice(1).map(item => ({
+                ...item,
+                sentLogs: '[]'
+            }));
+            await syncRecord('schedules', 'bulkInsert', { items: extraItems });
         }
+    } else {
         await syncRecord('schedules', 'bulkInsert', { items: batchItems });
     }
 
