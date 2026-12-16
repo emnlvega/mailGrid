@@ -399,24 +399,67 @@
                     </div>
                 </div>
 
-                <div class="split-layout">
+                <div id="contactsTopSplitLayout" class="contacts-top-grid">
                     <div class="grid-panel panel-pad">
+                        <div class="panel-bar">
+                            <span class="badge-teal">CSV STUDIO + FIELD MAPPER</span>
+                            <span class="mono-tag">CSV</span>
+                        </div>
+
+                        <label id="csvDropzone" for="csvFileInput" class="csv-dropzone">
+                            <i class="fa-solid fa-file-csv csv-dropzone-icon"></i>
+                            <span class="csv-dropzone-title">Arrastra tu archivo .csv aquí o haz clic para elegir</span>
+                            <span id="csvFileMeta" class="mono-tag">Sin archivo cargado</span>
+                            <input type="file" id="csvFileInput" accept=".csv,text/csv" class="sr-file-input">
+                        </label>
+
+                        <div id="csvMapperBox" class="mapper-box hidden-view">
+                            <div class="mapper-card">
+                                <div class="mapper-row">
+                                    <span class="mapper-target"><i class="fa-solid fa-envelope"></i> email</span>
+                                    <i class="fa-solid fa-arrow-right mapper-arrow"></i>
+                                    <select id="mapEmailSelect" class="grid-input"></select>
+                                </div>
+                                <div class="mapper-row">
+                                    <span class="mapper-target"><i class="fa-solid fa-user"></i> name</span>
+                                    <i class="fa-solid fa-arrow-right mapper-arrow"></i>
+                                    <select id="mapNameSelect" class="grid-input"></select>
+                                </div>
+                                <div class="mapper-row">
+                                    <span class="mapper-target"><i class="fa-solid fa-tag"></i> category</span>
+                                    <i class="fa-solid fa-arrow-right mapper-arrow"></i>
+                                    <select id="mapCategorySelect" class="grid-input"></select>
+                                </div>
+                            </div>
+
+                            <div id="csvPreviewBox" class="preview-table-wrap"></div>
+
+                            <button type="button" id="importCsvButton" class="btn-gold btn-full">
+                                <i class="fa-solid fa-file-import"></i>
+                                <span>Confirmar e Importar CSV</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid-panel panel-pad single-contact-panel">
                         <div class="panel-bar">
                             <span class="badge-gold">SINGLE CONTACT</span>
                             <span class="mono-tag">UPSERT</span>
                         </div>
                         <input type="hidden" id="contactIdInput">
-                        <div class="field-group">
+                        <div id="contactIdentityRow" class="contact-pair-row">
+                            <div class="field-group">
+                                <label for="contactEmailInput">Correo electrónico</label>
+                                <input type="email" id="contactEmailInput" class="grid-input" placeholder="correo@ejemplo.com">
+                            </div>
+                            <div class="field-group">
+                                <label for="contactNameInput">Nombre</label>
+                                <input type="text" id="contactNameInput" class="grid-input" placeholder="Nombre completo">
+                            </div>
+                        </div>
+                        <div class="field-group contact-cat-group">
                             <label for="contactCategorySelect">Categoría</label>
                             <select id="contactCategorySelect" class="grid-input"></select>
-                        </div>
-                        <div class="field-group">
-                            <label for="contactEmailInput">Correo electrónico</label>
-                            <input type="email" id="contactEmailInput" class="grid-input" placeholder="correo@ejemplo.com">
-                        </div>
-                        <div class="field-group">
-                            <label for="contactNameInput">Nombre</label>
-                            <input type="text" id="contactNameInput" class="grid-input" placeholder="Nombre completo">
                         </div>
                         <div class="action-row">
                             <button type="button" id="saveContactButton" class="btn-gold">
@@ -428,130 +471,89 @@
                                 <span>Limpiar</span>
                             </button>
                         </div>
+                    </div>
+                </div>
 
-                        <div class="divider-block">
-                            <div class="panel-bar">
-                                <span class="badge-teal">CSV STUDIO + FIELD MAPPER</span>
-                                <span class="mono-tag">CSV</span>
-                            </div>
-
-                            <label id="csvDropzone" for="csvFileInput" class="csv-dropzone">
-                                <i class="fa-solid fa-file-csv csv-dropzone-icon"></i>
-                                <span class="csv-dropzone-title">Arrastra tu archivo .csv aquí o haz clic para elegir</span>
-                                <span id="csvFileMeta" class="mono-tag">Sin archivo cargado</span>
-                                <input type="file" id="csvFileInput" accept=".csv,text/csv" class="sr-file-input">
-                            </label>
-
-                            <div id="csvMapperBox" class="mapper-box hidden-view">
-                                <div class="mapper-card">
-                                    <div class="mapper-row">
-                                        <span class="mapper-target"><i class="fa-solid fa-envelope"></i> email</span>
-                                        <i class="fa-solid fa-arrow-right mapper-arrow"></i>
-                                        <select id="mapEmailSelect" class="grid-input"></select>
-                                    </div>
-                                    <div class="mapper-row">
-                                        <span class="mapper-target"><i class="fa-solid fa-user"></i> name</span>
-                                        <i class="fa-solid fa-arrow-right mapper-arrow"></i>
-                                        <select id="mapNameSelect" class="grid-input"></select>
-                                    </div>
-                                    <div class="mapper-row">
-                                        <span class="mapper-target"><i class="fa-solid fa-tag"></i> category</span>
-                                        <i class="fa-solid fa-arrow-right mapper-arrow"></i>
-                                        <select id="mapCategorySelect" class="grid-input"></select>
-                                    </div>
-                                </div>
-
-                                <div id="csvPreviewBox" class="preview-table-wrap"></div>
-
-                                <button type="button" id="importCsvButton" class="btn-gold btn-full">
-                                    <i class="fa-solid fa-file-import"></i>
-                                    <span>Confirmar e Importar CSV</span>
+                <div class="grid-panel panel-pad subscribers-panel contacts-subscribers-full">
+                    <div class="panel-bar">
+                        <span class="badge-teal">SUBSCRIBERS</span>
+                        <div class="subscribers-bar-meta">
+                            <span id="contactsCountBadge" class="mono-tag">0 total</span>
+                            <div class="segmented-switch" role="group" aria-label="Modo de vista">
+                                <button type="button" id="contactsViewGridButton" class="seg-btn active-mode" aria-label="Vista en cuadrícula" title="Grid">
+                                    <i class="fa-solid fa-grip"></i>
+                                </button>
+                                <button type="button" id="contactsViewListButton" class="seg-btn" aria-label="Vista en lista" title="Lista">
+                                    <i class="fa-solid fa-list"></i>
                                 </button>
                             </div>
                         </div>
                     </div>
 
-                    <div class="grid-panel panel-pad subscribers-panel">
-                        <div class="panel-bar">
-                            <span class="badge-teal">SUBSCRIBERS</span>
-                            <div class="subscribers-bar-meta">
-                                <span id="contactsCountBadge" class="mono-tag">0 total</span>
-                                <div class="segmented-switch" role="group" aria-label="Modo de vista">
-                                    <button type="button" id="contactsViewGridButton" class="seg-btn active-mode" aria-label="Vista en cuadrícula" title="Grid">
-                                        <i class="fa-solid fa-grip"></i>
-                                    </button>
-                                    <button type="button" id="contactsViewListButton" class="seg-btn" aria-label="Vista en lista" title="Lista">
-                                        <i class="fa-solid fa-list"></i>
-                                    </button>
-                                </div>
-                            </div>
+                    <div class="subscribers-toolbar">
+                        <div class="subscribers-search-row" role="search">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input type="search" id="contactSearchInput" class="grid-input" placeholder="Buscar nombre, correo, @dominio, categoría, nota o estado..." aria-label="Búsqueda semántica de contactos">
+                            <button type="button" id="clearContactSearchBtn" class="icon-clear-btn hidden-view" aria-label="Limpiar búsqueda">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
                         </div>
 
-                        <div class="subscribers-toolbar">
-                            <div class="subscribers-search-row" role="search">
-                                <i class="fa-solid fa-magnifying-glass"></i>
-                                <input type="search" id="contactSearchInput" class="grid-input" placeholder="Buscar nombre, correo, @dominio, categoría, nota o estado..." aria-label="Búsqueda semántica de contactos">
-                                <button type="button" id="clearContactSearchBtn" class="icon-clear-btn hidden-view" aria-label="Limpiar búsqueda">
-                                    <i class="fa-solid fa-xmark"></i>
-                                </button>
+                        <div class="subscribers-filters-row">
+                            <div class="status-pill-strip" role="group" aria-label="Filtros rápidos de estado">
+                                <button type="button" class="filter-chip active-mode" data-contact-status-filter="all">Todos</button>
+                                <button type="button" class="filter-chip" data-contact-status-filter="active">Activos</button>
+                                <button type="button" class="filter-chip" data-contact-status-filter="paused">Pausados</button>
+                                <button type="button" class="filter-chip" data-contact-status-filter="uncategorized">Sin cat.</button>
+                                <button type="button" class="filter-chip" data-contact-status-filter="problematic">Problemáticos</button>
                             </div>
 
-                            <div class="subscribers-filters-row">
-                                <div class="status-pill-strip" role="group" aria-label="Filtros rápidos de estado">
-                                    <button type="button" class="filter-chip active-mode" data-contact-status-filter="all">Todos</button>
-                                    <button type="button" class="filter-chip" data-contact-status-filter="active">Activos</button>
-                                    <button type="button" class="filter-chip" data-contact-status-filter="paused">Pausados</button>
-                                    <button type="button" class="filter-chip" data-contact-status-filter="uncategorized">Sin cat.</button>
-                                    <button type="button" class="filter-chip" data-contact-status-filter="problematic">Problemáticos</button>
-                                </div>
-
-                                <div class="subscribers-selects-group">
-                                    <select id="filterCategorySelect" class="grid-input compact-select" aria-label="Filtrar por categoría"></select>
-                                    <select id="filterContactTagSelect" class="grid-input compact-select" aria-label="Filtrar por etiqueta">
-                                        <option value="">Etiquetas</option>
-                                    </select>
-                                    <select id="contactSortSelect" class="grid-input compact-select" aria-label="Ordenar contactos">
-                                        <option value="recent">Recientes</option>
-                                        <option value="name_asc">Nombre A-Z</option>
-                                        <option value="email_asc">Correo A-Z</option>
-                                    </select>
-                                </div>
+                            <div class="subscribers-selects-group">
+                                <select id="filterCategorySelect" class="grid-input compact-select" aria-label="Filtrar por categoría"></select>
+                                <select id="filterContactTagSelect" class="grid-input compact-select" aria-label="Filtrar por etiqueta">
+                                    <option value="">Etiquetas</option>
+                                </select>
+                                <select id="contactSortSelect" class="grid-input compact-select" aria-label="Ordenar contactos">
+                                    <option value="recent">Recientes</option>
+                                    <option value="name_asc">Nombre A-Z</option>
+                                    <option value="email_asc">Correo A-Z</option>
+                                </select>
                             </div>
                         </div>
-
-                        <div id="contactsBatchBar" class="subscribers-batch-dock hidden-view" role="region" aria-label="Acciones en lote">
-                            <div class="batch-dock-left">
-                                <span id="selectedContactsCount" class="badge-gold" aria-live="polite">0 seleccionados</span>
-                                <button type="button" id="selectAllFilteredContactsButton" class="btn-teal btn-sm">
-                                    <i class="fa-solid fa-object-group"></i>
-                                    <span>Sel. todos los filtrados</span>
-                                </button>
-                            </div>
-                            <div id="contactsBatchControls" class="batch-dock-right">
-                                <select id="batchCategorySelect" class="grid-input compact-select" aria-label="Categoría para asignar en lote"></select>
-                                <button type="button" id="batchAssignCategoryButton" class="btn-gold btn-sm">
-                                    <i class="fa-solid fa-layer-group"></i>
-                                    <span>Asignar</span>
-                                </button>
-                                <button type="button" id="batchRemoveCategoryButton" class="btn-teal btn-sm" title="Quitar categoría">
-                                    <i class="fa-solid fa-tag"></i>
-                                    <span>Quitar</span>
-                                </button>
-                                <button type="button" id="batchToggleActiveContactsButton" class="btn-teal btn-sm" title="Pausar o activar seleccionados">
-                                    <i class="fa-solid fa-power-off"></i>
-                                </button>
-                                <button type="button" id="batchDeleteContactsButton" class="btn-danger-sm" title="Eliminar seleccionados" aria-label="Eliminar seleccionados">
-                                    <i class="fa-solid fa-trash"></i>
-                                </button>
-                                <button type="button" id="clearContactsSelectionButton" class="btn-danger-sm" title="Deseleccionar todo" aria-label="Limpiar selección">
-                                    <i class="fa-solid fa-xmark"></i>
-                                </button>
-                            </div>
-                        </div>
-
-                        <div id="contactsPaginationBar" class="subscribers-subbar"></div>
-                        <div id="contactsListContainer" class="grid-cards selectable-zone"></div>
                     </div>
+
+                    <div id="contactsBatchBar" class="subscribers-batch-dock hidden-view" role="region" aria-label="Acciones en lote">
+                        <div class="batch-dock-left">
+                            <span id="selectedContactsCount" class="badge-gold" aria-live="polite">0 seleccionados</span>
+                            <button type="button" id="selectAllFilteredContactsButton" class="btn-teal btn-sm">
+                                <i class="fa-solid fa-object-group"></i>
+                                <span>Sel. todos los filtrados</span>
+                            </button>
+                        </div>
+                        <div id="contactsBatchControls" class="batch-dock-right">
+                            <select id="batchCategorySelect" class="grid-input compact-select" aria-label="Categoría para asignar en lote"></select>
+                            <button type="button" id="batchAssignCategoryButton" class="btn-gold btn-sm">
+                                <i class="fa-solid fa-layer-group"></i>
+                                <span>Asignar</span>
+                            </button>
+                            <button type="button" id="batchRemoveCategoryButton" class="btn-teal btn-sm" title="Quitar categoría">
+                                <i class="fa-solid fa-tag"></i>
+                                <span>Quitar</span>
+                            </button>
+                            <button type="button" id="batchToggleActiveContactsButton" class="btn-teal btn-sm" title="Pausar o activar seleccionados">
+                                <i class="fa-solid fa-power-off"></i>
+                            </button>
+                            <button type="button" id="batchDeleteContactsButton" class="btn-danger-sm" title="Eliminar seleccionados" aria-label="Eliminar seleccionados">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                            <button type="button" id="clearContactsSelectionButton" class="btn-danger-sm" title="Deseleccionar todo" aria-label="Limpiar selección">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="contactsPaginationBar" class="subscribers-subbar"></div>
+                    <div id="contactsListContainer" class="grid-cards selectable-zone"></div>
                 </div>
             </section>
 

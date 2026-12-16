@@ -1703,6 +1703,150 @@ function setSectionPairSplitPercent(sectionBlock, splitIndex, splitPercent) {
     ratios[splitIndex + 1] = pairSum - ratios[splitIndex];
 }
 
+function startScreenColorDropper(onPickHex) {
+    if (typeof window.EyeDropper === 'function') {
+        const dropper = new window.EyeDropper();
+        dropper.open().then(result => {
+            if (result && result.sRGBHex && typeof onPickHex === 'function') {
+                onPickHex(result.sRGBHex.toLowerCase());
+            }
+        }).catch(() => {});
+        return;
+    }
+
+    const existing = document.getElementById('mgScreenDropperOverlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'mgScreenDropperOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:transparent;';
+
+    const loupe = document.createElement('div');
+    loupe.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483648;display:none;align-items:center;gap:6px;padding:4px 8px;background:#090d12;color:#e8eef5;border:1px solid #d4a843;border-radius:6px;font-family:monospace;font-size:11px;transform:translate(14px,14px);';
+
+    const dot = document.createElement('span');
+    dot.style.cssText = 'width:12px;height:12px;border-radius:2px;border:1px solid rgba(255,255,255,0.35);flex-shrink:0;';
+
+    const hexText = document.createElement('span');
+    loupe.appendChild(dot);
+    loupe.appendChild(hexText);
+    document.body.appendChild(overlay);
+    document.body.appendChild(loupe);
+
+    const cleanup = () => {
+        overlay.remove();
+        loupe.remove();
+        document.removeEventListener('keydown', onKeyDown);
+    };
+
+    const onKeyDown = ev => {
+        if (ev.key === 'Escape') cleanup();
+    };
+
+    const sampleColorAtPoint = (clientX, clientY) => {
+        overlay.style.pointerEvents = 'none';
+        const target = document.elementFromPoint(clientX, clientY);
+        overlay.style.pointerEvents = 'auto';
+
+        if (!target) return null;
+
+        if (target.tagName && target.tagName.toLowerCase() === 'img') {
+            try {
+                const rect = target.getBoundingClientRect();
+                const natW = target.naturalWidth || 0;
+                const natH = target.naturalHeight || 0;
+                if (rect.width > 0 && rect.height > 0 && natW > 0 && natH > 0) {
+                    const px = Math.max(0, Math.min(natW - 1, Math.floor(((clientX - rect.left) / rect.width) * natW)));
+                    const py = Math.max(0, Math.min(natH - 1, Math.floor(((clientY - rect.top) / rect.height) * natH)));
+                    const c = document.createElement('canvas');
+                    c.width = 1;
+                    c.height = 1;
+                    const ctx = c.getContext('2d');
+                    if (ctx) {
+                        ctx.drawImage(target, px, py, 1, 1, 0, 0, 1, 1);
+                        const data = ctx.getImageData(0, 0, 1, 1).data;
+                        const toHex = n => Number(n).toString(16).padStart(2, '0');
+                        return `#${toHex(data[0])}${toHex(data[1])}${toHex(data[2])}`;
+                    }
+                }
+            } catch (e) {}
+        }
+
+        if (target.tagName && target.tagName.toLowerCase() === 'canvas') {
+            try {
+                const rect = target.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0 && target.width > 0 && target.height > 0) {
+                    const px = Math.max(0, Math.min(target.width - 1, Math.floor(((clientX - rect.left) / rect.width) * target.width)));
+                    const py = Math.max(0, Math.min(target.height - 1, Math.floor(((clientY - rect.top) / rect.height) * target.height)));
+                    const ctx = target.getContext('2d');
+                    if (ctx) {
+                        const data = ctx.getImageData(px, py, 1, 1).data;
+                        const toHex = n => Number(n).toString(16).padStart(2, '0');
+                        return `#${toHex(data[0])}${toHex(data[1])}${toHex(data[2])}`;
+                    }
+                }
+            } catch (e) {}
+        }
+
+        let cur = target;
+        while (cur && cur !== document.documentElement) {
+            const bg = window.getComputedStyle(cur).backgroundColor;
+            if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
+                return parseColorToHex(bg, '#34d399');
+            }
+            cur = cur.parentElement;
+        }
+        return parseColorToHex(window.getComputedStyle(document.body).backgroundColor, '#05080c');
+    };
+
+    overlay.addEventListener('mousemove', ev => {
+        const picked = sampleColorAtPoint(ev.clientX, ev.clientY) || '#34d399';
+        loupe.style.display = 'flex';
+        loupe.style.left = `${ev.clientX}px`;
+        loupe.style.top = `${ev.clientY}px`;
+        dot.style.backgroundColor = picked;
+        hexText.textContent = picked.toUpperCase();
+    });
+
+    overlay.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const picked = sampleColorAtPoint(ev.clientX, ev.clientY);
+        cleanup();
+        if (picked && typeof onPickHex === 'function') {
+            onPickHex(picked.toLowerCase());
+        }
+    });
+
+    document.addEventListener('keydown', onKeyDown);
+}
+
+function attachDropperToColorInputs() {
+    document.querySelectorAll('input[type="color"]').forEach(inp => {
+        const host = inp.closest('.color-picker-row') || inp.parentElement;
+        if (!host || host.querySelector('.mg-color-dropper-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-teal btn-sm mg-color-dropper-btn';
+        btn.title = 'Gotero de color';
+        btn.setAttribute('aria-label', 'Gotero de color');
+        btn.innerHTML = '<i class="fa-solid fa-eye-dropper"></i>';
+
+        btn.addEventListener('click', ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            startScreenColorDropper(hex => {
+                inp.value = hex;
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+                inp.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+        });
+
+        inp.insertAdjacentElement('afterend', btn);
+    });
+}
+
 function renderInspector() {
     const panel = document.getElementById('blockInspectorPanel');
     const body = document.getElementById('inspectorControls');
@@ -1780,6 +1924,22 @@ function renderInspector() {
         inp.value = parseColorToHex(value, '#34d399');
         sqWrap.appendChild(inp);
 
+        const dropperBtn = document.createElement('button');
+        dropperBtn.type = 'button';
+        dropperBtn.className = 'btn-teal btn-sm mg-color-dropper-btn';
+        dropperBtn.title = 'Gotero de color';
+        dropperBtn.setAttribute('aria-label', 'Gotero de color');
+        dropperBtn.innerHTML = '<i class="fa-solid fa-eye-dropper"></i>';
+        dropperBtn.addEventListener('click', ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            startScreenColorDropper(hex => {
+                inp.value = hex;
+                onChange(hex);
+                syncSwatches();
+            });
+        });
+
         const presetsRow = document.createElement('div');
         presetsRow.className = 'color-presets-row';
 
@@ -1811,6 +1971,7 @@ function renderInspector() {
 
         syncSwatches();
         row.appendChild(sqWrap);
+        row.appendChild(dropperBtn);
         row.appendChild(presetsRow);
         wrap.appendChild(row);
         return wrap;
@@ -3194,6 +3355,7 @@ function initCampaignCanvasEvents() {
         });
     });
 
+    attachDropperToColorInputs();
     syncCanvasPreviewFrame();
     renderBuilderCanvas();
 }

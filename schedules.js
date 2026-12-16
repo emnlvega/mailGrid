@@ -235,6 +235,31 @@ function updateClockHandsVisual(clockBox) {
     });
 }
 
+function isSameCalendarDate(a, b) {
+    if (!(a instanceof Date) || !(b instanceof Date)) return false;
+    if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return false;
+    return (
+        a.getFullYear() === b.getFullYear() &&
+        a.getMonth() === b.getMonth() &&
+        a.getDate() === b.getDate()
+    );
+}
+
+function getScheduleCreationTime(sch = {}) {
+    const rawCreated = sch._createdDate || sch.createdAt || sch.createdDate;
+    const createdMs = rawCreated ? new Date(rawCreated).getTime() : NaN;
+    if (!Number.isNaN(createdMs)) return createdMs;
+    const schedMs = sch.scheduledAt ? new Date(sch.scheduledAt).getTime() : NaN;
+    return Number.isNaN(schedMs) ? 0 : schedMs;
+}
+
+function ensureTodayScheduleDaySelected() {
+    if (APP_STATE.hasUserTouchedScheduleDays) return;
+    if (APP_STATE.pickedScheduleDays && APP_STATE.pickedScheduleDays.size > 0) return;
+    const todayCode = new Date().getDay();
+    APP_STATE.pickedScheduleDays = new Set([todayCode]);
+}
+
 function createLargeScheduleClockElement() {
     const clockBox = document.createElement('div');
     clockBox.id = 'scheduleLargeClockBox';
@@ -282,14 +307,89 @@ function createLargeScheduleClockElement() {
     const minHand = document.createElement('span');
     minHand.className = 'schedule-large-hand schedule-large-min-hand';
 
-    const centerDot = document.createElement('span');
-    centerDot.className = 'schedule-large-center';
+    const centerAnchor = document.createElement('div');
+    centerAnchor.style.position = 'absolute';
+    centerAnchor.style.inset = '0';
+    centerAnchor.style.display = 'flex';
+    centerAnchor.style.alignItems = 'center';
+    centerAnchor.style.justifyContent = 'center';
+    centerAnchor.style.pointerEvents = 'none';
+    centerAnchor.style.zIndex = '4';
+
+    const centerPill = document.createElement('div');
+    centerPill.className = 'schedule-clock-center-pill';
+    centerPill.style.pointerEvents = 'auto';
+    centerPill.style.width = 'max-content';
+    centerPill.style.display = 'inline-flex';
+    centerPill.style.alignItems = 'center';
+    centerPill.style.justifyContent = 'center';
+    centerPill.style.gap = '2px';
+    centerPill.style.padding = '2px';
+    centerPill.style.margin = '0';
+    centerPill.style.borderRadius = '7px';
+    centerPill.style.background = 'rgba(10, 15, 22, 0.94)';
+    centerPill.style.border = '1px solid rgba(148, 163, 184, 0.25)';
+
+    const amBtn = document.createElement('button');
+    amBtn.type = 'button';
+    amBtn.dataset.periodBtn = 'AM';
+    amBtn.textContent = 'AM';
+    amBtn.style.padding = '2px 6px';
+    amBtn.style.margin = '0';
+    amBtn.style.borderRadius = '5px';
+    amBtn.style.border = 'none';
+    amBtn.style.fontSize = '0.62rem';
+    amBtn.style.fontWeight = '700';
+    amBtn.style.lineHeight = '1.1';
+    amBtn.style.cursor = 'pointer';
+
+    const pmBtn = document.createElement('button');
+    pmBtn.type = 'button';
+    pmBtn.dataset.periodBtn = 'PM';
+    pmBtn.textContent = 'PM';
+    pmBtn.style.padding = '2px 6px';
+    pmBtn.style.margin = '0';
+    pmBtn.style.borderRadius = '5px';
+    pmBtn.style.border = 'none';
+    pmBtn.style.fontSize = '0.62rem';
+    pmBtn.style.fontWeight = '700';
+    pmBtn.style.lineHeight = '1.1';
+    pmBtn.style.cursor = 'pointer';
+
+    const syncCenterPillState = () => {
+        const activeP = APP_STATE.schedulePeriod || 'AM';
+        const isAm = activeP === 'AM';
+        amBtn.style.background = isAm ? '#e2e8f0' : 'transparent';
+        amBtn.style.color = isAm ? '#090d14' : '#94a3b8';
+        pmBtn.style.background = !isAm ? '#e2e8f0' : 'transparent';
+        pmBtn.style.color = !isAm ? '#090d14' : '#94a3b8';
+    };
+
+    amBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setSchedulePeriod('AM');
+        syncCenterPillState();
+    });
+
+    pmBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setSchedulePeriod('PM');
+        syncCenterPillState();
+    });
+
+    centerPill.appendChild(amBtn);
+    centerPill.appendChild(pmBtn);
+    centerAnchor.appendChild(centerPill);
+    syncCenterPillState();
 
     dial.appendChild(hourHand);
     dial.appendChild(minHand);
-    dial.appendChild(centerDot);
+    dial.appendChild(centerAnchor);
 
     dial.addEventListener('mousemove', ev => {
+        if (ev.target.closest('.schedule-clock-center-pill')) return;
         const rect = dial.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
@@ -316,7 +416,7 @@ function createLargeScheduleClockElement() {
     });
 
     dial.addEventListener('click', ev => {
-        if (ev.target.closest('.schedule-clock-num')) return;
+        if (ev.target.closest('.schedule-clock-num') || ev.target.closest('.schedule-clock-center-pill')) return;
         const rect = dial.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
@@ -345,9 +445,24 @@ function syncHoursClockAndPeriodLayout(hourWrap) {
     if (!hoursRow) return;
 
     const periodToggle = hoursRow.querySelector('.period-toggle-vertical');
+    if (periodToggle) {
+        periodToggle.style.display = 'none';
+    }
+
     let clockBox = document.getElementById('scheduleLargeClockBox');
     if (!clockBox) {
         clockBox = createLargeScheduleClockElement();
+    }
+
+    const activeP = APP_STATE.schedulePeriod || 'AM';
+    const isAm = activeP === 'AM';
+    const amBtn = clockBox.querySelector('[data-period-btn="AM"]');
+    const pmBtn = clockBox.querySelector('[data-period-btn="PM"]');
+    if (amBtn && pmBtn) {
+        amBtn.style.background = isAm ? '#e2e8f0' : 'transparent';
+        amBtn.style.color = isAm ? '#090d14' : '#94a3b8';
+        pmBtn.style.background = !isAm ? '#e2e8f0' : 'transparent';
+        pmBtn.style.color = !isAm ? '#090d14' : '#94a3b8';
     }
 
     hoursRow.style.display = 'flex';
@@ -361,14 +476,6 @@ function syncHoursClockAndPeriodLayout(hourWrap) {
 
     hourWrap.style.flex = '1 1 auto';
     hourWrap.style.minWidth = '0';
-
-    if (periodToggle) {
-        periodToggle.style.marginLeft = 'auto';
-        periodToggle.style.flexShrink = '0';
-        if (hoursRow.lastElementChild !== periodToggle) {
-            hoursRow.appendChild(periodToggle);
-        }
-    }
 
     updateClockHandsVisual(clockBox);
 }
@@ -653,8 +760,9 @@ function resetFormValues(modelName) {
     }
 
     if (modelName === 'schedules') {
+        APP_STATE.hasUserTouchedScheduleDays = false;
         APP_STATE.pickedScheduleCategories.clear();
-        APP_STATE.pickedScheduleDays.clear();
+        APP_STATE.pickedScheduleDays = new Set([new Date().getDay()]);
         APP_STATE.pickedScheduleHours.clear();
         APP_STATE.hoverScheduleHour = null;
         const batchInput = document.getElementById('scheduleBatchLimitInput');
@@ -732,6 +840,7 @@ function renderDayHeaderBadge(dayDate) {
 
 function renderScheduleSelectors() {
     ensureScheduleBatchControls();
+    ensureTodayScheduleDaySelected();
     const catWrap = document.getElementById('scheduleCategoryChips');
     const dayWrap = document.getElementById('scheduleDayGrid');
     const hourWrap = document.getElementById('scheduleHourGrid');
@@ -761,6 +870,7 @@ function renderScheduleSelectors() {
     });
 
     const monday = getWeekMonday(APP_STATE.weekOffset || 0);
+    const todayDate = new Date();
     const days = [
         { code: 1, short: 'L', full: 'Lunes', offset: 0 },
         { code: 2, short: 'M', full: 'Martes', offset: 1 },
@@ -776,20 +886,27 @@ function renderScheduleSelectors() {
     dayWrap.innerHTML = '';
     days.forEach(d => {
         const dayDate = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + d.offset);
+        const isExactToday = isSameCalendarDate(dayDate, todayDate);
 
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'grid-cell-btn schedule-day-square';
+        if (isExactToday) {
+            btn.classList.add('is-today-marker');
+            btn.style.boxShadow = 'inset 0 0 0 1px rgba(255, 255, 255, 0.28)';
+        }
         btn.innerHTML = `${renderDayHeaderBadge(dayDate)}<span class="schedule-day-letter">${d.short}</span><span class="schedule-day-full">${d.full}</span>`;
         if (APP_STATE.pickedScheduleDays.has(d.code)) btn.classList.add('is-picked');
         btn.addEventListener('mousedown', ev => {
             if (ev.button !== 0) return;
+            APP_STATE.hasUserTouchedScheduleDays = true;
             const mode = APP_STATE.pickedScheduleDays.has(d.code) ? 'remove' : 'add';
             APP_STATE.dragSelect = { active: true, targetKind: 'schedDay', mode };
             togglePickedItem(APP_STATE.pickedScheduleDays, d.code, mode);
         });
         btn.addEventListener('mouseenter', () => {
             if (APP_STATE.dragSelect.active && APP_STATE.dragSelect.targetKind === 'schedDay') {
+                APP_STATE.hasUserTouchedScheduleDays = true;
                 togglePickedItem(APP_STATE.pickedScheduleDays, d.code, APP_STATE.dragSelect.mode);
             }
         });
@@ -1019,13 +1136,53 @@ async function clearEntireWeekSchedules() {
     notifyStatus('Semana limpiada');
 }
 
+function getLocalSentTodayCount() {
+    const now = new Date();
+    const startOfDayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).toISOString();
+    let total = 0;
+
+    (APP_STATE.records.schedules || []).forEach(sch => {
+        let logs = [];
+        try {
+            logs = typeof sch.sentLogs === 'string' ? JSON.parse(sch.sentLogs || '[]') : (sch.sentLogs || []);
+        } catch (e) {
+            logs = [];
+        }
+        if (!Array.isArray(logs)) return;
+
+        logs.forEach(entry => {
+            if (!entry || !entry.date || String(entry.date) < startOfDayIso) return;
+            const st = String(entry.status || '').toLowerCase();
+            if (!st || ['sent', 'delivered'].includes(st)) {
+                total++;
+            }
+        });
+    });
+
+    return total;
+}
+
+function getScheduleNextBatchEstimate(sch = {}, prog = {}) {
+    const pending = Number(prog.pending || 0);
+    if (pending <= 0) return 0;
+
+    const batchCfg = getScheduleBatchConfig(sch);
+    const scheduleCap = batchCfg.batchLimit > 0 ? batchCfg.batchLimit : Infinity;
+    const dailyLimit = Number(APP_STATE.dailyEmailLimit ?? 0);
+    const sentToday = getLocalSentTodayCount();
+    const dailyRemaining = dailyLimit > 0 ? Math.max(0, dailyLimit - sentToday) : Infinity;
+
+    const allowed = Math.min(pending, scheduleCap, dailyRemaining);
+    return Number.isFinite(allowed) ? Math.max(0, allowed) : pending;
+}
+
 function renderAllSchedulesList() {
     const container = document.getElementById('allSchedulesListContainer');
     const badge = document.getElementById('allSchedulesCountBadge');
     if (!container) return;
 
     const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
-        new Date(b.scheduledAt) - new Date(a.scheduledAt)
+        getScheduleCreationTime(b) - getScheduleCreationTime(a)
     );
 
     if (badge) badge.textContent = String(schedules.length);
@@ -1033,8 +1190,9 @@ function renderAllSchedulesList() {
     const sig = schedules.map(sch => {
         const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
         const prog = getScheduleAudienceProgress(sch);
+        const nextBatch = getScheduleNextBatchEstimate(sch, prog);
         const failedLen = getFailedScheduleEmails(sch).length;
-        return `${sch._id}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${failedLen}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+        return `${sch._id}:${sch._createdDate || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${nextBatch}:${failedLen}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
 
     if (container.dataset.renderedSig === sig && container.children.length === schedules.length) {
@@ -1057,6 +1215,7 @@ function renderAllSchedulesList() {
         const failedEmails = getFailedScheduleEmails(sch);
         const batchCfg = getScheduleBatchConfig(sch);
         const prog = getScheduleAudienceProgress(sch);
+        const nextBatch = getScheduleNextBatchEstimate(sch, prog);
         const isTest = Boolean(sch.isTestCampaign || sch.isTest);
         const backdropHtml = buildCampaignBackdropHtml(camp && camp.htmlContent, campColor);
 
@@ -1108,9 +1267,10 @@ function renderAllSchedulesList() {
         const progressWrap = document.createElement('div');
         progressWrap.style.marginTop = '0.45rem';
         progressWrap.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.22rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.22rem;">
                 <span class="mono-tag">Avance: ${prog.sent}/${prog.total} (${prog.pct}%)</span>
                 <span class="mono-tag">Pendientes: ${prog.pending}</span>
+                <span class="mono-tag">Siguiente lote: ${nextBatch}</span>
             </div>
             <div style="width:100%;height:6px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
                 <div style="width:${prog.pct}%;height:100%;background:${campColor};transition:width 0.25s ease;"></div>
@@ -1622,8 +1782,19 @@ async function sendTestAdminButtonClick() {
         return;
     }
 
+    const dailyLimit = Number(APP_STATE.dailyEmailLimit ?? 0);
+    const sentToday = getLocalSentTodayCount();
+    const remainingDaily = dailyLimit > 0 ? Math.max(0, dailyLimit - sentToday) : Infinity;
+    if (remainingDaily <= 0) {
+        notifyStatus(`Límite diario alcanzado (${sentToday}/${dailyLimit})`);
+        return;
+    }
+
     const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
-    const batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
+    const requestedBatch = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : Infinity;
+    const batchLimit = Number.isFinite(Math.min(requestedBatch, remainingDaily))
+        ? Math.min(requestedBatch, remainingDaily)
+        : 0;
 
     const adminCatIds = (APP_STATE.records.categories || [])
         .filter(c => String(c.name || '').trim().toUpperCase() === 'ADMIN')
@@ -1646,7 +1817,7 @@ async function sendTestAdminButtonClick() {
         const nowIso = new Date().toISOString();
         const sentEmails = Array.isArray(res.sentEmails)
             ? res.sentEmails
-            : adminContacts.slice(0, Number(res.sentCount || adminContacts.length)).map(c => c.email);
+            : adminContacts.slice(0, Number(res.sentCount || 0)).map(c => c.email);
 
         const sentLogs = sentEmails.map(email => ({
             email,
@@ -1655,28 +1826,30 @@ async function sendTestAdminButtonClick() {
             subject: camp.title
         }));
 
-        const testEntry = {
-            _id: `test-${campaignId}-${Date.now()}`,
-            campaignId,
-            categoryIds: JSON.stringify(adminCatIds),
-            scheduledAt: nowIso,
-            status: 'sent',
-            isTestCampaign: true,
-            sentLogs: JSON.stringify(sentLogs)
-        };
+        if (sentLogs.length > 0) {
+            const testEntry = {
+                _id: `test-${campaignId}-${Date.now()}`,
+                campaignId,
+                categoryIds: JSON.stringify(adminCatIds),
+                scheduledAt: nowIso,
+                status: 'sent',
+                isTestCampaign: true,
+                sentLogs: JSON.stringify(sentLogs)
+            };
 
-        APP_STATE.records.schedules = [
-            testEntry,
-            ...(APP_STATE.records.schedules || [])
-        ];
-        const timelineEl = document.getElementById('weeklyTimelineContainer');
-        const allListEl = document.getElementById('allSchedulesListContainer');
-        if (timelineEl) timelineEl.dataset.renderedSig = '';
-        if (allListEl) allListEl.dataset.renderedSig = '';
-        renderWeeklyTimeline();
-        renderStatsSection();
+            APP_STATE.records.schedules = [
+                testEntry,
+                ...(APP_STATE.records.schedules || [])
+            ];
+            const timelineEl = document.getElementById('weeklyTimelineContainer');
+            const allListEl = document.getElementById('allSchedulesListContainer');
+            if (timelineEl) timelineEl.dataset.renderedSig = '';
+            if (allListEl) allListEl.dataset.renderedSig = '';
+            renderWeeklyTimeline();
+            renderStatsSection();
+        }
 
-        notifyStatus(`Enviados: ${res.sentCount || sentLogs.length} / ${res.contactsMatched || adminContacts.length} ADMIN`);
+        notifyStatus(`Enviados: ${res.sentCount ?? sentLogs.length} / ${res.contactsMatched || adminContacts.length} ADMIN`);
         await fetchWixLogs(false);
     } catch (err) {
         notifyStatus('ERROR');

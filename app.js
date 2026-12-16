@@ -651,6 +651,15 @@ function renderRecordList(modelName) {
         card.setAttribute('aria-selected', String(isSelected));
         card.setAttribute('tabindex', '0');
 
+        if (modelName === 'campaigns') {
+            card.style.position = 'relative';
+            card.style.overflow = 'hidden';
+            const backdropHtml = buildCampaignBackdropHtml(item.htmlContent, infoData.accent);
+            if (backdropHtml) {
+                card.insertAdjacentHTML('afterbegin', backdropHtml);
+            }
+        }
+
         if (modelName === 'contacts' && item.notes) {
             card.title = String(item.notes);
         }
@@ -824,6 +833,10 @@ function renderRecordList(modelName) {
         footer.appendChild(actions);
 
         if (modelName === 'campaigns') {
+            bodyWrap.style.position = 'relative';
+            bodyWrap.style.zIndex = '1';
+            footer.style.position = 'relative';
+            footer.style.zIndex = '1';
             card.addEventListener('click', ev => {
                 if (ev.target.closest('button')) return;
                 editRecordClick('campaigns', item);
@@ -873,6 +886,7 @@ function renderRecordList(modelName) {
     }
 }
 
+
 function refreshSelectorOptions() {
     const categories = APP_STATE.records.categories || [];
     const catOptions = `<option value="">-- Sin categoría --</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
@@ -915,6 +929,7 @@ function switchSectionView(sectionName) {
     if (sectionName === 'stats') {
         renderStatsSection();
     } else if (sectionName === 'wixlogs') {
+        ensureWixCampaignLogsSection();
         fetchWixLogs(false);
     }
 }
