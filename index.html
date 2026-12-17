@@ -659,12 +659,16 @@
     <script src="stats.js"></script>
     <script src="logs.js"></script>
     <script>
-        refreshSelectorOptions();
-        initCampaignCanvasEvents();
-        const savedSession = localStorage.getItem(APP_CONFIG.sessionStorageKey);
-        if (savedSession) {
-            enterWorkspace(savedSession, false);
-        }
-    </script>
+    initSectionRouting();
+    refreshSelectorOptions();
+    initCampaignCanvasEvents();
+    const savedSession = localStorage.getItem(APP_CONFIG.sessionStorageKey);
+    if (savedSession) {
+        switchSectionView(APP_STATE.activeSection, false);
+        enterWorkspace(savedSession, false).then(() => {
+            switchSectionView(APP_STATE.activeSection, false);
+        });
+    }
+</script>
 </body>
 </html>

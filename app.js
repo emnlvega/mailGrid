@@ -279,7 +279,26 @@ function notifyStatus(message) {
     }, 2800);
 }
 
-async function callBackend(route, payload, requiresToken = true) {
+async function tryRefreshSessionToken() {
+    const savedUser = String(localStorage.getItem('mailgrid_session_user') || '').trim();
+    if (!savedUser || APP_STATE.isRefreshingToken) return null;
+    APP_STATE.isRefreshingToken = true;
+    try {
+        const data = await callBackend('auth', { username: savedUser }, false, false);
+        if (data && data.token) {
+            APP_STATE.sessionToken = data.token;
+            localStorage.setItem(APP_CONFIG.sessionStorageKey, data.token);
+            return data.token;
+        }
+        return null;
+    } catch (err) {
+        return null;
+    } finally {
+        APP_STATE.isRefreshingToken = false;
+    }
+}
+
+async function callBackend(route, payload, requiresToken = true, allowRetry = true) {
     const headers = { 'Content-Type': 'application/json' };
     if (requiresToken && APP_STATE.sessionToken) {
         headers['Authorization'] = APP_STATE.sessionToken;
@@ -291,11 +310,31 @@ async function callBackend(route, payload, requiresToken = true) {
         body: JSON.stringify(payload)
     });
 
+    if ((res.status === 401 || res.status === 403) && requiresToken && allowRetry) {
+        const refreshed = await tryRefreshSessionToken();
+        if (refreshed) {
+            return callBackend(route, payload, requiresToken, false);
+        }
+    }
+
     if (!res.ok) {
         throw new Error('ERROR');
     }
 
     return res.json();
+}
+
+async function authorizeUser(username) {
+    const msgEl = document.getElementById('gateMessage');
+    try {
+        msgEl.textContent = 'Verificando...';
+        const data = await callBackend('auth', { username }, false, false);
+        localStorage.setItem('mailgrid_session_user', String(username || '').trim());
+        msgEl.textContent = '';
+        await enterWorkspace(data.token, true);
+    } catch (err) {
+        msgEl.textContent = 'ERROR';
+    }
 }
 
 async function enterWorkspace(token, showToast = true) {
@@ -305,18 +344,6 @@ async function enterWorkspace(token, showToast = true) {
     document.getElementById('workspaceView').classList.remove('hidden-view');
     await loadAllRecords();
     if (showToast) notifyStatus('Sesión activa');
-}
-
-async function authorizeUser(username) {
-    const msgEl = document.getElementById('gateMessage');
-    try {
-        msgEl.textContent = 'Verificando...';
-        const data = await callBackend('auth', { username }, false);
-        msgEl.textContent = '';
-        await enterWorkspace(data.token, true);
-    } catch (err) {
-        msgEl.textContent = 'ERROR';
-    }
 }
 
 function getContactCategoryIds(contact) {
@@ -398,14 +425,35 @@ async function syncRecord(modelName, operation, payload = {}) {
 }
 
 async function loadAllRecords() {
-    for (const key of Object.keys(RECORD_MODELS)) {
-        await syncRecord(key, 'list');
-    }
+    const modelKeys = Object.keys(RECORD_MODELS);
+    await Promise.all(modelKeys.map(key => syncRecord(key, 'list')));
     try {
-        const whRes = await callBackend('api', { entity: 'webhookEvents', action: 'list', payload: {} });
+        const [whRes, logsRes] = await Promise.all([
+            callBackend('api', { entity: 'webhookEvents', action: 'list', payload: {} }),
+            callBackend('api', { entity: 'schedules', action: 'getWixLogs', payload: { limit: 10000, all: true } })
+        ]);
+        const payload = logsRes && logsRes.data && typeof logsRes.data === 'object' && !Array.isArray(logsRes.data)
+            ? logsRes.data
+            : (logsRes || {});
+        const rawDeleted = Array.isArray(payload.deletedSchedules)
+            ? payload.deletedSchedules
+            : Array.isArray(payload.DeletedSchedules)
+                ? payload.DeletedSchedules
+                : [];
         APP_STATE.records.webhookEvents = Array.isArray(whRes.items) ? whRes.items : [];
+        APP_STATE.DeletedSchedules = rawDeleted;
+        APP_STATE.deletedSchedules = rawDeleted;
+        APP_STATE.wixLogs = Array.isArray(payload.logs) ? payload.logs : [];
+        APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
+            Array.isArray(payload.campaignLogs) ? payload.campaignLogs : [],
+            APP_STATE.records.schedules || [],
+            APP_STATE.records.campaigns || [],
+            APP_STATE.records.webhookEvents || []
+        );
     } catch (err) {
         APP_STATE.records.webhookEvents = [];
+        APP_STATE.DeletedSchedules = [];
+        APP_STATE.deletedSchedules = [];
     }
     refreshSelectorOptions();
     renderScheduleCampaignPicker();
@@ -918,8 +966,31 @@ function refreshSelectorOptions() {
     renderScheduleSelectors();
 }
 
-function switchSectionView(sectionName) {
+function syncSectionFromUrl() {
+    const validSections = new Set(['schedules', 'campaigns', 'categories', 'contacts', 'stats', 'wixlogs']);
+    const rawHash = String(window.location.hash || '').replace(/^#\/?/, '').split(/[?#]/)[0].toLowerCase();
+    if (validSections.has(rawHash)) {
+        APP_STATE.activeSection = rawHash;
+    }
+    return APP_STATE.activeSection;
+}
+
+function initSectionRouting() {
+    syncSectionFromUrl();
+    window.addEventListener('hashchange', () => {
+        const target = syncSectionFromUrl();
+        switchSectionView(target, false);
+    });
+}
+
+function switchSectionView(sectionName, updateUrl = true) {
     APP_STATE.activeSection = sectionName;
+    if (updateUrl) {
+        const nextHash = sectionName === 'schedules' ? '' : `#/${sectionName}`;
+        if (window.location.hash !== nextHash) {
+            window.location.hash = nextHash;
+        }
+    }
     document.querySelectorAll('.nav-pill').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.section === sectionName);
     });
@@ -941,6 +1012,7 @@ function verifyButtonClick() {
 
 function signOutButtonClick() {
     localStorage.removeItem(APP_CONFIG.sessionStorageKey);
+    localStorage.removeItem('mailgrid_session_user');
     APP_STATE.sessionToken = null;
     location.reload();
 }

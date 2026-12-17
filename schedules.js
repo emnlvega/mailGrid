@@ -291,6 +291,7 @@ function createLargeScheduleClockElement() {
 
         numBtn.addEventListener('click', ev => {
             ev.preventDefault();
+            ev.stopPropagation();
             const p = APP_STATE.schedulePeriod || 'AM';
             const snappedHour12 = Math.round(h);
             const key = getScheduleHourKey(snappedHour12, p);
@@ -705,83 +706,122 @@ function renderScheduleCampaignPicker() {
     updateScheduleValidationBanner();
 }
 
-function populateFormValues(modelName, item) {
-    ensureScheduleBatchControls();
-    const model = RECORD_MODELS[modelName];
-    for (const [field, elId] of Object.entries(model.formIds)) {
-        const el = document.getElementById(elId);
-        if (!el) continue;
-        if (field === 'company') {
-            setSelectedCompany(item.company || 'grupo6');
-            continue;
-        }
-        el.value = item[field] || (field === 'color' ? '#34d399' : '');
-    }
 
-    if (modelName === 'schedules') {
-        setSelectedScheduleCampaign(item.campaignId || '');
-        APP_STATE.pickedScheduleCategories = new Set(JSON.parse(item.categoryIds || '[]'));
+
+function populateFormValues(entity, record) {
+    if (entity === 'schedules' && record) {
+        ensureScheduleNameInput();
+        ensureScheduleBatchControls();
+        const idInput = document.getElementById('scheduleIdInput');
+        if (idInput) idInput.value = record._id || '';
+        const nameInput = document.getElementById('scheduleNameInput');
+        if (nameInput) nameInput.value = record.name || '';
+
+        const campaigns = APP_STATE.records.campaigns || [];
+        const matchedCamp = campaigns.find(c => String(c._id) === String(record.campaignId || ''));
+        const resolvedCampaignId = matchedCamp ? matchedCamp._id : (record.campaignId || '');
+        const sel = document.getElementById('scheduleCampaignSelect');
+        if (sel) sel.value = resolvedCampaignId;
+
+        let parsedCats = [];
+        try {
+            parsedCats = Array.isArray(record.categoryIds)
+                ? record.categoryIds
+                : JSON.parse(record.categoryIds || '[]');
+        } catch (e) {
+            parsedCats = [];
+        }
+        APP_STATE.pickedScheduleCategories = new Set(parsedCats.map(String));
+
+        const dt = new Date(record.scheduledAt);
+        if (!Number.isNaN(dt.getTime())) {
+            const baseMonday = getWeekMonday(0);
+            const recordMonday = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate(), 0, 0, 0, 0);
+            const dayOfWeek = recordMonday.getDay();
+            const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+            recordMonday.setDate(recordMonday.getDate() + diffToMon);
+            const weekIdx = Math.round((recordMonday.getTime() - baseMonday.getTime()) / (7 * 24 * 60 * 60 * 1000));
+            APP_STATE.weekOffset = Number.isFinite(weekIdx) ? weekIdx : 0;
+            APP_STATE.hasUserTouchedScheduleDays = true;
+            APP_STATE.pickedScheduleDays = new Set([dt.getDay()]);
+
+            const h24 = dt.getHours();
+            const period = h24 >= 12 ? 'PM' : 'AM';
+            const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+            APP_STATE.schedulePeriod = period;
+            APP_STATE.pickedScheduleHours = new Set([getScheduleHourKey(h12, period)]);
+        }
+
+        const batchCfg = getScheduleBatchConfig(record);
         const batchInput = document.getElementById('scheduleBatchLimitInput');
+        if (batchInput) batchInput.value = batchCfg.batchLimit > 0 ? String(batchCfg.batchLimit) : '';
         const autoNextInput = document.getElementById('scheduleAutoNextDayInput');
-        if (batchInput) batchInput.value = String(Number(item.batchLimit || 0));
-        if (autoNextInput) autoNextInput.checked = item.autoNextDay !== false;
-        if (item.scheduledAt) {
-            const dt = new Date(item.scheduledAt);
-            const dayCode = dt.getDay();
-            const parsedHour = fromHour24(dt.getHours());
-            APP_STATE.schedulePeriod = parsedHour.period;
-            APP_STATE.pickedScheduleDays = new Set([dayCode]);
-            APP_STATE.pickedScheduleHours = new Set([getScheduleHourKey(parsedHour.hour12, parsedHour.period)]);
-        }
-        setSchedulePeriod(APP_STATE.schedulePeriod);
-    }
+        if (autoNextInput) autoNextInput.checked = batchCfg.autoNextDay;
 
-    if (modelName === 'campaigns') {
-        setSelectedCompany(item.company || 'grupo6');
-        loadBlocksFromHtml(item.htmlContent || '');
+        switchSectionView('schedules');
+        renderScheduleCampaignPicker();
+        if (sel && resolvedCampaignId) sel.value = resolvedCampaignId;
+        renderScheduleSelectors();
+        renderWeeklyTimeline();
+        syncTestButtonVisibility();
     }
-
-    refreshAllColorPresets();
 }
 
-function resetFormValues(modelName) {
-    ensureScheduleBatchControls();
-    const model = RECORD_MODELS[modelName];
-    for (const [field, elId] of Object.entries(model.formIds)) {
-        const el = document.getElementById(elId);
-        if (!el) continue;
-        if (field === 'color') {
-            el.value = modelName === 'categories' ? '#5aa9d6' : '#34d399';
-        } else if (field === 'company') {
-            setSelectedCompany('grupo6');
-        } else {
-            el.value = '';
-        }
+function ensureScheduleNameInput() {
+    const existingInput = document.getElementById('scheduleNameInput');
+    if (existingInput) return existingInput;
+
+    const campaignIdInput = document.getElementById('scheduleCampaignIdInput') || document.getElementById('scheduleIdInput');
+    const panel = campaignIdInput ? campaignIdInput.closest('.compact-panel, .grid-panel') : document.getElementById('section-schedules');
+    if (!panel) return null;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'compact-field';
+    wrap.id = 'scheduleNameFieldWrap';
+
+    const label = document.createElement('label');
+    label.setAttribute('for', 'scheduleNameInput');
+    label.textContent = 'Nombre del schedule';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'scheduleNameInput';
+    input.className = 'grid-input';
+    input.placeholder = 'Ej. Lote Lunes Mañana';
+
+    wrap.appendChild(label);
+    wrap.appendChild(input);
+
+    const anchor = document.getElementById('scheduleCampaignGrid')?.closest('.compact-field') || panel.firstElementChild;
+    if (anchor && anchor.parentNode === panel) {
+        anchor.insertAdjacentElement('afterend', wrap);
+    } else {
+        panel.prepend(wrap);
     }
 
-    if (modelName === 'schedules') {
-        APP_STATE.hasUserTouchedScheduleDays = false;
-        APP_STATE.pickedScheduleCategories.clear();
-        APP_STATE.pickedScheduleDays = new Set([new Date().getDay()]);
-        APP_STATE.pickedScheduleHours.clear();
-        APP_STATE.hoverScheduleHour = null;
+    return input;
+}
+
+function resetFormValues(entity) {
+    if (entity === 'schedules') {
+        ensureScheduleNameInput();
+        const idInput = document.getElementById('scheduleIdInput');
+        if (idInput) idInput.value = '';
+        const nameInput = document.getElementById('scheduleNameInput');
+        if (nameInput) nameInput.value = '';
+        const sel = document.getElementById('scheduleCampaignSelect');
+        if (sel) sel.value = '';
+        APP_STATE.pickedScheduleCategories = new Set();
+        APP_STATE.pickedScheduleDays = new Set();
+        APP_STATE.pickedScheduleHours = new Set();
         const batchInput = document.getElementById('scheduleBatchLimitInput');
+        if (batchInput) batchInput.value = '';
         const autoNextInput = document.getElementById('scheduleAutoNextDayInput');
-        if (batchInput) batchInput.value = String(APP_STATE.dailyEmailLimit ?? 300);
         if (autoNextInput) autoNextInput.checked = true;
         renderScheduleCampaignPicker();
-        setSchedulePeriod('AM');
+        renderScheduleSelectors();
+        updateScheduleTestButtonVisibility();
     }
-
-    if (modelName === 'campaigns') {
-        setSelectedCompany('grupo6');
-        APP_STATE.builder.blocks = [];
-        APP_STATE.builder.selectedBlockId = null;
-        renderBuilderCanvas();
-        renderInspector();
-    }
-
-    refreshAllColorPresets();
 }
 
 function getWeekMonday(offset = 0) {
@@ -826,6 +866,16 @@ function getBaseWeekMonday() {
 }
 
 function togglePickedItem(setRef, key, forceMode = null) {
+    if (setRef === APP_STATE.pickedScheduleDays || setRef === APP_STATE.pickedScheduleHours) {
+        const alreadyOnlyThis = setRef.size === 1 && setRef.has(key);
+        setRef.clear();
+        if (!alreadyOnlyThis && forceMode !== 'remove') {
+            setRef.add(key);
+        }
+        renderScheduleSelectors();
+        updateScheduleValidationBanner();
+        return;
+    }
     const mode = forceMode || (setRef.has(key) ? 'remove' : 'add');
     if (mode === 'add') setRef.add(key);
     else setRef.delete(key);
@@ -840,6 +890,7 @@ function renderDayHeaderBadge(dayDate) {
 
 function renderScheduleSelectors() {
     ensureScheduleBatchControls();
+    ensureScheduleNameInput();
     ensureTodayScheduleDaySelected();
     const catWrap = document.getElementById('scheduleCategoryChips');
     const dayWrap = document.getElementById('scheduleDayGrid');
@@ -897,18 +948,11 @@ function renderScheduleSelectors() {
         }
         btn.innerHTML = `${renderDayHeaderBadge(dayDate)}<span class="schedule-day-letter">${d.short}</span><span class="schedule-day-full">${d.full}</span>`;
         if (APP_STATE.pickedScheduleDays.has(d.code)) btn.classList.add('is-picked');
-        btn.addEventListener('mousedown', ev => {
-            if (ev.button !== 0) return;
+        btn.addEventListener('click', ev => {
+            ev.preventDefault();
             APP_STATE.hasUserTouchedScheduleDays = true;
             const mode = APP_STATE.pickedScheduleDays.has(d.code) ? 'remove' : 'add';
-            APP_STATE.dragSelect = { active: true, targetKind: 'schedDay', mode };
             togglePickedItem(APP_STATE.pickedScheduleDays, d.code, mode);
-        });
-        btn.addEventListener('mouseenter', () => {
-            if (APP_STATE.dragSelect.active && APP_STATE.dragSelect.targetKind === 'schedDay') {
-                APP_STATE.hasUserTouchedScheduleDays = true;
-                togglePickedItem(APP_STATE.pickedScheduleDays, d.code, APP_STATE.dragSelect.mode);
-            }
         });
         dayWrap.appendChild(btn);
     });
@@ -926,10 +970,9 @@ function renderScheduleSelectors() {
         btn.className = 'grid-cell-btn';
         btn.textContent = `${h12}:00${periodSuffix}`;
         if (APP_STATE.pickedScheduleHours.has(key)) btn.classList.add('is-picked');
-        btn.addEventListener('mousedown', ev => {
-            if (ev.button !== 0) return;
+        btn.addEventListener('click', ev => {
+            ev.preventDefault();
             const mode = APP_STATE.pickedScheduleHours.has(key) ? 'remove' : 'add';
-            APP_STATE.dragSelect = { active: true, targetKind: 'schedHour', mode };
             togglePickedItem(APP_STATE.pickedScheduleHours, key, mode);
         });
         btn.addEventListener('mouseenter', () => {
@@ -939,9 +982,6 @@ function renderScheduleSelectors() {
                 hour24: toHour24(h12, activePeriod)
             };
             updateClockHandsVisual(document.getElementById('scheduleLargeClockBox'));
-            if (APP_STATE.dragSelect.active && APP_STATE.dragSelect.targetKind === 'schedHour') {
-                togglePickedItem(APP_STATE.pickedScheduleHours, key, APP_STATE.dragSelect.mode);
-            }
         });
         btn.addEventListener('mouseleave', () => {
             APP_STATE.hoverScheduleHour = null;
@@ -952,14 +992,18 @@ function renderScheduleSelectors() {
 
     syncHoursClockAndPeriodLayout(hourWrap);
     syncTestButtonVisibility();
+    if (typeof updateScheduleTestButtonVisibility === 'function') updateScheduleTestButtonVisibility();
 }
 
 async function createSchedulesFromSelection() {
     ensureScheduleBatchControls();
-    const campaignId = document.getElementById('scheduleCampaignSelect').value;
+    ensureScheduleNameInput();
+    const selEl = document.getElementById('scheduleCampaignSelect');
+    const campaignId = String(selEl?.value || '').trim();
+    const scheduleName = String(document.getElementById('scheduleNameInput')?.value || '').trim();
     const catArray = Array.from(APP_STATE.pickedScheduleCategories);
     const categoryIds = JSON.stringify(catArray);
-    const editId = String(document.getElementById('scheduleIdInput').value || '').trim();
+    const editId = String(document.getElementById('scheduleIdInput')?.value || '').trim();
     const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
     const batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
     const autoNextDay = Boolean(document.getElementById('scheduleAutoNextDayInput')?.checked ?? true);
@@ -969,7 +1013,7 @@ async function createSchedulesFromSelection() {
         return;
     }
 
-    const camp = (APP_STATE.records.campaigns || []).find(c => c._id === campaignId);
+    const camp = (APP_STATE.records.campaigns || []).find(c => String(c._id) === campaignId);
     const activeCount = countActiveContactsForCategories(catArray);
     if (!String(camp?.title || '').trim() || !String(camp?.htmlContent || '').trim()) {
         notifyStatus('Aviso: campaña sin asunto o sin contenido HTML');
@@ -978,35 +1022,35 @@ async function createSchedulesFromSelection() {
     }
 
     const monday = getWeekMonday(APP_STATE.weekOffset || 0);
-    const batchItems = [];
-    const hour24List = Array.from(APP_STATE.pickedScheduleHours).map(entry => {
-        const [per, hStr] = String(entry).split(':');
-        return toHour24(Number(hStr), per);
-    });
+    const dayCode = Array.from(APP_STATE.pickedScheduleDays)[0];
+    const hourEntry = Array.from(APP_STATE.pickedScheduleHours)[0];
+    const parsedHour = parseScheduleHourKey(hourEntry);
+    if (!parsedHour) {
+        notifyStatus('Selecciona campaña, día y hora');
+        return;
+    }
+    const hourVal = parsedHour.hour24;
+    const offsetFromMonday = dayCode === 0 ? 6 : dayCode - 1;
+    const dt = new Date(
+        monday.getFullYear(),
+        monday.getMonth(),
+        monday.getDate() + offsetFromMonday,
+        hourVal,
+        0,
+        0,
+        0
+    );
 
-    APP_STATE.pickedScheduleDays.forEach(dayCode => {
-        const offsetFromMonday = dayCode === 0 ? 6 : dayCode - 1;
-        hour24List.forEach(hourVal => {
-            const dt = new Date(
-                monday.getFullYear(),
-                monday.getMonth(),
-                monday.getDate() + offsetFromMonday,
-                hourVal,
-                0,
-                0,
-                0
-            );
-            batchItems.push({
-                campaignId,
-                categoryIds,
-                batchLimit,
-                autoNextDay,
-                scheduledAt: dt.toISOString(),
-                status: 'pending',
-                sentLogs: '[]'
-            });
-        });
-    });
+    const scheduleData = {
+        campaignId,
+        name: scheduleName,
+        categoryIds,
+        batchLimit,
+        autoNextDay,
+        scheduledAt: dt.toISOString(),
+        status: 'pending',
+        sentLogs: '[]'
+    };
 
     if (editId) {
         const existing = (APP_STATE.records.schedules || []).find(s => String(s._id) === editId);
@@ -1017,20 +1061,13 @@ async function createSchedulesFromSelection() {
         await syncRecord('schedules', 'save', {
             ...(existing || {}),
             _id: editId,
-            ...batchItems[0],
+            ...scheduleData,
+            name: scheduleName || String(existing?.name || '').trim(),
             status: nextStatus,
             sentLogs: preservedLogs
         });
-
-        if (batchItems.length > 1) {
-            const extraItems = batchItems.slice(1).map(item => ({
-                ...item,
-                sentLogs: '[]'
-            }));
-            await syncRecord('schedules', 'bulkInsert', { items: extraItems });
-        }
     } else {
-        await syncRecord('schedules', 'bulkInsert', { items: batchItems });
+        await syncRecord('schedules', 'save', scheduleData);
     }
 
     resetFormValues('schedules');
@@ -1192,18 +1229,159 @@ function renderAllSchedulesList() {
     const badge = document.getElementById('allSchedulesCountBadge');
     if (!container) return;
 
-    const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
-        getScheduleCreationTime(b) - getScheduleCreationTime(a)
+    const activeSchedules = (APP_STATE.records.schedules || []).map(sch => ({
+        ...sch,
+        __isDeleted: false,
+        __wasSent: String(sch.status || '').toLowerCase() === 'sent'
+    }));
+    const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : Array.isArray(APP_STATE.deletedSchedules)
+            ? APP_STATE.deletedSchedules
+            : [];
+    const deletedSchedules = rawDeleted.map(sch => {
+        let parsedLogs = [];
+        try {
+            parsedLogs = typeof sch.sentLogs === 'string'
+                ? JSON.parse(sch.sentLogs || '[]')
+                : (Array.isArray(sch.sentLogs) ? sch.sentLogs : []);
+        } catch (e) {
+            parsedLogs = [];
+        }
+        const hasSentEntry = Array.isArray(parsedLogs) && parsedLogs.some(l => {
+            const st = String((l && l.status) || '').toLowerCase();
+            return !st || st === 'sent' || st === 'delivered';
+        });
+        const wasSent = String(sch.status || '').toLowerCase() === 'sent' || hasSentEntry;
+        return {
+            ...sch,
+            _id: sch._id || sch.originalScheduleId || `deleted-${sch.deletedAt || ''}`,
+            status: 'eliminado',
+            __isDeleted: true,
+            __wasSent: wasSent
+        };
+    });
+
+    const activeFilters = new Set(
+        Array.isArray(APP_STATE.scheduleStatusFilters) && APP_STATE.scheduleStatusFilters.length
+            ? APP_STATE.scheduleStatusFilters.map(s => String(s).toLowerCase())
+            : ['all']
     );
+    const showAll = activeFilters.has('all');
+    const companyFilter = String(APP_STATE.scheduleCompanyFilter || 'all').toLowerCase();
+    const testFilter = String(APP_STATE.scheduleTestFilter || 'all').toLowerCase();
+    const q = String(APP_STATE.scheduleSearchQuery || '').trim().toLowerCase();
+    const campById = new Map((APP_STATE.records.campaigns || []).map(c => [String(c._id || ''), c]));
+
+    const pool = [];
+    if (showAll || activeFilters.has('active')) {
+        activeSchedules.forEach(s => {
+            if (!s.__wasSent) pool.push(s);
+        });
+    }
+    if (showAll || activeFilters.has('sent')) {
+        activeSchedules.forEach(s => {
+            if (s.__wasSent) pool.push(s);
+        });
+    }
+    if (showAll || activeFilters.has('deleted')) {
+        deletedSchedules.forEach(d => pool.push(d));
+    }
+
+    const schedules = pool
+        .filter(item => {
+            const camp = campById.get(String(item.campaignId || '')) || null;
+            const comp = String((camp && camp.company) || item.company || 'grupo6').toLowerCase();
+            if (companyFilter !== 'all' && comp !== companyFilter) return false;
+
+            const isTest = Boolean(item.isTestCampaign || item.isTest);
+            if (testFilter === 'test' && !isTest) return false;
+            if (testFilter === 'real' && isTest) return false;
+
+            if (!q) return true;
+            const nameStr = String(item.name || '').toLowerCase();
+            const campTitle = String((camp && camp.title) || '').toLowerCase();
+            const statusStr = String(item.status || '').toLowerCase();
+            return nameStr.includes(q) || campTitle.includes(q) || statusStr.includes(q) || String(item._id || '').toLowerCase().includes(q);
+        })
+        .sort((a, b) => getScheduleCreationTime(b) - getScheduleCreationTime(a));
 
     if (badge) badge.textContent = String(schedules.length);
 
-    const sig = schedules.map(sch => {
-        const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+    let toolbar = document.getElementById('schedulesSingleRowToolbar');
+    if (!toolbar) {
+        toolbar = document.createElement('div');
+        toolbar.id = 'schedulesSingleRowToolbar';
+        toolbar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:0.4rem;margin-bottom:0.7rem;';
+        container.parentNode.insertBefore(toolbar, container);
+    }
+
+    const statusBtns = [
+        { val: 'all', label: 'Todos' },
+        { val: 'active', label: 'Activos' },
+        { val: 'sent', label: 'Enviados' },
+        { val: 'deleted', label: 'Eliminados' }
+    ];
+
+    toolbar.innerHTML = `
+        ${statusBtns.map(o => {
+            const isOn = o.val === 'all' ? showAll : activeFilters.has(o.val);
+            return `<button type="button" class="btn-teal btn-sm" data-st="${o.val}" style="${isOn ? 'outline:2px solid #fff;' : 'opacity:0.75;'}">${o.label}</button>`;
+        }).join('')}
+        <select id="schedulesCompanySel" class="grid-input compact-select" style="width:auto;padding:0.3rem 0.5rem;">
+            <option value="all" ${companyFilter === 'all' ? 'selected' : ''}>Empresa: Todas</option>
+            <option value="grupo6" ${companyFilter === 'grupo6' ? 'selected' : ''}>Grupo 6</option>
+            <option value="solark" ${companyFilter === 'solark' ? 'selected' : ''}>SolarK</option>
+        </select>
+        <select id="schedulesTypeSel" class="grid-input compact-select" style="width:auto;padding:0.3rem 0.5rem;">
+            <option value="all" ${testFilter === 'all' ? 'selected' : ''}>Tipo: Todos</option>
+            <option value="real" ${testFilter === 'real' ? 'selected' : ''}>Reales</option>
+            <option value="test" ${testFilter === 'test' ? 'selected' : ''}>Pruebas</option>
+        </select>
+        <input type="search" id="schedulesSingleSearch" class="grid-input" placeholder="Buscar..." value="${escapeHtmlBasic(q)}" style="flex:1;min-width:160px;padding:0.3rem 0.55rem;" />
+    `;
+
+    toolbar.querySelectorAll('[data-st]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const v = btn.dataset.st;
+            if (v === 'all') {
+                APP_STATE.scheduleStatusFilters = ['all'];
+            } else {
+                const next = new Set(Array.from(activeFilters).filter(x => x !== 'all'));
+                if (next.has(v)) next.delete(v);
+                else next.add(v);
+                APP_STATE.scheduleStatusFilters = next.size ? Array.from(next) : ['all'];
+            }
+            container.dataset.renderedSig = '';
+            renderAllSchedulesList();
+        });
+    });
+
+    toolbar.querySelector('#schedulesCompanySel')?.addEventListener('change', ev => {
+        APP_STATE.scheduleCompanyFilter = ev.target.value;
+        container.dataset.renderedSig = '';
+        renderAllSchedulesList();
+    });
+
+    toolbar.querySelector('#schedulesTypeSel')?.addEventListener('change', ev => {
+        APP_STATE.scheduleTestFilter = ev.target.value;
+        container.dataset.renderedSig = '';
+        renderAllSchedulesList();
+    });
+
+    toolbar.querySelector('#schedulesSingleSearch')?.addEventListener('input', ev => {
+        APP_STATE.scheduleSearchQuery = ev.target.value || '';
+        container.dataset.renderedSig = '';
+        renderAllSchedulesList();
+    });
+
+    const filterSig = `${Array.from(activeFilters).join(',')}|${companyFilter}|${testFilter}|${q}`;
+    const sig = `${filterSig}|` + schedules.map(sch => {
+        const camp = campById.get(String(sch.campaignId || ''));
         const prog = getScheduleAudienceProgress(sch);
         const nextBatch = getScheduleNextBatchEstimate(sch, prog);
         const failedLen = getFailedScheduleEmails(sch).length;
-        return `${sch._id}:${sch._createdDate || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${nextBatch}:${failedLen}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+        return `${sch._id}:${sch.__isDeleted}:${sch.__wasSent}:${sch.name || ''}:${sch._createdDate || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${nextBatch}:${failedLen}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
 
     if (container.dataset.renderedSig === sig && container.children.length === schedules.length) {
@@ -1213,9 +1391,14 @@ function renderAllSchedulesList() {
     container.dataset.renderedSig = sig;
     container.innerHTML = '';
 
+    if (!schedules.length) {
+        container.innerHTML = '<span class="mono-tag">Sin schedules que coincidan con los filtros</span>';
+        return;
+    }
+
     schedules.forEach(sch => {
         const dt = new Date(sch.scheduledAt);
-        const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+        const camp = campById.get(String(sch.campaignId || ''));
         const campColor = (camp && camp.color) || '#34d399';
         const comp = getCompanyMeta(camp && camp.company);
         const catIds = JSON.parse(sch.categoryIds || '[]');
@@ -1228,14 +1411,37 @@ function renderAllSchedulesList() {
         const prog = getScheduleAudienceProgress(sch);
         const nextBatch = getScheduleNextBatchEstimate(sch, prog);
         const isTest = Boolean(sch.isTestCampaign || sch.isTest);
-        const backdropHtml = buildCampaignBackdropHtml(camp && camp.htmlContent, campColor);
+        const isDeleted = Boolean(sch.__isDeleted);
+        const wasSent = Boolean(sch.__wasSent);
+        const statusRaw = String(sch.status || 'pending').toLowerCase();
+        const statusLabel = isDeleted
+            ? (wasSent ? 'enviado' : 'eliminado')
+            : statusRaw === 'pending'
+                ? 'pendiente'
+                : (sch.status || 'pending');
+        const statusColor = isDeleted
+            ? (wasSent ? '#eab308' : '#cbd5e1')
+            : statusRaw === 'sent'
+                ? '#34d399'
+                : statusRaw === 'paused'
+                    ? '#fbbf24'
+                    : '#60a5fa';
+        const accentColor = isDeleted ? statusColor : campColor;
+        const backdropHtml = buildCampaignBackdropHtml(camp && camp.htmlContent, accentColor);
+        const customName = String(sch.name || '').trim();
+        const campTitle = camp ? camp.title : 'Campaña';
 
         const row = document.createElement('div');
         row.className = 'rich-tile';
-        row.style.setProperty('--accent-color', campColor);
+        row.style.setProperty('--accent-color', accentColor);
         row.style.position = 'relative';
         row.style.overflow = 'hidden';
         row.style.cursor = 'pointer';
+        if (isDeleted && wasSent) {
+            row.style.background = 'rgba(234, 179, 8, 0.1)';
+        } else if (isDeleted) {
+            row.style.filter = 'grayscale(100%)';
+        }
 
         if (backdropHtml) {
             row.insertAdjacentHTML('afterbegin', backdropHtml);
@@ -1243,7 +1449,7 @@ function renderAllSchedulesList() {
 
         row.addEventListener('click', ev => {
             if (ev.target.closest('button')) return;
-            APP_STATE.statsSelectedScheduleId = sch._id;
+            APP_STATE.statsSelectedScheduleId = sch.originalScheduleId || sch._id;
             APP_STATE.statsCategoryTab = 'recipients';
             switchSectionView('stats');
             renderStatsSection();
@@ -1259,21 +1465,28 @@ function renderAllSchedulesList() {
 
         const compDot = document.createElement('span');
         compDot.className = 'company-dot';
-        compDot.style.setProperty('--company-color', comp.color);
+        compDot.style.setProperty('--company-color', isDeleted && !wasSent ? '#94a3b8' : comp.color);
 
         const title = document.createElement('div');
         title.className = 'rich-tile-title';
-        title.textContent = `${isTest ? '[PRUEBA] ' : ''}${camp ? camp.title : 'Campaña'}`;
+        title.textContent = `${isTest ? '[PRUEBA] ' : ''}${customName ? `${customName} · ${campTitle}` : campTitle}`;
+
+        const statusBadge = document.createElement('span');
+        statusBadge.className = 'mono-tag';
+        statusBadge.textContent = statusLabel;
+        statusBadge.style.color = statusColor;
+        statusBadge.style.borderColor = statusColor;
 
         top.appendChild(compDot);
         top.appendChild(title);
+        top.appendChild(statusBadge);
 
         const meta = document.createElement('div');
         meta.className = 'rich-tile-meta';
         const dateStr = dt.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
         const timeStr = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const batchTag = batchCfg.batchLimit > 0 ? `lote:${batchCfg.batchLimit}` : 'sin límite';
-        meta.textContent = `${dateStr} · ${timeStr} · ${catNames || 'Todas'} · ${sch.status || 'pending'} · ${batchTag}`;
+        meta.textContent = `${dateStr} · ${timeStr} · ${catNames || 'Todas'} · ${batchTag}`;
 
         const progressWrap = document.createElement('div');
         progressWrap.style.marginTop = '0.45rem';
@@ -1284,7 +1497,7 @@ function renderAllSchedulesList() {
                 <span class="mono-tag">Siguiente lote: ${nextBatch}</span>
             </div>
             <div style="width:100%;height:6px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
-                <div style="width:${prog.pct}%;height:100%;background:${campColor};transition:width 0.25s ease;"></div>
+                <div style="width:${prog.pct}%;height:100%;background:${accentColor};transition:width 0.25s ease;"></div>
             </div>
         `;
 
@@ -1297,74 +1510,76 @@ function renderAllSchedulesList() {
         actions.style.position = 'relative';
         actions.style.zIndex = '1';
 
-        const runBtn = document.createElement('button');
-        runBtn.type = 'button';
-        runBtn.className = 'timeline-mini-icon';
-        runBtn.title = 'Ejecutar lote ahora';
-        runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
-        runBtn.addEventListener('click', ev => {
-            ev.stopPropagation();
-            runScheduleNow(sch);
-        });
+        if (!isDeleted) {
+            const runBtn = document.createElement('button');
+            runBtn.type = 'button';
+            runBtn.className = 'timeline-mini-icon';
+            runBtn.title = 'Ejecutar lote ahora';
+            runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+            runBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                runScheduleNow(sch);
+            });
 
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'timeline-mini-icon';
-        editBtn.title = 'Editar';
-        editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
-        editBtn.addEventListener('click', ev => {
-            ev.stopPropagation();
-            populateFormValues('schedules', sch);
-        });
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'timeline-mini-icon';
+            editBtn.title = 'Editar';
+            editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+            editBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                populateFormValues('schedules', sch);
+            });
 
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'timeline-mini-icon';
-        delBtn.title = 'Eliminar';
-        delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
-        delBtn.addEventListener('click', ev => {
-            ev.stopPropagation();
-            if (APP_STATE.selectedTimelineEventId === sch._id) {
-                APP_STATE.selectedTimelineEventId = null;
-            }
-            deleteRecordClick('schedules', sch._id);
-        });
-
-        const retryBtn = document.createElement('button');
-        retryBtn.type = 'button';
-        retryBtn.className = 'timeline-mini-icon';
-        retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
-        retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
-        retryBtn.addEventListener('click', async ev => {
-            ev.stopPropagation();
-            const emailsToRetry = getFailedScheduleEmails(sch);
-            if (!emailsToRetry.length) {
-                notifyStatus('Sin fallidos registrados');
-                return;
-            }
-            try {
-                await callBackend('api', {
-                    entity: 'schedules',
-                    action: 'retryFailed',
-                    payload: {
-                        scheduleId: sch._id,
-                        emails: emailsToRetry
-                    }
-                });
-                await syncRecord('schedules', 'list');
-                if (typeof fetchWixLogs === 'function') {
-                    await fetchWixLogs(false);
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'timeline-mini-icon';
+            delBtn.title = 'Eliminar';
+            delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+            delBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                if (APP_STATE.selectedTimelineEventId === sch._id) {
+                    APP_STATE.selectedTimelineEventId = null;
                 }
-                notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
-            } catch (err) {
-                notifyStatus('ERROR');
-            }
-        });
+                deleteRecordClick('schedules', sch._id);
+            });
 
-        actions.appendChild(runBtn);
-        actions.appendChild(editBtn);
-        actions.appendChild(delBtn);
-        actions.appendChild(retryBtn);
+            const retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'timeline-mini-icon';
+            retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
+            retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
+            retryBtn.addEventListener('click', async ev => {
+                ev.stopPropagation();
+                const emailsToRetry = getFailedScheduleEmails(sch);
+                if (!emailsToRetry.length) {
+                    notifyStatus('Sin fallidos registrados');
+                    return;
+                }
+                try {
+                    await callBackend('api', {
+                        entity: 'schedules',
+                        action: 'retryFailed',
+                        payload: {
+                            scheduleId: sch._id,
+                            emails: emailsToRetry
+                        }
+                    });
+                    await syncRecord('schedules', 'list');
+                    if (typeof fetchWixLogs === 'function') {
+                        await fetchWixLogs(false);
+                    }
+                    notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
+                } catch (err) {
+                    notifyStatus('ERROR');
+                }
+            });
+
+            actions.appendChild(runBtn);
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
+            actions.appendChild(retryBtn);
+        }
 
         row.appendChild(left);
         row.appendChild(actions);
@@ -1386,7 +1601,7 @@ function renderWeeklyTimeline() {
     const sig = `${weekOffset}|` + schedules.map(sch => {
         const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
         const prog = getScheduleAudienceProgress(sch);
-        return `${sch._id}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+        return `${sch._id}:${sch.name || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
 
     if (container.dataset.renderedSig === sig && container.querySelector('.timeline-week-grid')) {
@@ -1602,6 +1817,8 @@ function renderWeeklyTimeline() {
                 .join(', ');
             const prog = getScheduleAudienceProgress(sch);
             const backdropHtml = buildCampaignBackdropHtml(camp && camp.htmlContent, campColor);
+            const customName = String(sch.name || '').trim();
+            const campTitle = camp ? camp.title : 'Campaña';
 
             const evCard = document.createElement('div');
             evCard.className = 'timeline-event-card';
@@ -1638,7 +1855,7 @@ function renderWeeklyTimeline() {
             titleEl.className = 'timeline-event-title';
             titleEl.style.position = 'relative';
             titleEl.style.zIndex = '1';
-            titleEl.textContent = camp ? camp.title : 'Campaña';
+            titleEl.textContent = customName ? `${customName} · ${campTitle}` : campTitle;
 
             const catsEl = document.createElement('div');
             catsEl.className = 'timeline-event-cats';
@@ -1777,7 +1994,9 @@ function syncTestButtonVisibility() {
 }
 
 async function sendTestAdminButtonClick() {
+    ensureScheduleNameInput();
     const campaignId = document.getElementById('scheduleCampaignSelect')?.value;
+    const scheduleName = String(document.getElementById('scheduleNameInput')?.value || '').trim();
     if (!campaignId) {
         notifyStatus('Selecciona una campaña primero');
         return;
@@ -1822,7 +2041,7 @@ async function sendTestAdminButtonClick() {
         const res = await callBackend('api', {
             entity: 'campaigns',
             action: 'sendTestCampaign',
-            payload: { campaignId, batchLimit }
+            payload: { campaignId, name: scheduleName, batchLimit }
         });
 
         const nowIso = new Date().toISOString();
@@ -1841,6 +2060,7 @@ async function sendTestAdminButtonClick() {
             const testEntry = {
                 _id: `test-${campaignId}-${Date.now()}`,
                 campaignId,
+                name: scheduleName,
                 categoryIds: JSON.stringify(adminCatIds),
                 scheduledAt: nowIso,
                 status: 'sent',

@@ -541,6 +541,15 @@ function ensureContactsTopGridAndQuickCreator() {
         if (catSelect && catSelect.parentElement) {
             catSelect.parentElement.classList.add('contact-cat-group');
         }
+
+        const catWrapper = catSelect?.closest('.custom-select-wrap, .dropdown, .select-wrap') || catSelect?.parentElement;
+        if (catWrapper) {
+            catWrapper.addEventListener('click', () => {
+                const isOpen = Boolean(catWrapper.querySelector('.custom-select-menu.is-open, .custom-select-options.is-open, .dropdown-menu.show, .is-open'));
+                singleForm.classList.toggle('has-open-cat-dropdown', isOpen);
+                if (topSplit) topSplit.classList.toggle('has-open-cat-dropdown', isOpen);
+            });
+        }
     }
 
     if (mapperBox && !document.getElementById('csvQuickCategoryPanel')) {

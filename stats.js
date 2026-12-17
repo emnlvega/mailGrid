@@ -26,6 +26,63 @@ function getEventTimestampMs(ev) {
     return 0;
 }
 
+function sanitizeCampaignHtmlForIframe(rawHtml) {
+    return String(rawHtml || '')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+}
+
+function getAllStatsSchedulesSource(schedules = []) {
+    const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : Array.isArray(APP_STATE.deletedSchedules)
+            ? APP_STATE.deletedSchedules
+            : [];
+    const deletedMapped = rawDeleted.map((d, idx) => ({
+        ...d,
+        _id: d._id || d.originalScheduleId || `deleted_${idx}`,
+        status: d.status || 'deleted'
+    }));
+    const seen = new Set();
+    const combined = [];
+    [...(Array.isArray(schedules) ? schedules : []), ...deletedMapped].forEach(sch => {
+        if (!sch || typeof sch !== 'object') return;
+        const id = String(sch._id || sch.originalScheduleId || '').trim();
+        if (id && seen.has(id)) return;
+        if (id) seen.add(id);
+        combined.push(sch);
+    });
+    return combined;
+}
+
+
+
+function getFilteredStatsScheduleEntries(entries = []) {
+    const stFilter = String(APP_STATE.statsScheduleStatusFilter || 'all').toLowerCase();
+    const compFilter = String(APP_STATE.statsScheduleCompanyFilter || 'all').toLowerCase();
+    const typeFilter = String(APP_STATE.statsScheduleTypeFilter || 'all').toLowerCase();
+    const q = String(APP_STATE.statsScheduleSearchQuery || '').trim().toLowerCase();
+
+    return (Array.isArray(entries) ? entries : []).filter(entry => {
+        const st = String(entry.status || '').toLowerCase();
+        if (stFilter !== 'all') {
+            if (stFilter === 'active' && st === 'sent') return false;
+            if (stFilter !== 'active' && st !== stFilter) return false;
+        }
+
+        const comp = String(entry.company || 'grupo6').toLowerCase();
+        if (compFilter !== 'all' && comp !== compFilter) return false;
+
+        const isTest = Boolean(entry.isTest);
+        if (typeFilter === 'test' && !isTest) return false;
+        if (typeFilter === 'real' && isTest) return false;
+
+        if (!q) return true;
+        const hay = `${entry.scheduleName || ''} ${entry.campaignName || ''} ${entry.title || ''} ${(entry.catNames || []).join(' ')} ${st}`.toLowerCase();
+        return hay.includes(q);
+    });
+}
+
 function parseRawPayloadSafe(raw) {
     if (!raw) return {};
     if (typeof raw === 'object') return raw;
@@ -357,12 +414,10 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
     const companySent = { solark: 0, grupo6: 0 };
     let totalSent = 0;
 
-    const candidateSchedules = schedules.filter(sch => {
-        const logs = parseJsonArraySafe(sch.sentLogs);
-        return Boolean(sch.isTestCampaign || sch.isTest) || String(sch.status || '').toLowerCase() === 'sent' || logs.length > 0 || String(sch.status || '').toLowerCase() === 'pending';
-    });
+    const allSchedules = getAllStatsSchedulesSource(schedules);
+    const candidateSchedules = allSchedules;
 
-    const sentSchedules = schedules.filter(sch => {
+    const sentSchedules = allSchedules.filter(sch => {
         const logs = parseJsonArraySafe(sch.sentLogs);
         return Boolean(sch.isTestCampaign || sch.isTest) || String(sch.status || '').toLowerCase() === 'sent' || logs.length > 0;
     });
@@ -401,7 +456,9 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
 
         const recipientReport = buildScheduleRecipientReport(sch, contacts);
         const isTest = Boolean(sch.isTestCampaign || sch.isTest);
-        const subjectTitle = `${isTest ? '[PRUEBA] ' : ''}${camp.title || logs[0]?.subject || 'Sin asunto'}`;
+        const scheduleName = String(sch.name || '').trim();
+        const campaignName = String(camp.title || logs[0]?.subject || 'Sin asunto').trim();
+        const subjectTitle = `${isTest ? '[PRUEBA] ' : ''}${scheduleName ? `${scheduleName} · ` : ''}${campaignName}`;
 
         const logTimesMs = logs
             .map(l => (l && l.date ? new Date(l.date).getTime() : 0))
@@ -515,10 +572,14 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
 
         return {
             scheduleId: sch._id,
+            scheduleName,
+            campaignName,
+            campaignId: sch.campaignId,
+            isTest,
             title: subjectTitle,
             color: camp.color || '#34d399',
             company: camp.company || 'grupo6',
-            status: sch.status || 'sent',
+            status: sch.status || 'pending',
             scheduledAt: sch.scheduledAt,
             catNames: catNames.length ? catNames : ['All contacts'],
             audienceCount: matchedContacts.length || logs.length,
@@ -715,124 +776,6 @@ function renderCampaignDetailsPanel(current, campaignRecord) {
 
     return `
         <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
-            <div class="panel-bar" style="flex-wrap:wrap;gap:0.65rem;">
-                <div class="stat-row-left" style="gap:0.55rem;">
-                    <span class="badge-gold">DATOS DE LA CAMPAÑA Y ACCIONES</span>
-                    <span class="company-dot" style="--company-color:${compMeta.color};"></span>
-                    <span class="mono-tag">${compMeta.label}</span>
-                </div>
-                <div class="action-row" style="flex-wrap:wrap;">
-                    <button type="button" id="btnStatsDuplicateCampaign" class="btn-teal btn-sm">
-                        <i class="fa-solid fa-copy"></i>
-                        <span>Duplicar</span>
-                    </button>
-                    <button type="button" id="btnStatsSaveAsTemplate" class="btn-teal btn-sm">
-                        <i class="fa-solid fa-layer-group"></i>
-                        <span>Guardar como plantilla</span>
-                    </button>
-                    <button type="button" id="btnStatsCopyAndModifyVisual" class="btn-gold btn-sm">
-                        <i class="fa-solid fa-wand-magic-sparkles"></i>
-                        <span>Crear copia y modificar</span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="stats-breakdown-list" style="margin-bottom:1rem;">
-                <div class="stat-row-item">
-                    <span class="stat-row-name">Asunto / Título</span>
-                    <span class="mono-tag">${escapeHtmlBasic(snap.title)}</span>
-                </div>
-                <div class="stat-row-item">
-                    <span class="stat-row-name">Empresa y color</span>
-                    <span class="mono-tag">${compMeta.label} · ${escapeHtmlBasic(snap.color)}</span>
-                </div>
-                <div class="stat-row-item">
-                    <span class="stat-row-name">Programación y estado</span>
-                    <span class="mono-tag">${escapeHtmlBasic(dtLabel)} · ${escapeHtmlBasic(statusLabel)}</span>
-                </div>
-                <div class="stat-row-item">
-                    <span class="stat-row-name">Categorías y audiencia</span>
-                    <span class="mono-tag">${escapeHtmlBasic(catsLabel)} · ${rep.sentCount}/${rep.total} (${rep.pct}%) · pend:${rep.pendingCount}</span>
-                </div>
-                <div class="stat-row-item">
-                    <span class="stat-row-name">Identificadores</span>
-                    <span class="mono-tag">Campaña: ${escapeHtmlBasic(String(campIdLabel))} · Schedule: ${escapeHtmlBasic(String(schIdLabel))}</span>
-                </div>
-            </div>
-
-            <div class="panel-bar" style="margin-bottom:0.65rem;">
-                <span class="badge-teal">VISTA DE LA CAMPAÑA</span>
-                <span class="mono-tag">${snap.htmlContent.trim() ? 'HTML RENDERIZADO' : 'SIN CONTENIDO HTML'}</span>
-            </div>
-
-            <div style="background:#ffffff;border:1px solid rgba(148,163,184,0.28);border-radius:10px;overflow:hidden;">
-                <iframe
-                    id="statsCampaignVisualIframe"
-                    sandbox=""
-                    style="width:100%;min-height:420px;border:none;display:block;background:#ffffff;"
-                ></iframe>
-            </div>
-        </div>
-    `;
-}
-
-function bindCampaignDetailsPanel(containerEl, current, campaignRecord) {
-    if (!containerEl) return;
-
-    const iframe = containerEl.querySelector('#statsCampaignVisualIframe');
-    if (iframe) {
-        const snap = buildCampaignSnapshotPayload(current, campaignRecord);
-        iframe.srcdoc = snap.htmlContent.trim()
-            ? snap.htmlContent
-            : '<div style="font-family:Arial,sans-serif;color:#64748b;padding:24px;">Esta campaña no tiene contenido HTML.</div>';
-        iframe.addEventListener('load', () => {
-            try {
-                const doc = iframe.contentDocument || iframe.contentWindow?.document;
-                if (doc && doc.body) {
-                    const h = Math.max(320, doc.body.scrollHeight + 24);
-                    iframe.style.height = `${Math.min(900, h)}px`;
-                }
-            } catch (e) {
-                iframe.style.height = '440px';
-            }
-        });
-    }
-
-    containerEl.querySelector('#btnStatsDuplicateCampaign')?.addEventListener('click', () => {
-        duplicateCampaignFromStatsClick(current, campaignRecord);
-    });
-
-    containerEl.querySelector('#btnStatsSaveAsTemplate')?.addEventListener('click', () => {
-        saveCampaignAsTemplateFromStatsClick(current, campaignRecord);
-    });
-
-    containerEl.querySelector('#btnStatsCopyAndModifyVisual')?.addEventListener('click', () => {
-        copyAndModifyInVisualBuilderClick(current, campaignRecord);
-    });
-}
-
-function reorderSchedulesAboveCategoriesInStats(sectionEl) {
-    if (!sectionEl) return;
-    const panels = Array.from(sectionEl.querySelectorAll('.grid-panel'));
-    const schedulesPanel = panels.find(p => /SCHEDULES\s*\(HAZ CLIC PARA INSPECCIONAR\)/i.test(p.textContent || ''));
-    const categoriesPanel = panels.find(p => /CATEGORÍAS DE DATOS/i.test(p.textContent || ''));
-    if (schedulesPanel && categoriesPanel && schedulesPanel.compareDocumentPosition(categoriesPanel) & Node.DOCUMENT_POSITION_FOLLOWING) {
-        categoriesPanel.insertAdjacentElement('beforebegin', schedulesPanel);
-    }
-}
-
-function renderCampaignDetailsPanel(current, campaignRecord) {
-    const snap = buildCampaignSnapshotPayload(current, campaignRecord);
-    const compMeta = getCompanyMeta(snap.company);
-    const dtLabel = current && current.scheduledAt ? new Date(current.scheduledAt).toLocaleString() : 'Sin fecha';
-    const catsLabel = current && Array.isArray(current.catNames) ? current.catNames.join(', ') : 'Sin categorías';
-    const rep = (current && current.recipientReport) || { total: 0, sentCount: 0, pendingCount: 0, pct: 0 };
-    const statusLabel = (current && current.status) || 'pending';
-    const campIdLabel = (campaignRecord && campaignRecord._id) || (current && current.campaignId) || 'No vinculada';
-    const schIdLabel = (current && current.scheduleId) || 'N/A';
-
-    return `
-        <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
             <div class="panel-bar" style="flex-wrap:wrap;gap:0.65rem;margin-bottom:1rem;">
                 <div class="stat-row-left" style="gap:0.55rem;">
                     <span class="badge-gold">DATOS DE LA CAMPAÑA Y ACCIONES</span>
@@ -924,6 +867,16 @@ function bindCampaignDetailsPanel(containerEl, current, campaignRecord) {
     });
 }
 
+function reorderSchedulesAboveCategoriesInStats(sectionEl) {
+    if (!sectionEl) return;
+    const panels = Array.from(sectionEl.querySelectorAll('.grid-panel'));
+    const schedulesPanel = panels.find(p => /SCHEDULES\s*\(HAZ CLIC PARA INSPECCIONAR\)/i.test(p.textContent || ''));
+    const categoriesPanel = panels.find(p => /CATEGORÍAS DE DATOS/i.test(p.textContent || ''));
+    if (schedulesPanel && categoriesPanel && schedulesPanel.compareDocumentPosition(categoriesPanel) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        categoriesPanel.insertAdjacentElement('beforebegin', schedulesPanel);
+    }
+}
+
 function getStatsCategoryButtonConfig() {
     return [
         { key: 'recipients', label: 'Enviados y Pendientes', icon: 'fa-paper-plane' },
@@ -983,7 +936,15 @@ function moveSchedulesAboveCategoriesBlock(rootEl) {
 }
 
 function buildGlobalStatsSummary() {
-    const entries = (typeof getStatsEntries === 'function' ? getStatsEntries() : []) || [];
+    const entries = (typeof getStatsEntries === 'function'
+        ? getStatsEntries()
+        : buildGlobalAndScheduleStats(
+            APP_STATE.records.schedules || [],
+            APP_STATE.records.campaigns || [],
+            APP_STATE.records.categories || [],
+            APP_STATE.records.contacts || [],
+            APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []
+        ).sentEntries) || [];
     const totalSchedules = entries.length;
     let totalRecipients = 0;
     let totalSent = 0;
@@ -1006,16 +967,17 @@ function buildGlobalStatsSummary() {
         totalPending += Number(rep.pendingCount || 0);
 
         const deliv = entry.deliverability || {};
-        totalDelivered += Number(deliv.delivered || 0);
-        totalBounced += Number(deliv.bounced || 0);
+        const metrics = entry.metrics || {};
+        totalDelivered += Number(deliv.delivered ?? metrics.delivered ?? 0);
+        totalBounced += Number(deliv.bounced ?? ((metrics.hardBounces || 0) + (metrics.softBounces || 0) + (metrics.blocked || 0)));
 
         const eng = entry.engagement || {};
-        totalOpens += Number(eng.opens || 0);
-        totalClicks += Number(eng.clicks || 0);
+        totalOpens += Number(eng.opens ?? entry.effectiveOpens ?? metrics.opens ?? 0);
+        totalClicks += Number(eng.clicks ?? metrics.clicks ?? 0);
 
         const unsub = entry.unsubscribes || {};
-        totalUnsubscribes += Number(unsub.unsubscribes || 0);
-        totalSpam += Number(unsub.spam || 0);
+        totalUnsubscribes += Number(unsub.unsubscribes ?? metrics.unsubscribes ?? 0);
+        totalSpam += Number(unsub.spam ?? metrics.spam ?? 0);
 
         const list = Array.isArray(rep.recipients) ? rep.recipients : (Array.isArray(entry.recipients) ? entry.recipients : []);
         list.forEach((item, idx) => {
@@ -1212,77 +1174,6 @@ function mountGlobalStatsCategorySection(sectionEl) {
     });
 
     moveSchedulesAboveCategoriesBlock(sectionEl);
-}
-
-function ensureInspectionShell(section, current) {
-    moveSchedulesAboveCategoriesBlock(section);
-
-    let modal = document.getElementById('mgCampaignInspectionModal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'mgCampaignInspectionModal';
-        modal.style.cssText = 'position:fixed;inset:0;z-index:999;background:rgba(6,11,20,0.92);backdrop-filter:blur(8px);overflow-y:auto;padding:1.5rem;';
-        document.body.appendChild(modal);
-    }
-
-    const dtLabel = current && current.scheduledAt ? new Date(current.scheduledAt).toLocaleString() : 'Sin fecha';
-    const titleText = current ? current.title : 'Campaña';
-    const dotColor = current ? current.color : '#34d399';
-    const catsText = current ? current.catNames.join(', ') : '';
-    const inspectTab = APP_STATE.statsCategoryTab === 'overview' ? 'recipients' : (APP_STATE.statsCategoryTab || 'recipients');
-
-    const schObj = current ? (APP_STATE.records.schedules || []).find(s => String(s._id) === String(current.scheduleId)) : null;
-    const campRecord = getCampaignByIdOrFallback(schObj ? schObj.campaignId : '', titleText);
-
-    modal.innerHTML = `
-        <div style="max-width:1280px;margin:0 auto;background:#0d1526;border:1px solid rgba(148,163,184,0.22);border-radius:16px;padding:1.4rem;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-bottom:1rem;margin-bottom:0.85rem;border-bottom:1px solid rgba(148,163,184,0.16);flex-wrap:wrap;">
-                <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-                    <button type="button" id="btnBackToGlobalStats" title="Volver al dashboard global" style="background:transparent;border:none;color:#ffffff;font-size:2rem;line-height:1;padding:0 0.35rem 0 0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <span class="mono-tag" style="letter-spacing:0.08em;">CATEGORÍAS DE DATOS</span>
-                </div>
-                <span class="mono-tag">${dtLabel} · ${catsText}</span>
-            </div>
-
-            ${renderUniformStatsCategoryButtons(inspectTab, 'data-inspect-tab')}
-
-            <div style="display:flex;align-items:center;gap:0.65rem;margin-bottom:0.85rem;flex-wrap:wrap;">
-                <span class="stat-row-dot" style="background:${dotColor};"></span>
-                <span class="badge-teal" style="font-size:0.95rem;padding:0.45rem 0.85rem;">${titleText}</span>
-            </div>
-
-            <div id="mgInspectionCampaignPanelHost"></div>
-
-            <div id="mgInspectionBody"></div>
-        </div>
-    `;
-
-    const panelHost = modal.querySelector('#mgInspectionCampaignPanelHost');
-    if (panelHost) {
-        panelHost.innerHTML = renderCampaignDetailsPanel(current, campRecord);
-        bindCampaignDetailsPanel(panelHost, current, campRecord);
-    }
-
-    const backBtn = document.getElementById('btnBackToGlobalStats');
-    if (backBtn) {
-        backBtn.addEventListener('click', () => {
-            APP_STATE.statsCategoryTab = 'overview';
-            APP_STATE.statsSelectedScheduleId = null;
-            modal.remove();
-            renderStatsSection();
-        });
-    }
-
-    modal.querySelectorAll('[data-inspect-tab]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            APP_STATE.statsCategoryTab = btn.dataset.inspectTab;
-            renderStatsSection();
-        });
-    });
-
-    return document.getElementById('mgInspectionBody');
 }
 
 async function ensureBlockedCategoryId() {
@@ -1522,6 +1413,38 @@ function bindPaginatedContactListEvents(hostEl, statePrefix, totalItems, pageSiz
     });
 }
 
+function buildCategoryToolbarButtonsHtml(attrName, activeTab) {
+    const tabs = [
+        { key: 'recipients', icon: 'fa-paper-plane', label: 'Enviados y Pendientes' },
+        { key: 'deliverability', icon: 'fa-shield-halved', label: 'Deliverability' },
+        { key: 'engagement', icon: 'fa-envelope-open-text', label: 'Opens &amp; Clicks' },
+        { key: 'unsubscribes', icon: 'fa-user-slash', label: 'Unsubscribes &amp; Spam' }
+    ];
+
+    return tabs.map(tab => {
+        const isActive = activeTab === tab.key;
+        const activeStyle = isActive
+            ? 'background:#ffffff;color:#0a0f16;border-color:transparent;'
+            : 'border-color:transparent;';
+        return `
+            <button type="button" class="btn-gold" ${attrName}="${tab.key}" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;${activeStyle}">
+                <i class="fa-solid ${tab.icon}"></i>
+                <span>${tab.label}</span>
+            </button>
+        `;
+    }).join('');
+}
+
+function syncCategoryToolbarButtonsState(root, attrName, activeTab) {
+    if (!root) return;
+    root.querySelectorAll(`[${attrName}]`).forEach(btn => {
+        const isActive = btn.getAttribute(attrName) === activeTab;
+        btn.style.background = isActive ? '#ffffff' : '';
+        btn.style.color = isActive ? '#0a0f16' : '';
+        btn.style.borderColor = 'transparent';
+    });
+}
+
 function ensureInspectionContainer(section, current) {
     let container = document.getElementById('mgCampaignInspectionView');
     if (!container) {
@@ -1536,13 +1459,14 @@ function ensureInspectionContainer(section, current) {
     }
 
     const dtLabel = current && current.scheduledAt ? new Date(current.scheduledAt).toLocaleString() : 'Sin fecha';
-    const titleText = current ? current.title : 'Campaña';
+    const titleText = current ? (current.campaignName || current.title || 'Campaña') : 'Campaña';
+    const scheduleLabel = current && current.scheduleName ? current.scheduleName : '';
     const dotColor = current ? current.color : '#34d399';
     const catsText = current ? current.catNames.join(', ') : '';
     const catsLabel = catsText || 'Sin categorías';
     const inspectTab = APP_STATE.statsCategoryTab === 'overview' ? 'recipients' : (APP_STATE.statsCategoryTab || 'recipients');
 
-    const schObj = current ? (APP_STATE.records.schedules || []).find(s => String(s._id) === String(current.scheduleId)) : null;
+    const schObj = current ? getAllStatsSchedulesSource(APP_STATE.records.schedules || []).find(s => String(s._id) === String(current.scheduleId)) : null;
     const campRecord = getCampaignByIdOrFallback(schObj ? schObj.campaignId : '', titleText);
     const snap = buildCampaignSnapshotPayload(current, campRecord);
     const compMeta = getCompanyMeta(snap.company);
@@ -1562,7 +1486,7 @@ function ensureInspectionContainer(section, current) {
                 <div style="background:#ffffff;border:1px solid rgba(148,163,184,0.28);border-radius:10px;overflow:hidden;">
                     <iframe
                         id="statsCampaignVisualIframe"
-                        sandbox=""
+                        sandbox="allow-same-origin"
                         style="width:100%;min-height:560px;border:none;display:block;background:#ffffff;"
                     ></iframe>
                 </div>
@@ -1587,27 +1511,13 @@ function ensureInspectionContainer(section, current) {
             </div>
 
             <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0.75rem;margin-bottom:1rem;">
-                <button type="button" class="btn-gold" data-inspect-view="recipients" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                    <i class="fa-solid fa-paper-plane"></i>
-                    <span>Enviados y Pendientes</span>
-                </button>
-                <button type="button" class="btn-gold" data-inspect-view="deliverability" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                    <i class="fa-solid fa-shield-halved"></i>
-                    <span>Deliverability</span>
-                </button>
-                <button type="button" class="btn-gold" data-inspect-view="engagement" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                    <i class="fa-solid fa-envelope-open-text"></i>
-                    <span>Opens &amp; Clicks</span>
-                </button>
-                <button type="button" class="btn-gold" data-inspect-view="unsubscribes" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                    <i class="fa-solid fa-user-slash"></i>
-                    <span>Unsubscribes &amp; Spam</span>
-                </button>
+                ${buildCategoryToolbarButtonsHtml('data-inspect-view', inspectTab)}
             </div>
 
             <div style="display:flex;align-items:center;gap:0.65rem;margin-bottom:0.85rem;flex-wrap:wrap;">
                 <span class="stat-row-dot" style="background:${dotColor};"></span>
-                <span class="badge-teal" style="font-size:0.95rem;padding:0.45rem 0.85rem;">${titleText}</span>
+                <span class="badge-teal" style="font-size:0.95rem;padding:0.45rem 0.85rem;">Campaña: ${escapeHtmlBasic(titleText)}</span>
+                ${scheduleLabel ? `<span class="badge-gold" style="font-size:0.85rem;padding:0.4rem 0.75rem;">Schedule: ${escapeHtmlBasic(scheduleLabel)}</span>` : ''}
             </div>
 
             <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
@@ -1635,9 +1545,14 @@ function ensureInspectionContainer(section, current) {
                     <div style="display:flex;flex-direction:column;gap:1rem;">
                         <div class="stats-breakdown-list">
                             <div class="stat-row-item">
-                                <span class="stat-row-name">Asunto / Título</span>
+                                <span class="stat-row-name">Campaña</span>
                                 <span class="mono-tag">${escapeHtmlBasic(snap.title)}</span>
                             </div>
+                            ${scheduleLabel ? `
+                            <div class="stat-row-item">
+                                <span class="stat-row-name">Schedule</span>
+                                <span class="mono-tag">${escapeHtmlBasic(scheduleLabel)}</span>
+                            </div>` : ''}
                             <div class="stat-row-item">
                                 <span class="stat-row-name">Empresa y color</span>
                                 <span class="mono-tag">${compMeta.label} · ${escapeHtmlBasic(snap.color)}</span>
@@ -1665,7 +1580,7 @@ function ensureInspectionContainer(section, current) {
 
     const iframe = container.querySelector('#statsCampaignVisualIframe');
     if (iframe) {
-        const safeHtml = String(snap.htmlContent || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+        const safeHtml = sanitizeCampaignHtmlForIframe(snap.htmlContent);
         iframe.srcdoc = safeHtml.trim()
             ? safeHtml
             : '<div style="font-family:Arial,sans-serif;color:#64748b;padding:24px;">Esta campaña no tiene contenido HTML.</div>';
@@ -1699,11 +1614,8 @@ function ensureInspectionContainer(section, current) {
         });
     }
 
+    syncCategoryToolbarButtonsState(container, 'data-inspect-view', inspectTab);
     container.querySelectorAll('[data-inspect-view]').forEach(btn => {
-        const isActive = btn.dataset.inspectView === inspectTab;
-        btn.style.background = isActive ? '#ffffff' : '';
-        btn.style.color = isActive ? '#0a0f16' : '';
-        btn.style.borderColor = 'transparent';
         btn.addEventListener('click', () => {
             APP_STATE.statsCategoryTab = btn.dataset.inspectView;
             renderStatsSection();
@@ -1740,21 +1652,24 @@ function renderStatsSection() {
     const categories = APP_STATE.records.categories || [];
     const contacts = APP_STATE.records.contacts || [];
     const campaigns = APP_STATE.records.campaigns || [];
-    const schedules = APP_STATE.records.schedules || [];
+    const schedules = getAllStatsSchedulesSource(APP_STATE.records.schedules || []);
     const rawWebhookEvents = APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || [];
 
     const activeTab = APP_STATE.statsCategoryTab || 'overview';
     const data = buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts, rawWebhookEvents);
     const entries = data.sentEntries;
+    const filteredEntries = getFilteredStatsScheduleEntries(entries);
 
     if (!APP_STATE.statsSelectedScheduleId || !entries.some(e => e.scheduleId === APP_STATE.statsSelectedScheduleId)) {
-        APP_STATE.statsSelectedScheduleId = entries[0] ? entries[0].scheduleId : '';
+        APP_STATE.statsSelectedScheduleId = (filteredEntries[0] || entries[0]) ? (filteredEntries[0] || entries[0]).scheduleId : '';
     }
-    const current = entries.find(e => e.scheduleId === APP_STATE.statsSelectedScheduleId) || entries[0] || null;
+    const current = entries.find(e => e.scheduleId === APP_STATE.statsSelectedScheduleId) || filteredEntries[0] || entries[0] || null;
 
     if (activeTab === 'overview') {
         if (headerPanel) headerPanel.classList.add('hidden-view');
         body.classList.remove('hidden-view');
+        const modal = document.getElementById('mgCampaignInspectionModal');
+        if (modal) modal.remove();
         const inspectView = document.getElementById('mgCampaignInspectionView');
         if (inspectView) inspectView.remove();
 
@@ -1959,11 +1874,23 @@ function renderStatsSection() {
             `;
         }
 
-        const scheduleSig = entries.map(sch => {
+        const hashFn = typeof computeContentHash === 'function'
+            ? computeContentHash
+            : (txt => String((txt || '').length));
+        const backdropFn = typeof buildCampaignBackdropHtml === 'function'
+            ? buildCampaignBackdropHtml
+            : (() => '');
+
+        const stFilterVal = String(APP_STATE.statsScheduleStatusFilter || 'all');
+        const compFilterVal = String(APP_STATE.statsScheduleCompanyFilter || 'all');
+        const typeFilterVal = String(APP_STATE.statsScheduleTypeFilter || 'all');
+        const searchFilterVal = String(APP_STATE.statsScheduleSearchQuery || '');
+
+        const scheduleSig = `${stFilterVal}|${compFilterVal}|${typeFilterVal}|${searchFilterVal}|` + filteredEntries.map(sch => {
             const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
             const schRecord = schedules.find(s => String(s._id) === String(sch.scheduleId));
-            const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.title);
-            return `${sch.scheduleId}:${sch.title}:${sch.color}:${sch.scheduledAt}:${sch.catNames.join(',')}:${rep.sentCount}/${rep.total}:${computeContentHash((campRecord && campRecord.htmlContent) || '')}`;
+            const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.campaignName || sch.title);
+            return `${sch.scheduleId}:${sch.status}:${sch.title}:${sch.color}:${sch.scheduledAt}:${sch.catNames.join(',')}:${rep.sentCount}/${rep.total}:${hashFn((campRecord && campRecord.htmlContent) || '')}`;
         }).join('|');
 
         const existingScheduleGrid = body.querySelector('#mgStatsSchedulesGrid');
@@ -1971,7 +1898,7 @@ function renderStatsSection() {
         const existingGlobalKpisHost = body.querySelector('#mgStatsGlobalKpisHost');
 
         if (existingScheduleGrid && existingScheduleGrid.dataset.renderedSig === scheduleSig && existingGlobalCategoryHost && existingGlobalKpisHost) {
-            body.querySelector('#mgStatsSchedulesCount').textContent = `${entries.length} SCHEDULES`;
+            body.querySelector('#mgStatsSchedulesCount').textContent = `${filteredEntries.length} / ${entries.length} SCHEDULES`;
             existingScheduleGrid.querySelectorAll('[data-pick-schedule]').forEach(card => {
                 const isPicked = current && card.dataset.pickSchedule === current.scheduleId;
                 card.classList.toggle('is-selected', Boolean(isPicked));
@@ -1980,30 +1907,28 @@ function renderStatsSection() {
             });
             existingGlobalCategoryHost.innerHTML = globalCategoryBodyHtml;
             bindPaginatedContactListEvents(body.querySelector('#mgGlobalPaginatedHost'), pagePrefix, paginatedCount, pageSize);
-            body.querySelectorAll('[data-global-cat]').forEach(btn => {
-                const isActive = btn.dataset.globalCat === globalTab;
-                btn.style.background = isActive ? '#ffffff' : '';
-                btn.style.color = isActive ? '#0a0f16' : '';
-                btn.style.borderColor = 'transparent';
-            });
+            syncCategoryToolbarButtonsState(body, 'data-global-cat', globalTab);
             return;
         }
 
-        const scheduleGridHtml = entries.length
-            ? entries.map(sch => {
+        const scheduleGridHtml = filteredEntries.length
+            ? filteredEntries.map(sch => {
                 const isPicked = current && sch.scheduleId === current.scheduleId;
                 const dtStr = sch.scheduledAt ? new Date(sch.scheduledAt).toLocaleString() : 'Sin fecha';
                 const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
                 const schRecord = schedules.find(s => String(s._id) === String(sch.scheduleId));
-                const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.title);
-                const backdropHtml = buildCampaignBackdropHtml(campRecord && campRecord.htmlContent, sch.color);
+                const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.campaignName || sch.title);
+                const backdropHtml = backdropFn(campRecord && campRecord.htmlContent, sch.color);
+                const campLabel = sch.campaignName || (campRecord && campRecord.title) || 'Sin campaña';
+                const stUpper = String(sch.status || 'pending').toUpperCase();
                 return `
                     <div class="rich-tile ${isPicked ? 'is-selected' : ''}" data-pick-schedule="${sch.scheduleId}" style="--accent-color:${sch.color};position:relative;overflow:hidden;">
                         ${backdropHtml}
                         <div class="rich-tile-top" style="position:relative;z-index:1;">
                             <span class="color-dot"></span>
-                            <div class="rich-tile-title">${sch.title}</div>
+                            <div class="rich-tile-title">${escapeHtmlBasic(sch.title)}</div>
                         </div>
+                        <div class="rich-tile-meta" style="position:relative;z-index:1;">Campaña: ${escapeHtmlBasic(campLabel)} · ${stUpper}</div>
                         <div class="rich-tile-meta" style="position:relative;z-index:1;">${dtStr} · ${sch.catNames.join(', ')}</div>
                         <div class="rich-tile-footer" style="position:relative;z-index:1;">
                             <span class="mono-tag">env:${rep.sentCount}/${rep.total} (${rep.pct}%) · pend:${rep.pendingCount}</span>
@@ -2012,14 +1937,15 @@ function renderStatsSection() {
                     </div>
                 `;
             }).join('')
-            : '<span class="mono-tag">No hay schedules registrados aún</span>';
+            : '<span class="mono-tag">No hay schedules que coincidan con el filtro</span>';
 
         body.innerHTML = `
             <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
                 <div class="panel-bar">
                     <span class="badge-gold">SCHEDULES (HAZ CLIC PARA INSPECCIONAR)</span>
-                    <span id="mgStatsSchedulesCount" class="mono-tag">${entries.length} SCHEDULES</span>
+                    <span id="mgStatsSchedulesCount" class="mono-tag">${filteredEntries.length} / ${entries.length} SCHEDULES</span>
                 </div>
+                <div id="statsSchedulesToolbarHost"></div>
                 <div id="mgStatsSchedulesGrid" class="grid-cards" data-rendered-sig="${escapeHtmlBasic(scheduleSig)}">${scheduleGridHtml}</div>
             </div>
 
@@ -2029,22 +1955,7 @@ function renderStatsSection() {
                     <span class="badge-teal">GENERAL</span>
                 </div>
                 <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0.75rem;margin-bottom:1rem;">
-                    <button type="button" class="btn-gold" data-global-cat="recipients" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                        <i class="fa-solid fa-paper-plane"></i>
-                        <span>Enviados y Pendientes</span>
-                    </button>
-                    <button type="button" class="btn-gold" data-global-cat="deliverability" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                        <i class="fa-solid fa-shield-halved"></i>
-                        <span>Deliverability</span>
-                    </button>
-                    <button type="button" class="btn-gold" data-global-cat="engagement" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                        <i class="fa-solid fa-envelope-open-text"></i>
-                        <span>Opens &amp; Clicks</span>
-                    </button>
-                    <button type="button" class="btn-gold" data-global-cat="unsubscribes" style="padding:0.95rem 1.1rem;font-size:0.95rem;font-weight:700;border-radius:10px;border-color:transparent;display:inline-flex;align-items:center;justify-content:center;gap:0.6rem;cursor:pointer;">
-                        <i class="fa-solid fa-user-slash"></i>
-                        <span>Unsubscribes &amp; Spam</span>
-                    </button>
+                    ${buildCategoryToolbarButtonsHtml('data-global-cat', globalTab)}
                 </div>
                 <div id="mgStatsGlobalCategoryHost">${globalCategoryBodyHtml}</div>
             </div>
@@ -2102,6 +2013,8 @@ function renderStatsSection() {
             </div>
         `;
 
+        renderSchedulesToolbar('statsSchedulesToolbarHost');
+
         document.getElementById('mgGlobalPieEngagement').innerHTML = buildSvgPieChart([
             { label: 'Delivered', value: data.globalBuckets.delivered, color: '#38bdf8' },
             { label: 'Opens', value: data.globalOpens, color: '#34d399' },
@@ -2127,11 +2040,8 @@ function renderStatsSection() {
             });
         });
 
+        syncCategoryToolbarButtonsState(body, 'data-global-cat', globalTab);
         body.querySelectorAll('[data-global-cat]').forEach(btn => {
-            const isActive = btn.dataset.globalCat === globalTab;
-            btn.style.background = isActive ? '#ffffff' : '';
-            btn.style.color = isActive ? '#0a0f16' : '';
-            btn.style.borderColor = 'transparent';
             btn.addEventListener('click', () => {
                 APP_STATE.statsGlobalCategoryTab = btn.dataset.globalCat;
                 renderStatsSection();
