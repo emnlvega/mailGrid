@@ -250,13 +250,16 @@ function renderSentCampaignDetailModal(entry) {
     const overlay = document.createElement('div');
     overlay.id = 'sentCampaignDetailModal';
     overlay.className = 'sched-wh-overlay';
+    overlay.style.cssText = 'overflow:hidden;';
 
     const dialog = document.createElement('div');
     dialog.className = 'grid-panel sched-wh-dialog scd-dialog';
     dialog.style.setProperty('--accent-color', visual.accent);
+    dialog.style.cssText += ';display:flex;flex-direction:column;max-height:90vh;overflow:hidden;';
 
     const hero = document.createElement('div');
     hero.className = 'sched-wh-header scd-hero';
+    hero.style.flexShrink = '0';
     if (visual.backdropHtml) {
         hero.insertAdjacentHTML('afterbegin', visual.backdropHtml);
     }
@@ -317,6 +320,7 @@ function renderSentCampaignDetailModal(entry) {
 
     const toolbar = document.createElement('div');
     toolbar.className = 'sched-wh-toolbar scd-toolbar';
+    toolbar.style.flexShrink = '0';
 
     const tabsWrap = document.createElement('div');
     tabsWrap.className = 'scd-tabs-wrap';
@@ -370,6 +374,7 @@ function renderSentCampaignDetailModal(entry) {
 
     const bodyScroll = document.createElement('div');
     bodyScroll.className = 'sched-wh-body scd-body';
+    bodyScroll.style.cssText = 'flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;';
 
     function syncTabStyles() {
         tabButtons.forEach((btn, id) => {
@@ -411,7 +416,7 @@ function renderSentCampaignDetailModal(entry) {
         `).join('');
 
         return `
-            <div class="scd-item ${isOpen ? 'is-open' : ''}" data-scd-row="${escapeHtmlBasic(rowKey)}">
+            <div class="scd-item ${isOpen ? 'is-open' : ''}" data-scd-row="${escapeHtmlBasic(rowKey)}" style="flex-shrink:0;">
                 <button type="button" class="scd-item-trigger" data-scd-toggle-row="${escapeHtmlBasic(rowKey)}">
                     <div class="scd-item-left">
                         <span class="scd-item-title">${titleHtml}</span>
@@ -504,6 +509,7 @@ function renderSentCampaignDetailModal(entry) {
 
                 const card = document.createElement('div');
                 card.className = `scd-group-card ${isGroupOpen ? 'is-open' : ''}`;
+                card.style.flexShrink = '0';
                 card.innerHTML = `
                     <button type="button" class="scd-group-head" data-scd-toggle-group="${escapeHtmlBasic(gKey)}">
                         <div class="scd-group-title-wrap">
@@ -518,7 +524,7 @@ function renderSentCampaignDetailModal(entry) {
                             <span class="sched-wh-chevron"><i class="fa-solid ${isGroupOpen ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></span>
                         </div>
                     </button>
-                    <div class="scd-group-body ${listLayoutClass}" style="display:${isGroupOpen ? (state.layoutMode === 'grid' ? 'grid' : 'flex') : 'none'};">${itemsHtml}</div>
+                    <div class="scd-group-body ${listLayoutClass}" style="display:${isGroupOpen ? (state.layoutMode === 'grid' ? 'grid' : 'flex') : 'none'};max-height:60vh;overflow-y:auto;overscroll-behavior:contain;">${itemsHtml}</div>
                 `;
                 bodyScroll.appendChild(card);
             });
@@ -556,6 +562,7 @@ function renderSentCampaignDetailModal(entry) {
 
                 const card = document.createElement('div');
                 card.className = `scd-group-card ${isGroupOpen ? 'is-open' : ''}`;
+                card.style.flexShrink = '0';
                 card.innerHTML = `
                     <button type="button" class="scd-group-head" data-scd-toggle-group="${escapeHtmlBasic(gKey)}">
                         <div class="scd-group-title-wrap">
@@ -570,7 +577,7 @@ function renderSentCampaignDetailModal(entry) {
                             <span class="sched-wh-chevron"><i class="fa-solid ${isGroupOpen ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></span>
                         </div>
                     </button>
-                    <div class="scd-group-body ${listLayoutClass}" style="display:${isGroupOpen ? (state.layoutMode === 'grid' ? 'grid' : 'flex') : 'none'};">${eventsHtml}</div>
+                    <div class="scd-group-body ${listLayoutClass}" style="display:${isGroupOpen ? (state.layoutMode === 'grid' ? 'grid' : 'flex') : 'none'};max-height:60vh;overflow-y:auto;overscroll-behavior:contain;">${eventsHtml}</div>
                 `;
                 bodyScroll.appendChild(card);
             });
@@ -656,11 +663,22 @@ function renderSentCampaignDetailModal(entry) {
 
 function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
     const text = String(rawMsg || '');
+    const deletedSchedules = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : Array.isArray(APP_STATE.deletedSchedules)
+            ? APP_STATE.deletedSchedules
+            : [];
     const schedules = APP_STATE.records.schedules || [];
     const campaigns = APP_STATE.records.campaigns || [];
     const contacts = APP_STATE.records.contacts || [];
     const whEvents = APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || [];
     const campById = new Map(campaigns.map(c => [String(c._id || ''), c]));
+    const delById = new Map();
+    deletedSchedules.forEach(d => {
+        if (!d) return;
+        if (d.originalScheduleId) delById.set(String(d.originalScheduleId), d);
+        if (d._id) delById.set(String(d._id), d);
+    });
     const schById = new Map(schedules.map(s => [String(s._id || ''), s]));
     const contactByEmail = new Map(contacts.map(c => [String(c.email || '').trim().toLowerCase(), c]));
 
@@ -682,14 +700,17 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
         (emailLower ? emailLower.split('@')[0] : 'Sin nombre')
     ).trim();
 
-    let matchedSch = entry.scheduleId && schById.has(String(entry.scheduleId))
-        ? schById.get(String(entry.scheduleId))
-        : null;
+    const findByEmail = list => list.find(s => {
+        const sent = parseCampaignRecipientLogs(s.sentLogs);
+        return sent.some(l => String((l && l.email) || '').trim().toLowerCase() === emailLower);
+    }) || null;
+
+    let matchedSch = null;
+    if (entry.scheduleId) {
+        matchedSch = delById.get(String(entry.scheduleId)) || schById.get(String(entry.scheduleId)) || null;
+    }
     if (!matchedSch && emailLower) {
-        matchedSch = schedules.find(s => {
-            const sent = parseCampaignRecipientLogs(s.sentLogs);
-            return sent.some(l => String((l && l.email) || '').trim().toLowerCase() === emailLower);
-        }) || null;
+        matchedSch = findByEmail(deletedSchedules) || findByEmail(schedules);
     }
 
     let matchedCamp = matchedSch && matchedSch.campaignId && campById.has(String(matchedSch.campaignId))
@@ -702,10 +723,11 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
         }
     }
 
+    const rawPrefixSch = prefixMatch ? String(prefixMatch[1] || '').trim() : '';
     const scheduleName = String(
-        (prefixMatch && prefixMatch[1]) ||
         (matchedSch && matchedSch.name) ||
-        (matchedSch ? `Schedule ${String(matchedSch._id).slice(0, 8)}` : 'Sin schedule')
+        (rawPrefixSch && rawPrefixSch.toLowerCase() !== 'sin schedule' ? rawPrefixSch : '') ||
+        (matchedSch ? `Schedule ${String(matchedSch.originalScheduleId || matchedSch._id).slice(0, 8)}` : 'Sin schedule')
     ).trim();
     const campaignName = String(
         (prefixMatch && prefixMatch[2]) ||
@@ -1129,6 +1151,25 @@ function renderSentCampaignLogs({
         (campaignsList || []).map(c => String(c._id || '').trim()).filter(Boolean)
     );
     const schedulesList = APP_STATE.records.schedules || [];
+    const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : Array.isArray(APP_STATE.deletedSchedules)
+            ? APP_STATE.deletedSchedules
+            : [];
+    const schNameById = new Map();
+    schedulesList.forEach(s => {
+        if (!s) return;
+        const nm = String(s.name || s.Name || s.scheduleName || '').trim();
+        if (s._id && nm) schNameById.set(String(s._id), nm);
+    });
+    rawDeleted.forEach(d => {
+        if (!d) return;
+        const nm = String(d.name || d.Name || d.scheduleName || '').trim();
+        if (!nm) return;
+        if (d.originalScheduleId) schNameById.set(String(d.originalScheduleId), nm);
+        if (d._id) schNameById.set(String(d._id), nm);
+    });
+
     const categoriesList = APP_STATE.records.categories || [];
     const catById = new Map(categoriesList.map(c => [String(c._id || ''), c]));
     const contactsList = APP_STATE.records.contacts || [];
@@ -1142,7 +1183,8 @@ function renderSentCampaignLogs({
         campaignsList,
         APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []
     ).map(entry => {
-        const sch = schedulesList.find(s => String(s._id || '') === String(entry.scheduleId || ''));
+        const schId = String(entry.scheduleId || '').trim();
+        const sch = schedulesList.find(s => String(s._id || '') === schId);
         const camp = (campaignsList || []).find(c => String(c._id || '') === String(entry.campaignId || ''));
         const rawCats = sch && sch.categoryIds
             ? (typeof sch.categoryIds === 'string' ? JSON.parse(sch.categoryIds || '[]') : sch.categoryIds)
@@ -1159,10 +1201,18 @@ function renderSentCampaignLogs({
                 categoryNames: Array.isArray(r && r.categoryNames) && r.categoryNames.length ? r.categoryNames : catNames
             };
         });
-        const schName = String((sch && sch.name) || entry.scheduleName || '').trim();
         const rawCampaignTitle = String(entry.campaignTitle || (camp && camp.title) || 'Campaña sin título').trim();
-        const baseTitle = rawCampaignTitle.includes(' · ') ? rawCampaignTitle.split(' · ').slice(1).join(' · ') : rawCampaignTitle;
-        const primaryScheduleLabel = schName || (entry.scheduleId ? `Schedule ${String(entry.scheduleId).slice(0, 8)}` : baseTitle);
+        const hasDotTitle = rawCampaignTitle.includes(' · ');
+        const prefixTitle = hasDotTitle ? rawCampaignTitle.split(' · ')[0].trim() : '';
+        const baseTitle = hasDotTitle ? rawCampaignTitle.split(' · ').slice(1).join(' · ').trim() : rawCampaignTitle;
+        const schName = String(
+            (sch && (sch.name || sch.Name || sch.scheduleName)) ||
+            (schId && schNameById.get(schId)) ||
+            entry.scheduleName ||
+            (prefixTitle && !/^Schedule\s+[a-z0-9]+$/i.test(prefixTitle) ? prefixTitle : '') ||
+            ''
+        ).trim();
+        const primaryScheduleLabel = schName || (schId ? `Schedule ${schId.slice(0, 8)}` : baseTitle);
 
         return {
             ...entry,
@@ -1340,18 +1390,24 @@ function buildDerivedSentCampaignLogs(
             : [];
     const sourceSchedules = [
         ...(Array.isArray(schedules) ? schedules : []),
-        ...rawDeleted.map(d => ({ ...d, _id: d._id || d.originalScheduleId || '' }))
+        ...rawDeleted.map(d => ({
+            ...d,
+            _id: d.originalScheduleId || d._id || '',
+            name: d.name || d.Name || d.scheduleName || ''
+        }))
     ];
 
     return sourceSchedules
         .map(sch => {
-            const logs = parseCampaignRecipientLogs(sch.sentLogs);
-            const isTest = Boolean(sch.isTest || sch.isTestCampaign);
-            const statusLower = String(sch.status || '').toLowerCase();
+            const logs = parseCampaignRecipientLogs(sch.sentLogs || sch['Sent Logs']);
+            const isTest = Boolean(sch.isTest || sch.isTestCampaign || sch['Is Test'] || sch['Is Test Campaign']);
+            const statusLower = String(sch.status || sch.Status || '').toLowerCase();
             if (!logs.length && !isTest && statusLower !== 'sent') return null;
 
-            const camp = campById.get(String(sch.campaignId || '')) || null;
-            const catIds = parseJsonArraySafe ? parseJsonArraySafe(sch.categoryIds) : [];
+            const campId = String(sch.campaignId || sch['Campaign ID'] || '');
+            const camp = campById.get(campId) || null;
+            const rawCatField = sch.categoryIds ?? sch['Category IDs'] ?? '[]';
+            const catIds = parseJsonArraySafe ? parseJsonArraySafe(rawCatField) : [];
             const catNames = catIds
                 .map(id => catById.get(String(id))?.name)
                 .filter(Boolean);
@@ -1371,7 +1427,7 @@ function buildDerivedSentCampaignLogs(
             const failedCount = enrichedLogs.filter(l => ['failed', 'error'].includes(String(l.status).toLowerCase())).length;
             const totalAttempted = Math.max(enrichedLogs.length, sentCount + failedCount);
             const sentEmails = new Set(enrichedLogs.map(l => String((l && l.email) || '').trim().toLowerCase()).filter(Boolean));
-            const schName = String(sch.name || '').trim();
+            const schName = String(sch.name || sch.Name || sch.scheduleName || '').trim();
             const rawTitle = (camp && camp.title) || (enrichedLogs[0] && enrichedLogs[0].subject) || 'Campaña sin título';
             const campTitle = schName ? `${schName} · ${rawTitle}` : rawTitle;
 
@@ -1391,17 +1447,19 @@ function buildDerivedSentCampaignLogs(
                     : 'ok';
 
             const lastLogDate = enrichedLogs.length ? enrichedLogs[enrichedLogs.length - 1].date : '';
+            const schId = String(sch._id || sch.originalScheduleId || '');
             return {
-                _id: `sch_${sch._id}`,
-                scheduleId: sch._id,
-                campaignId: sch.campaignId || (camp ? camp._id : ''),
+                _id: `sch_${schId}`,
+                scheduleId: schId,
+                scheduleName: schName,
+                campaignId: campId || (camp ? camp._id : ''),
                 campaignTitle: campTitle,
                 campaignCompany: (camp && camp.company) || 'grupo6',
                 categoryIds: catIds,
                 categoryNames: catNames,
                 isTest,
                 status,
-                sentAt: lastLogDate || sch.scheduledAt || sch._createdDate || '',
+                sentAt: lastLogDate || sch.scheduledAt || sch['Scheduled At'] || sch._createdDate || '',
                 sentCount,
                 failedCount,
                 totalAttempted,

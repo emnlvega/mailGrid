@@ -1660,10 +1660,12 @@ function renderStatsSection() {
     const entries = data.sentEntries;
     const filteredEntries = getFilteredStatsScheduleEntries(entries);
 
-    if (!APP_STATE.statsSelectedScheduleId || !entries.some(e => e.scheduleId === APP_STATE.statsSelectedScheduleId)) {
-        APP_STATE.statsSelectedScheduleId = (filteredEntries[0] || entries[0]) ? (filteredEntries[0] || entries[0]).scheduleId : '';
+    if (APP_STATE.statsSelectedScheduleId && !entries.some(e => e.scheduleId === APP_STATE.statsSelectedScheduleId)) {
+        APP_STATE.statsSelectedScheduleId = null;
     }
-    const current = entries.find(e => e.scheduleId === APP_STATE.statsSelectedScheduleId) || filteredEntries[0] || entries[0] || null;
+    const current = APP_STATE.statsSelectedScheduleId
+        ? (entries.find(e => e.scheduleId === APP_STATE.statsSelectedScheduleId) || null)
+        : null;
 
     if (activeTab === 'overview') {
         if (headerPanel) headerPanel.classList.add('hidden-view');
@@ -1900,8 +1902,8 @@ function renderStatsSection() {
         if (existingScheduleGrid && existingScheduleGrid.dataset.renderedSig === scheduleSig && existingGlobalCategoryHost && existingGlobalKpisHost) {
             body.querySelector('#mgStatsSchedulesCount').textContent = `${filteredEntries.length} / ${entries.length} SCHEDULES`;
             existingScheduleGrid.querySelectorAll('[data-pick-schedule]').forEach(card => {
-                const isPicked = current && card.dataset.pickSchedule === current.scheduleId;
-                card.classList.toggle('is-selected', Boolean(isPicked));
+                const isPicked = Boolean(current && card.dataset.pickSchedule === current.scheduleId);
+                card.classList.toggle('is-selected', isPicked);
                 const statusTag = card.querySelector('[data-pick-status]');
                 if (statusTag) statusTag.textContent = isPicked ? 'SELECCIONADO' : 'VER';
             });
@@ -1913,7 +1915,7 @@ function renderStatsSection() {
 
         const scheduleGridHtml = filteredEntries.length
             ? filteredEntries.map(sch => {
-                const isPicked = current && sch.scheduleId === current.scheduleId;
+                const isPicked = Boolean(current && sch.scheduleId === current.scheduleId);
                 const dtStr = sch.scheduledAt ? new Date(sch.scheduledAt).toLocaleString() : 'Sin fecha';
                 const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
                 const schRecord = schedules.find(s => String(s._id) === String(sch.scheduleId));
@@ -1974,7 +1976,7 @@ function renderStatsSection() {
                     <div class="stat-kpi-value" style="color:#34d399;">${data.globalOpens}</div>
                 </div>
                 <div class="stat-kpi-card" style="border-color:rgba(192,132,252,0.55);background:linear-gradient(135deg,rgba(192,132,252,0.22),rgba(168,85,247,0.06));">
-                    <div class="stat-kpi-label">CLICS (${data.globalClickRate})</div>
+                    <div class="stat-kpi-label">CLICKS (${data.globalClickRate})</div>
                     <div class="stat-kpi-value" style="color:#d8b4fe;">${data.globalBuckets.click}</div>
                 </div>
                 <div class="stat-kpi-card" style="border-color:rgba(251,146,60,0.55);background:linear-gradient(135deg,rgba(251,146,60,0.22),rgba(234,88,12,0.06));">

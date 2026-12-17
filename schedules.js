@@ -94,6 +94,7 @@ async function loadDailyEmailLimitSetting() {
         APP_STATE.authToken ||
         localStorage.getItem('sessionToken') ||
         localStorage.getItem('token') ||
+        localStorage.getItem(APP_CONFIG?.sessionStorageKey || 'mailgrid_session_token') ||
         ''
     ).trim();
 
@@ -102,7 +103,7 @@ async function loadDailyEmailLimitSetting() {
             APP_STATE.dailyEmailLimit = 300;
         }
         const input = document.getElementById('globalDailyLimitInput');
-        if (input) input.value = String(APP_STATE.dailyEmailLimit);
+        if (input && document.activeElement !== input) input.value = String(APP_STATE.dailyEmailLimit);
         const batchInput = document.getElementById('scheduleBatchLimitInput');
         if (batchInput && document.activeElement !== batchInput) {
             batchInput.value = String(APP_STATE.dailyEmailLimit);
@@ -116,7 +117,8 @@ async function loadDailyEmailLimitSetting() {
             action: 'getDailyLimit',
             payload: {}
         });
-        const val = Number(res.dailyLimit ?? 300);
+        const rawVal = res?.dailyLimit ?? res?.limitValue ?? res?.LimitValue ?? res?.item?.limitValue ?? res?.data?.dailyLimit ?? 300;
+        const val = Number(rawVal);
         APP_STATE.dailyEmailLimit = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 300;
     } catch (err) {
         if (APP_STATE.dailyEmailLimit === undefined) {
@@ -124,7 +126,7 @@ async function loadDailyEmailLimitSetting() {
         }
     }
     const input = document.getElementById('globalDailyLimitInput');
-    if (input) input.value = String(APP_STATE.dailyEmailLimit);
+    if (input && document.activeElement !== input) input.value = String(APP_STATE.dailyEmailLimit);
     const batchInput = document.getElementById('scheduleBatchLimitInput');
     if (batchInput && document.activeElement !== batchInput) {
         batchInput.value = String(APP_STATE.dailyEmailLimit);
@@ -153,40 +155,74 @@ async function saveDailyEmailLimitSetting() {
 }
 
 function ensureScheduleBatchControls() {
-    const splitEl = document.querySelector('#section-schedules .schedule-time-split');
-    if (!splitEl || document.getElementById('scheduleBatchControlsRow')) return;
-
     const defaultLimit = String(APP_STATE.dailyEmailLimit ?? 300);
-    const row = document.createElement('div');
-    row.id = 'scheduleBatchControlsRow';
-    row.className = 'compact-field';
-    row.style.display = 'grid';
-    row.style.gridTemplateColumns = 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)';
-    row.style.gap = '0.55rem';
-    row.style.alignItems = 'end';
-    row.innerHTML = `
-        <div>
-            <label for="scheduleBatchLimitInput">Límite por lote (0 = todos)</label>
-            <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="${defaultLimit}" placeholder="Ej. 50 o 300">
-        </div>
-        <div>
-            <label for="globalDailyLimitInput">Tope diario Brevo (0 = sin límite)</label>
-            <div style="display:flex;gap:0.35rem;">
-                <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${defaultLimit}">
-                <button type="button" id="saveGlobalDailyLimitBtn" class="btn-gold btn-sm" title="Guardar límite diario">
-                    <i class="fa-solid fa-floppy-disk"></i>
-                </button>
-            </div>
-        </div>
-        <label style="display:flex;align-items:center;gap:0.45rem;cursor:pointer;padding:0.52rem 0.65rem;border:1px solid rgba(148,163,184,0.22);border-radius:8px;background:rgba(15,23,42,0.55);margin:0;">
-            <input type="checkbox" id="scheduleAutoNextDayInput" checked>
-            <span style="font-size:0.78rem;color:#e2e8f0;">Continuar pendientes al día siguiente</span>
-        </label>
-    `;
-    splitEl.insertAdjacentElement('afterend', row);
+    const panel = document.querySelector('#section-schedules .compact-panel');
 
-    document.getElementById('saveGlobalDailyLimitBtn')?.addEventListener('click', saveDailyEmailLimitSetting);
-    loadDailyEmailLimitSetting();
+    document.getElementById('scheduleRecurringTotalBox')?.remove();
+
+    const dailyBoxHtml = `
+        <div id="scheduleTopDailyLimitBox" style="display:inline-flex;align-items:center;gap:0.3rem;max-width:155px;margin-left:auto;">
+            <span class="mono-tag" style="white-space:nowrap;font-size:0.65rem;">Limite diario</span>
+            <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${defaultLimit}" style="width:64px;padding:0.2rem 0.34rem;font-size:0.74rem;">
+        </div>
+    `;
+
+    if (panel && !document.getElementById('scheduleTopDailyLimitBox')) {
+        const tempWrap = document.createElement('div');
+        tempWrap.innerHTML = dailyBoxHtml.trim();
+        const dailyBox = tempWrap.firstElementChild;
+        const recurringEl = Array.from(panel.querySelectorAll('*')).find(el =>
+            String(el.textContent || '').trim().toUpperCase() === 'RECURRING WEEK'
+        );
+        if (recurringEl) {
+            recurringEl.replaceWith(dailyBox);
+        } else {
+            const headerRow = panel.querySelector('.compact-panel-header, .panel-header, h2, h3');
+            if (headerRow) headerRow.appendChild(dailyBox);
+        }
+
+        const topDailyInput = document.getElementById('globalDailyLimitInput');
+        if (topDailyInput) {
+            topDailyInput.addEventListener('change', saveDailyEmailLimitSetting);
+            topDailyInput.addEventListener('blur', saveDailyEmailLimitSetting);
+        }
+    }
+
+    const sideTarget =
+        document.getElementById('scheduleDayGrid')?.closest('.schedule-days-pane') ||
+        document.getElementById('scheduleCategoryChips')?.closest('div') ||
+        panel;
+
+    if (sideTarget && !document.getElementById('scheduleBatchControlsRow')) {
+        const row = document.createElement('div');
+        row.id = 'scheduleBatchControlsRow';
+        row.className = 'compact-field';
+        row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr);gap:0.5rem;align-items:end;margin:0.55rem 0;';
+        row.innerHTML = `
+            <div>
+                <label for="scheduleBatchLimitInput">Límite por lote</label>
+                <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="${defaultLimit}" placeholder="300">
+            </div>
+        `;
+        const hourWrap = document.getElementById('scheduleHourGrid')?.closest('.hours-ampm-row') || document.getElementById('scheduleHourGrid');
+        if (hourWrap && hourWrap.parentElement === sideTarget) {
+            sideTarget.insertBefore(row, hourWrap);
+        } else {
+            sideTarget.appendChild(row);
+        }
+    }
+
+    if (String(
+        APP_STATE.token ||
+        APP_STATE.sessionToken ||
+        APP_STATE.authToken ||
+        localStorage.getItem('sessionToken') ||
+        localStorage.getItem('token') ||
+        localStorage.getItem(APP_CONFIG?.sessionStorageKey || 'mailgrid_session_token') ||
+        ''
+    ).trim()) {
+        loadDailyEmailLimitSetting();
+    }
 }
 
 function computeCampaignProgressStats(matchedContacts = [], sentLogs = []) {
@@ -752,11 +788,10 @@ function populateFormValues(entity, record) {
             APP_STATE.pickedScheduleHours = new Set([getScheduleHourKey(h12, period)]);
         }
 
+        const dailyDefault = Number(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
         const batchCfg = getScheduleBatchConfig(record);
         const batchInput = document.getElementById('scheduleBatchLimitInput');
-        if (batchInput) batchInput.value = batchCfg.batchLimit > 0 ? String(batchCfg.batchLimit) : '';
-        const autoNextInput = document.getElementById('scheduleAutoNextDayInput');
-        if (autoNextInput) autoNextInput.checked = batchCfg.autoNextDay;
+        if (batchInput) batchInput.value = String(batchCfg.batchLimit > 0 ? batchCfg.batchLimit : dailyDefault);
 
         switchSectionView('schedules');
         renderScheduleCampaignPicker();
@@ -805,6 +840,7 @@ function ensureScheduleNameInput() {
 function resetFormValues(entity) {
     if (entity === 'schedules') {
         ensureScheduleNameInput();
+        ensureScheduleBatchControls();
         const idInput = document.getElementById('scheduleIdInput');
         if (idInput) idInput.value = '';
         const nameInput = document.getElementById('scheduleNameInput');
@@ -814,10 +850,9 @@ function resetFormValues(entity) {
         APP_STATE.pickedScheduleCategories = new Set();
         APP_STATE.pickedScheduleDays = new Set();
         APP_STATE.pickedScheduleHours = new Set();
+        const dailyDefault = String(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
         const batchInput = document.getElementById('scheduleBatchLimitInput');
-        if (batchInput) batchInput.value = '';
-        const autoNextInput = document.getElementById('scheduleAutoNextDayInput');
-        if (autoNextInput) autoNextInput.checked = true;
+        if (batchInput) batchInput.value = dailyDefault;
         renderScheduleCampaignPicker();
         renderScheduleSelectors();
         updateScheduleTestButtonVisibility();
@@ -957,6 +992,15 @@ function renderScheduleSelectors() {
         dayWrap.appendChild(btn);
     });
 
+    const batchRow = document.getElementById('scheduleBatchControlsRow');
+    const daysPane = dayWrap.closest('.schedule-days-pane');
+    if (batchRow && daysPane) {
+        const hourRow = hourWrap.closest('.hours-ampm-row') || hourWrap;
+        if (hourRow.parentElement === daysPane) {
+            daysPane.insertBefore(batchRow, hourRow);
+        }
+    }
+
     relocateScheduleActionsBelowDays(dayWrap);
 
     const displayHours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -1004,9 +1048,11 @@ async function createSchedulesFromSelection() {
     const catArray = Array.from(APP_STATE.pickedScheduleCategories);
     const categoryIds = JSON.stringify(catArray);
     const editId = String(document.getElementById('scheduleIdInput')?.value || '').trim();
+    const dailyLimit = Number(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
+    const cleanDaily = Number.isFinite(dailyLimit) && dailyLimit >= 0 ? Math.floor(dailyLimit) : 300;
     const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
-    const batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
-    const autoNextDay = Boolean(document.getElementById('scheduleAutoNextDayInput')?.checked ?? true);
+    const batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : cleanDaily;
+    const autoNextDay = true;
 
     if (!campaignId || !APP_STATE.pickedScheduleDays.size || !APP_STATE.pickedScheduleHours.size) {
         notifyStatus('Selecciona campaña, día y hora');
@@ -1186,7 +1232,15 @@ async function clearEntireWeekSchedules() {
 
 function getLocalSentTodayCount() {
     const now = new Date();
-    const startOfDayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).toISOString();
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Tijuana',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    });
+    const parts = fmt.format(now).split('-').map(Number);
+    const tijuanaMidnightUtcMs = Date.UTC(parts[0], parts[1] - 1, parts[2], 8, 0, 0, 0);
+    const startOfDayIso = new Date(tijuanaMidnightUtcMs).toISOString();
     let total = 0;
 
     (APP_STATE.records.schedules || []).forEach(sch => {

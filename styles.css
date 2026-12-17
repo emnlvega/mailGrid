@@ -4392,3 +4392,21 @@ select.grid-input optgroup {
   overflow: visible;
   position: relative;
 }
+
+.main-stage {
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 1.25rem 1rem 2.5rem;
+}
+
+.main-stage,
+.view-panel,
+.view-panel > .grid-panel {
+  width: 100%;
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+  box-sizing: border-box;
+}

@@ -281,24 +281,38 @@ function notifyStatus(message) {
 
 async function tryRefreshSessionToken() {
     const savedUser = String(localStorage.getItem('mailgrid_session_user') || '').trim();
-    if (!savedUser || APP_STATE.isRefreshingToken) return null;
-    APP_STATE.isRefreshingToken = true;
-    try {
-        const data = await callBackend('auth', { username: savedUser }, false, false);
-        if (data && data.token) {
-            APP_STATE.sessionToken = data.token;
-            localStorage.setItem(APP_CONFIG.sessionStorageKey, data.token);
-            return data.token;
-        }
-        return null;
-    } catch (err) {
-        return null;
-    } finally {
-        APP_STATE.isRefreshingToken = false;
+    if (!savedUser) return null;
+    if (APP_STATE.refreshTokenPromise) {
+        return APP_STATE.refreshTokenPromise;
     }
+    APP_STATE.isRefreshingToken = true;
+    APP_STATE.refreshTokenPromise = (async () => {
+        try {
+            const data = await callBackend('auth', { username: savedUser }, false, false);
+            if (data && data.token) {
+                APP_STATE.sessionToken = data.token;
+                localStorage.setItem(APP_CONFIG.sessionStorageKey, data.token);
+                return data.token;
+            }
+            return null;
+        } catch (err) {
+            return null;
+        } finally {
+            APP_STATE.isRefreshingToken = false;
+            APP_STATE.refreshTokenPromise = null;
+        }
+    })();
+    return APP_STATE.refreshTokenPromise;
 }
 
 async function callBackend(route, payload, requiresToken = true, allowRetry = true) {
+    if (requiresToken && !APP_STATE.sessionToken) {
+        const storedToken = String(localStorage.getItem(APP_CONFIG.sessionStorageKey) || '').trim();
+        if (storedToken) {
+            APP_STATE.sessionToken = storedToken;
+        }
+    }
+
     const headers = { 'Content-Type': 'application/json' };
     if (requiresToken && APP_STATE.sessionToken) {
         headers['Authorization'] = APP_STATE.sessionToken;
@@ -525,9 +539,11 @@ function collectFormValues(modelName) {
     }
 
     if (modelName === 'schedules') {
+        const dailyLimit = Number(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
+        const cleanDaily = Number.isFinite(dailyLimit) && dailyLimit >= 0 ? Math.floor(dailyLimit) : 300;
         const rawBatch = Number(document.getElementById('scheduleBatchLimitInput')?.value);
-        data.batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : 0;
-        data.autoNextDay = Boolean(document.getElementById('scheduleAutoNextDayInput')?.checked ?? true);
+        data.batchLimit = Number.isFinite(rawBatch) && rawBatch > 0 ? Math.floor(rawBatch) : cleanDaily;
+        data.autoNextDay = true;
     }
 
     return data;
@@ -1097,7 +1113,9 @@ function viewModeClick(entity, mode) {
 }
 
 function buildCampaignBackdropHtml(htmlContent, tintColor) {
-    const safeHtml = String(htmlContent || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    const safeHtml = String(htmlContent || '')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '');
     if (!safeHtml.trim()) return '';
     if (!APP_STATE.campaignBackdropSrcdoc) {
         APP_STATE.campaignBackdropSrcdoc = new Map();
@@ -1113,7 +1131,7 @@ function buildCampaignBackdropHtml(htmlContent, tintColor) {
     const safeColor = tintColor || '#34d399';
     return `
         <div class="mg-card-html-backdrop" aria-hidden="true" style="position:absolute;inset:0;z-index:0;overflow:hidden;border-radius:inherit;pointer-events:none;">
-            <iframe srcdoc="${escapedSrcdoc}" sandbox="" tabindex="-1" loading="eager" style="position:absolute;top:0;left:0;width:600px;height:900px;border:none;transform:scale(0.55);transform-origin:top left;opacity:0.55;pointer-events:none;background:#000000;"></iframe>
+            <iframe srcdoc="${escapedSrcdoc}" sandbox="" tabindex="-1" loading="lazy" style="position:absolute;top:0;left:0;width:600px;height:900px;border:none;transform:scale(0.55);transform-origin:top left;opacity:0.55;pointer-events:none;background:#000000;"></iframe>
             <div style="position:absolute;inset:0;background:linear-gradient(135deg,color-mix(in srgb,${safeColor} 28%,#0a0f16 72%),rgba(10,15,22,0.55));"></div>
         </div>
     `;
