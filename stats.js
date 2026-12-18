@@ -1042,19 +1042,52 @@ function buildGlobalStatsSummary() {
     };
 }
 
+function findContactByEmailCaseInsensitive(email, contacts = APP_STATE.records.contacts || []) {
+    const target = String(email || '').trim().toLowerCase();
+    if (!target) return null;
+    return (Array.isArray(contacts) ? contacts : []).find(
+        c => String((c && c.email) || '').trim().toLowerCase() === target
+    ) || null;
+}
+
+function getContactDisplayName(email, fallbackName = '', contacts = APP_STATE.records.contacts || []) {
+    const match = findContactByEmailCaseInsensitive(email, contacts);
+    const name = String((match && (match.name || match.nombre)) || fallbackName || '').trim();
+    return name || 'Sin nombre';
+}
+
+function renderContactIdentityHtml(email, fallbackName = '', contacts = APP_STATE.records.contacts || []) {
+    const cleanEmail = String(email || '').trim();
+    const displayName = getContactDisplayName(cleanEmail, fallbackName, contacts);
+    return `
+        <span class="stat-row-name" style="font-weight:600;">${escapeHtmlBasic(displayName)}</span>
+        <span class="muted-copy" style="font-size:0.85rem;">${escapeHtmlBasic(cleanEmail)}</span>
+    `;
+}
+
 function renderGlobalStatsCategoryView(tabKey) {
     const summary = buildGlobalStatsSummary();
+    const allContacts = APP_STATE.records.contacts || [];
+    const deriveName = (email, fallbackName) => {
+        const clean = String(fallbackName || '').trim();
+        if (clean) return clean;
+        const local = String(email || '').split('@')[0] || '';
+        return local.replace(/[._-]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase()).trim() || 'Sin nombre';
+    };
 
     const contactRowsHtml = summary.contacts.length
         ? summary.contacts.map(c => {
+            const match = allContacts.find(ct => String((ct && ct.email) || '').trim().toLowerCase() === String(c.email || '').trim().toLowerCase());
+            const displayName = deriveName(c.email, (match && (match.name || match.nombre)) || c.name);
+            if (match && !String(match.name || match.nombre || '').trim()) match.name = displayName;
             const campBadges = c.campaigns.map(cp =>
                 `<span class="mono-tag" style="border-left:3px solid ${cp.color};">${escapeHtmlBasic(cp.title)} (${cp.opens} opens)</span>`
             ).join(' ');
             return `
                 <div class="stat-row-item" style="align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
-                    <div style="min-width:210px;">
-                        <div class="stat-row-name">${escapeHtmlBasic(c.name)}</div>
-                        <div class="mono-tag">${escapeHtmlBasic(c.email)}</div>
+                    <div style="min-width:210px;display:flex;align-items:baseline;gap:0.45rem;flex-wrap:wrap;">
+                        <span class="stat-row-name" style="font-weight:600;">${escapeHtmlBasic(displayName)}</span>
+                        <span class="muted-copy" style="font-size:0.85rem;">${escapeHtmlBasic(c.email)}</span>
                     </div>
                     <div class="action-row" style="flex-wrap:wrap;gap:0.4rem;flex:1;">
                         ${campBadges}
@@ -1192,69 +1225,95 @@ function mountGlobalStatsCategorySection(sectionEl) {
     moveSchedulesAboveCategoriesBlock(sectionEl);
 }
 
-async function ensureBlockedCategoryId() {
-    const cats = APP_STATE.records.categories || [];
-    const found = cats.find(c => {
-        const n = String(c.name || '').trim().toLowerCase();
-        return n === 'bloqueados' || n === 'blocked' || n === 'bajas / bloqueados';
-    });
-    if (found && found._id) return found._id;
 
-    await syncRecord('categories', 'save', {
-        name: 'Bloqueados',
-        color: '#ef4444'
-    });
-    const refreshed = (APP_STATE.records.categories || []).find(
-        c => String(c.name || '').trim().toLowerCase() === 'bloqueados'
+function handleRemoveEmailsFromContacts(emails) {
+    const list = Array.from(new Set((emails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)));
+    if (!list.length) return;
+
+    list.forEach(email => ensureContactRecordForAction(email));
+
+    const before = (APP_STATE.records.contacts || []).length;
+    APP_STATE.records.contacts = (APP_STATE.records.contacts || []).filter(
+        c => !list.includes(String(c.email || '').trim().toLowerCase())
     );
-    return refreshed ? refreshed._id : '';
+    const removed = before - APP_STATE.records.contacts.length;
+
+    if (typeof saveStateToLocalStorage === 'function') saveStateToLocalStorage();
+    if (typeof renderContactsSection === 'function') renderContactsSection();
+    renderStatsSection();
+    if (typeof showToast === 'function') {
+        showToast(`${removed} contacto(s) eliminados`, 'success');
+    }
 }
 
-async function handleRemoveEmailsFromContacts(emails = []) {
-    const targetSet = new Set(emails.map(e => String(e || '').trim().toLowerCase()).filter(Boolean));
-    if (!targetSet.size) {
-        notifyStatus('No hay correos para eliminar');
-        return;
-    }
-    const contacts = APP_STATE.records.contacts || [];
-    const matches = contacts.filter(c => targetSet.has(String(c.email || '').trim().toLowerCase()));
-    if (!matches.length) {
-        notifyStatus('Ninguno está en contactos');
-        return;
-    }
-    for (const c of matches) {
-        await callBackend('api', { entity: 'contacts', action: 'remove', payload: { _id: c._id } });
-    }
-    await syncRecord('contacts', 'list');
-    await syncRecord('categories', 'list');
-    notifyStatus(`${matches.length} contactos eliminados`);
+async function ensureBlockedCategoryId() {
+    const record = getBlockedCategoryRecord();
+    if (record && record._id) return String(record._id).trim();
+    return BLOCKED_CATEGORY_ID;
 }
 
-async function handleMoveEmailsToBlockedCategory(emails = [], statusLabel = 'unsubscribed') {
-    const targetSet = new Set(emails.map(e => String(e || '').trim().toLowerCase()).filter(Boolean));
-    if (!targetSet.size) {
-        notifyStatus('No hay correos para mover');
-        return;
+function ensureContactRecordForAction(email, fallbackName = '') {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+    if (!APP_STATE.records) APP_STATE.records = {};
+    if (!Array.isArray(APP_STATE.records.contacts)) APP_STATE.records.contacts = [];
+
+    let contact = APP_STATE.records.contacts.find(
+        c => String((c && c.email) || '').trim().toLowerCase() === cleanEmail
+    );
+
+    const local = cleanEmail.split('@')[0] || '';
+    const derivedName = local.replace(/[._-]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase()).trim() || 'Sin nombre';
+    const resolvedName = String(fallbackName || '').trim() || derivedName;
+
+    if (!contact) {
+        contact = {
+            _id: `local_contact_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            email: cleanEmail,
+            name: resolvedName,
+            categoryId: '',
+            categories: [],
+            active: true,
+            createdAt: new Date().toISOString()
+        };
+        APP_STATE.records.contacts.push(contact);
+    } else if (!String(contact.name || contact.nombre || '').trim()) {
+        contact.name = resolvedName;
     }
-    const blockedCatId = await ensureBlockedCategoryId();
+
+    return contact;
+}
+
+function handleMoveEmailsToBlockedCategory(emails, reasonTag = 'blocked') {
+    const list = Array.from(new Set((emails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)));
+    if (!list.length) return;
+
+    list.forEach(email => ensureContactRecordForAction(email));
+
     const contacts = APP_STATE.records.contacts || [];
-    const matches = contacts.filter(c => targetSet.has(String(c.email || '').trim().toLowerCase()));
-    if (!matches.length) {
-        notifyStatus('Ninguno está en contactos');
-        return;
+    const categories = APP_STATE.records.categories || [];
+    const blockedCat = categories.find(c => /bloquead|block|baja|unsub|bounce/i.test(String(c.name || '')));
+    const blockedId = blockedCat ? blockedCat._id : '';
+
+    let touched = 0;
+    contacts.forEach(c => {
+        const em = String(c.email || '').trim().toLowerCase();
+        if (!list.includes(em)) return;
+        c.active = false;
+        c.blockedReason = reasonTag;
+        if (blockedId) {
+            c.categoryId = blockedId;
+            c.categories = [blockedId];
+        }
+        touched++;
+    });
+
+    if (typeof saveStateToLocalStorage === 'function') saveStateToLocalStorage();
+    if (typeof renderContactsSection === 'function') renderContactsSection();
+    renderStatsSection();
+    if (typeof showToast === 'function') {
+        showToast(`${touched} contacto(s) movidos a Bloqueados y desactivados`, 'success');
     }
-    for (const c of matches) {
-        await syncRecord('contacts', 'save', {
-            ...c,
-            _id: c._id,
-            categoryId: blockedCatId || c.categoryId || '',
-            active: false,
-            status: statusLabel
-        });
-    }
-    await syncRecord('contacts', 'list');
-    await syncRecord('categories', 'list');
-    notifyStatus(`${matches.length} movidos a Bloqueados (desactivados)`);
 }
 
 async function handleAddEmailsToCategory(emails = [], targetCatId = '') {
@@ -1671,6 +1730,22 @@ function renderStatsSection() {
     const schedules = getAllStatsSchedulesSource(APP_STATE.records.schedules || []);
     const rawWebhookEvents = APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || [];
 
+    const resolveContactName = (email, fallbackName = '') => {
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        const match = contacts.find(c => String((c && c.email) || '').trim().toLowerCase() === cleanEmail);
+        const existing = String((match && (match.name || match.nombre)) || fallbackName || '').trim();
+        if (existing) return existing;
+        const local = cleanEmail.split('@')[0] || '';
+        const derived = local.replace(/[._-]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase()).trim() || 'Sin nombre';
+        if (match) match.name = derived;
+        return derived;
+    };
+
+    const renderIdentity = (email, fallbackName = '') => {
+        const name = resolveContactName(email, fallbackName);
+        return `<span class="stat-row-name" style="font-weight:600;">${escapeHtmlBasic(name)}</span><span class="muted-copy" style="font-size:0.85rem;">${escapeHtmlBasic(email)}</span>`;
+    };
+
     const activeTab = APP_STATE.statsCategoryTab || 'overview';
     const data = buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts, rawWebhookEvents);
     const entries = data.sentEntries;
@@ -1737,7 +1812,7 @@ function renderStatsSection() {
                         <div class="stat-row-left" style="flex-wrap:wrap;gap:0.55rem;">
                             <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
                             <span class="stat-row-dot" style="background:#38bdf8;"></span>
-                            <span class="stat-row-name" style="font-weight:600;">${c.email}</span>
+                            ${renderIdentity(c.email)}
                             <span class="mono-tag">${c.campaigns.join(', ')}</span>
                         </div>
                         <span class="badge-teal">Entrega: ${c.status}</span>
@@ -1788,7 +1863,7 @@ function renderStatsSection() {
                         <div class="stat-row-left" style="flex-wrap:wrap;gap:0.55rem;">
                             <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
                             <span class="stat-row-dot" style="background:#34d399;"></span>
-                            <span class="stat-row-name" style="font-weight:600;">${c.email}</span>
+                            ${renderIdentity(c.email)}
                             <span class="mono-tag">${c.campaigns.join(', ')}</span>
                         </div>
                         <span class="badge-teal">Opens: ${c.opens} · Clicks: ${c.clicks}</span>
@@ -1826,7 +1901,7 @@ function renderStatsSection() {
                         <div class="stat-row-left" style="flex-wrap:wrap;gap:0.55rem;">
                             <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
                             <span class="stat-row-dot" style="background:#f43f5e;"></span>
-                            <span class="stat-row-name" style="font-weight:600;">${c.email}</span>
+                            ${renderIdentity(c.email)}
                             <span class="mono-tag">${c.items.join(', ')}</span>
                         </div>
                         <span class="badge-gold">${c.items.length} registro(s)</span>
@@ -1848,16 +1923,18 @@ function renderStatsSection() {
                 (rep.sentList || []).forEach(u => {
                     const em = String(u.email || '').trim().toLowerCase();
                     if (!em) return;
-                    if (!recMap.has(em)) recMap.set(em, { email: em, sent: 0, pending: 0, campaigns: [] });
+                    if (!recMap.has(em)) recMap.set(em, { email: em, name: u.name || '', sent: 0, pending: 0, campaigns: [] });
                     const item = recMap.get(em);
+                    if (u.name) item.name = u.name;
                     item.sent++;
                     item.campaigns.push(`${e.title} (Enviado)`);
                 });
                 (rep.pendingList || []).forEach(u => {
                     const em = String(u.email || '').trim().toLowerCase();
                     if (!em) return;
-                    if (!recMap.has(em)) recMap.set(em, { email: em, sent: 0, pending: 0, campaigns: [] });
+                    if (!recMap.has(em)) recMap.set(em, { email: em, name: u.name || '', sent: 0, pending: 0, campaigns: [] });
                     const item = recMap.get(em);
+                    if (u.name) item.name = u.name;
                     item.pending++;
                     item.campaigns.push(`${e.title} (Pendiente)`);
                 });
@@ -1874,7 +1951,7 @@ function renderStatsSection() {
                         <div class="stat-row-left" style="flex-wrap:wrap;gap:0.55rem;">
                             <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
                             <span class="stat-row-dot" style="background:#34d399;"></span>
-                            <span class="stat-row-name" style="font-weight:600;">${c.email}</span>
+                            ${renderIdentity(c.email, c.name)}
                             <span class="mono-tag">${c.campaigns.join(', ')}</span>
                         </div>
                         <span class="badge-teal">Enviados: ${c.sent} · Pendientes: ${c.pending}</span>
@@ -2088,10 +2165,9 @@ function renderStatsSection() {
         const sentRowsHtml = rep.sentList.length
             ? rep.sentList.map(item => `
                 <div class="stat-row-item">
-                    <div class="stat-row-left">
+                    <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#34d399;"></span>
-                        <span class="stat-row-name">${item.email}</span>
-                        ${item.name ? `<span class="mono-tag">${item.name}</span>` : ''}
+                        ${renderIdentity(item.email, item.name)}
                     </div>
                     <span class="mono-tag">${item.date || item.status}</span>
                 </div>
@@ -2101,10 +2177,9 @@ function renderStatsSection() {
         const pendingRowsHtml = rep.pendingList.length
             ? rep.pendingList.map(item => `
                 <div class="stat-row-item">
-                    <div class="stat-row-left">
+                    <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#f59e0b;"></span>
-                        <span class="stat-row-name">${item.email}</span>
-                        ${item.name ? `<span class="mono-tag">${item.name}</span>` : ''}
+                        ${renderIdentity(item.email, item.name)}
                     </div>
                     <span class="mono-tag">${item.status === 'failed' ? 'Fallido · pendiente' : 'Pendiente'}</span>
                 </div>
@@ -2152,9 +2227,9 @@ function renderStatsSection() {
         const deliveredWhoHtml = current.deliveredUsers && current.deliveredUsers.length
             ? current.deliveredUsers.map(u => `
                 <div class="stat-row-item">
-                    <div class="stat-row-left">
+                    <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#38bdf8;"></span>
-                        <span class="stat-row-name">${u.email}</span>
+                        ${renderIdentity(u.email, u.name)}
                     </div>
                     <span class="mono-tag">${u.last || 'Entregado'}</span>
                 </div>
@@ -2176,9 +2251,9 @@ function renderStatsSection() {
                 const badgeTxt = getContactDeliveryBadge(u.email, contacts);
                 return `
                     <div class="stat-row-item">
-                        <div class="stat-row-left">
+                        <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                             <span class="stat-row-dot" style="background:${dotColor};"></span>
-                            <span class="stat-row-name">${u.email}</span>
+                            ${renderIdentity(u.email, u.name)}
                             <span class="mono-tag">${u.type} · ${u.reason}${badgeTxt ? ` · ${badgeTxt}` : ''}</span>
                         </div>
                         <span class="mono-tag">${u.last}</span>
@@ -2270,9 +2345,9 @@ function renderStatsSection() {
         const openersHtml = current.openUsers.length
             ? current.openUsers.map(u => `
                 <div class="stat-row-item">
-                    <div class="stat-row-left">
+                    <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#34d399;"></span>
-                        <span class="stat-row-name">${u.email}</span>
+                        ${renderIdentity(u.email, u.name)}
                     </div>
                     <span class="mono-tag">${u.last}</span>
                 </div>
@@ -2284,9 +2359,9 @@ function renderStatsSection() {
                 const linksTxt = Array.from(u.links).join(', ');
                 return `
                     <div class="stat-row-item">
-                        <div class="stat-row-left">
+                        <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                             <span class="stat-row-dot" style="background:#a855f7;"></span>
-                            <span class="stat-row-name">${u.email}</span>
+                            ${renderIdentity(u.email, u.name)}
                             ${linksTxt ? `<span class="mono-tag">${linksTxt}</span>` : ''}
                         </div>
                         <span class="mono-tag">${u.last}</span>
@@ -2349,9 +2424,9 @@ function renderStatsSection() {
         const whoHtml = current.issueUsers.length
             ? current.issueUsers.map(u => `
                 <div class="stat-row-item">
-                    <div class="stat-row-left">
+                    <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#f43f5e;"></span>
-                        <span class="stat-row-name">${u.email}</span>
+                        ${renderIdentity(u.email, u.name)}
                         <span class="mono-tag">${u.type} · ${u.reason}</span>
                     </div>
                     <span class="mono-tag">${u.last}</span>

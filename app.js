@@ -446,10 +446,87 @@ function getContactCategoryIds(contact) {
     return ids;
 }
 
+function isBlockedCategory(category) {
+    if (!category) return false;
+    const name = String(category.name || '').trim().toLowerCase();
+    return name === 'bloqueados' || name === 'bloqueado' || name === 'blocked';
+}
+
+const BLOCKED_CATEGORY_ID = '7938425d-b392-46d5-939c-02bdb475671a';
+
+function getBlockedCategoryRecord() {
+    const categories = APP_STATE.records.categories || [];
+    return categories.find(
+        cat => String(cat._id || '').trim() === BLOCKED_CATEGORY_ID || isBlockedCategory(cat)
+    ) || null;
+}
+
+function getBlockedCategoryTargetId() {
+    const record = getBlockedCategoryRecord();
+    return record && record._id ? String(record._id).trim() : BLOCKED_CATEGORY_ID;
+}
+
+async function moveContactsToBlockedCategory(contactsList, status = 'unsubscribed') {
+    const items = Array.isArray(contactsList) ? contactsList : [contactsList];
+    const validItems = items.filter(Boolean);
+    if (!validItems.length) return;
+
+    const blockedId = getBlockedCategoryTargetId();
+    for (const contact of validItems) {
+        const currentIds = Array.from(getContactCategoryIds(contact)).filter(
+            id => String(id).trim() !== BLOCKED_CATEGORY_ID
+        );
+        const nextCategoryIds = Array.from(new Set([...currentIds, blockedId]));
+        await syncRecord('contacts', 'save', {
+            ...contact,
+            _id: contact._id,
+            categoryId: blockedId,
+            category_id: blockedId,
+            categoryIds: nextCategoryIds,
+            active: false,
+            status
+        });
+    }
+}
+
+function moveToBlockedButtonClick(contactOrId, status = 'unsubscribed') {
+    const target = typeof contactOrId === 'object' && contactOrId !== null
+        ? contactOrId
+        : (APP_STATE.records.contacts || []).find(c => String(c._id) === String(contactOrId));
+    if (!target) return Promise.resolve();
+    return moveContactsToBlockedCategory([target], status);
+}
+
+function getBlockedCategoryIds() {
+    const ids = new Set([BLOCKED_CATEGORY_ID]);
+    (APP_STATE.records.categories || []).forEach(cat => {
+        if (isBlockedCategory(cat)) {
+            if (cat._id) ids.add(String(cat._id).trim());
+            if (cat.name) ids.add(String(cat.name).trim().toLowerCase());
+        }
+    });
+    return ids;
+}
+
+function getVisibleCategories() {
+    return (APP_STATE.records.categories || []).filter(cat => !isBlockedCategory(cat));
+}
+
+function isContactInBlockedCategory(contact) {
+    const blockedIds = getBlockedCategoryIds();
+    if (!blockedIds.size) return false;
+    const ids = getContactCategoryIds(contact);
+    for (const id of ids) {
+        if (blockedIds.has(String(id).trim().toLowerCase())) return true;
+    }
+    return false;
+}
+
 function resolveCategoryForContact(contact) {
     const categories = APP_STATE.records.categories || [];
     const rawIds = getContactCategoryIds(contact);
     for (const cat of categories) {
+        if (isBlockedCategory(cat)) continue;
         if (rawIds.has(String(cat._id)) || (cat.name && rawIds.has(String(cat.name).trim()))) {
             return cat;
         }
@@ -615,6 +692,7 @@ function updateSelectionCounters() {
 }
 
 function applySelectionState(entity, id, forceMode = null) {
+    if (entity === 'categories' && String(id || '').trim() === BLOCKED_CATEGORY_ID) return;
     const set = APP_STATE.selectedIds[entity];
     if (!id) return;
     const mode = forceMode || (set.has(id) ? 'remove' : 'add');
@@ -670,23 +748,29 @@ function buildTileContent(modelName, item) {
         };
     }
     const cat = resolveCategoryForContact(item);
-    const st = String(item.status || (item.active === false ? 'unsubscribed' : 'active')).toLowerCase();
+    const isBlocked = isContactInBlockedCategory(item);
     const isPaused = item.active === false;
+    const rawStatus = String(item.status || (isPaused ? 'paused' : 'active')).toLowerCase();
+    const st = isBlocked ? 'blocked' : (isPaused ? 'paused' : rawStatus);
+    const badge = isBlocked ? 'blocked' : (isPaused ? 'paused' : st);
     const statusColors = {
         active: '#34d399',
+        paused: '#94a3b8',
+        blocked: '#ff1e1e',
         bounced: '#f59e0b',
         unsubscribed: '#ef4444',
         invalid: '#f43f5e',
         spam: '#a855f7'
     };
     return {
-        accent: (cat && cat.color) || '#5aa9d6',
+        accent: isBlocked ? '#ff1e1e' : ((cat && cat.color) || '#5aa9d6'),
         title: item.email || '',
-        meta: `${item.name || 'Sin nombre'} | ${cat ? cat.name : 'Sin categoría'}`,
-        badge: isPaused ? `paused · ${st}` : st,
+        meta: `${item.name || 'Sin nombre'} | ${isBlocked ? 'Bloqueados' : (cat ? cat.name : 'Sin categoría')}`,
+        badge,
         status: st,
         statusColor: statusColors[st] || '#5aa9d6',
-        isPaused
+        isPaused,
+        isBlocked
     };
 }
 
@@ -700,6 +784,7 @@ function renderRecordList(modelName) {
     let visibleIds = [];
 
     if (modelName === 'contacts') {
+        ensureBlockedContactsButton();
         const nameInput = document.getElementById(RECORD_MODELS.contacts.formIds.name);
         if (nameInput && !document.getElementById('contactTagsInput')) {
             const tagsGroup = document.createElement('div');
@@ -759,6 +844,8 @@ function renderRecordList(modelName) {
     }
 
     items.forEach(item => {
+        const isLockedBlockedCategory = modelName === 'categories' && (String(item._id || '').trim() === BLOCKED_CATEGORY_ID || isBlockedCategory(item));
+        if (isLockedBlockedCategory) APP_STATE.selectedIds.categories.delete(item._id);
         const infoData = buildTileContent(modelName, item);
         const isSelected = Boolean(APP_STATE.selectedIds[modelName]?.has(item._id));
         const card = document.createElement('div');
@@ -782,8 +869,15 @@ function renderRecordList(modelName) {
             card.title = String(item.notes);
         }
 
-        if (modelName === 'contacts' && item.active === false) {
+        if (modelName === 'contacts' && infoData.isBlocked) {
+            card.classList.add('is-blocked');
+            card.style.borderColor = '#ff1e1e';
+            card.style.background = 'linear-gradient(155deg, rgba(255, 30, 30, 0.24) 0%, rgba(42, 6, 10, 0.96) 100%)';
+            card.style.boxShadow = 'inset 0 0 0 1px rgba(255, 30, 30, 0.65)';
+        } else if (modelName === 'contacts' && item.active === false) {
             card.classList.add('is-paused');
+            card.style.filter = 'grayscale(100%)';
+            card.style.opacity = '0.78';
         }
 
         if (isSelected) {
@@ -793,7 +887,7 @@ function renderRecordList(modelName) {
         const topRow = document.createElement('div');
         topRow.className = 'rich-tile-top';
 
-        if (modelName === 'contacts' || modelName === 'categories') {
+        if ((modelName === 'contacts' || modelName === 'categories') && !isLockedBlockedCategory) {
             const checkBtn = document.createElement('button');
             checkBtn.type = 'button';
             checkBtn.className = 'tile-select-check';
@@ -894,22 +988,44 @@ function renderRecordList(modelName) {
             toggleBtn.innerHTML = isActive ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>';
             toggleBtn.addEventListener('click', async ev => {
                 ev.stopPropagation();
-                await syncRecord('contacts', 'save', { ...item, _id: item._id, active: !isActive });
+                const nextActive = !isActive;
+                await syncRecord('contacts', 'save', {
+                    ...item,
+                    _id: item._id,
+                    active: nextActive,
+                    status: nextActive ? 'active' : 'paused'
+                });
             });
             actions.appendChild(toggleBtn);
 
-            const issueBtn = document.createElement('button');
-            issueBtn.type = 'button';
-            issueBtn.className = 'btn-danger-sm';
-            issueBtn.title = 'Marcar como rebotado / dado de baja';
-            issueBtn.setAttribute('aria-label', 'Marcar como rebotado o dado de baja');
-            issueBtn.innerHTML = '<i class="fa-solid fa-ban"></i>';
-            issueBtn.addEventListener('click', async ev => {
-                ev.stopPropagation();
-                const nextStatus = item.status === 'bounced' ? 'unsubscribed' : 'bounced';
-                await syncRecord('contacts', 'save', { ...item, _id: item._id, active: false, status: nextStatus });
-            });
-            actions.appendChild(issueBtn);
+            if (infoData.isBlocked) {
+                const unblockBtn = document.createElement('button');
+                unblockBtn.type = 'button';
+                unblockBtn.className = 'btn-danger-sm';
+                unblockBtn.title = 'Quitar de bloqueados';
+                unblockBtn.setAttribute('aria-label', 'Quitar de bloqueados');
+                unblockBtn.innerHTML = '<i class="fa-solid fa-unlock"></i>';
+                unblockBtn.addEventListener('click', async ev => {
+                    ev.stopPropagation();
+                    await unblockContactsToUncategorized([item]);
+                });
+                actions.appendChild(unblockBtn);
+            } else {
+                const blockBtn = document.createElement('button');
+                blockBtn.type = 'button';
+                blockBtn.className = 'btn-danger-sm';
+                blockBtn.title = 'Bloquear contacto';
+                blockBtn.setAttribute('aria-label', 'Bloquear contacto');
+                blockBtn.innerHTML = '<i class="fa-solid fa-ban"></i>';
+                blockBtn.addEventListener('click', async ev => {
+                    ev.stopPropagation();
+                    await moveToBlockedButtonClick(item, 'blocked');
+                    await syncRecord('contacts', 'list');
+                    await syncRecord('categories', 'list');
+                    notifyStatus('Contacto bloqueado');
+                });
+                actions.appendChild(blockBtn);
+            }
         }
 
         if (modelName === 'campaigns') {
@@ -925,28 +1041,49 @@ function renderRecordList(modelName) {
             actions.appendChild(dupBtn);
         }
 
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'btn-danger-sm';
-        editBtn.setAttribute('aria-label', `Editar ${infoData.title}`);
-        editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
-        editBtn.addEventListener('click', ev => {
-            ev.stopPropagation();
-            editRecordClick(modelName, item);
-        });
+        if (isLockedBlockedCategory) {
+            const contactsBtn = document.createElement('button');
+            contactsBtn.type = 'button';
+            contactsBtn.className = 'btn-danger-sm';
+            contactsBtn.title = 'Gestionar contactos de Bloqueados';
+            contactsBtn.setAttribute('aria-label', 'Gestionar contactos de Bloqueados');
+            contactsBtn.innerHTML = '<i class="fa-solid fa-users"></i>';
+            contactsBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                APP_STATE.showBlockedContacts = true;
+                APP_STATE.selectedFilterCategory = BLOCKED_CATEGORY_ID;
+                const filterSel = document.getElementById('filterCategorySelect');
+                if (filterSel) filterSel.value = BLOCKED_CATEGORY_ID;
+                switchSectionView('contacts');
+                syncBlockedContactsButtonState();
+                renderRecordList('contacts');
+            });
+            actions.appendChild(contactsBtn);
+        } else {
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'btn-danger-sm';
+            editBtn.setAttribute('aria-label', `Editar ${infoData.title}`);
+            editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+            editBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                editRecordClick(modelName, item);
+            });
 
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn-danger-sm';
-        delBtn.setAttribute('aria-label', `Eliminar ${infoData.title}`);
-        delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
-        delBtn.addEventListener('click', ev => {
-            ev.stopPropagation();
-            deleteRecordClick(modelName, item._id);
-        });
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn-danger-sm';
+            delBtn.setAttribute('aria-label', `Eliminar ${infoData.title}`);
+            delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+            delBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                deleteRecordClick(modelName, item._id);
+            });
 
-        actions.appendChild(editBtn);
-        actions.appendChild(delBtn);
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
+        }
+
         footer.appendChild(tag);
         footer.appendChild(actions);
 
@@ -961,7 +1098,7 @@ function renderRecordList(modelName) {
             });
         }
 
-        if (modelName === 'contacts' || modelName === 'categories') {
+        if ((modelName === 'contacts' || modelName === 'categories') && !isLockedBlockedCategory) {
             card.addEventListener('keydown', ev => {
                 if (ev.key === ' ' || ev.key === 'Enter') {
                     if (ev.target.closest('button')) return;
@@ -1006,7 +1143,7 @@ function renderRecordList(modelName) {
 
 
 function refreshSelectorOptions() {
-    const categories = APP_STATE.records.categories || [];
+    const categories = getVisibleCategories();
     const catOptions = `<option value="">-- Sin categoría --</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
 
     const contactCatSel = document.getElementById('contactCategorySelect');
@@ -1094,6 +1231,15 @@ async function saveRecordClick(modelName) {
     }
     const values = collectFormValues(modelName);
 
+    if (modelName === 'categories') {
+        const catId = String(values._id || '').trim();
+        const catName = String(values.name || '').trim().toLowerCase();
+        if (catId === BLOCKED_CATEGORY_ID || catName === 'bloqueados' || catName === 'blocked') {
+            notifyStatus('La categoría Bloqueados no se puede editar ni renombrar');
+            return;
+        }
+    }
+
     if (modelName === 'contacts') {
         const emailInput = document.getElementById(RECORD_MODELS.contacts.formIds.email);
         let errEl = document.getElementById('contactFormError');
@@ -1143,6 +1289,10 @@ function resetRecordClick(modelName) {
 }
 
 function editRecordClick(modelName, item) {
+    if (modelName === 'categories' && (String(item?._id || '').trim() === BLOCKED_CATEGORY_ID || isBlockedCategory(item))) {
+        notifyStatus('Solo puedes gestionar contactos en Bloqueados');
+        return;
+    }
     populateFormValues(modelName, item);
     if (modelName === 'campaigns') switchSectionView('campaigns');
     if (modelName === 'schedules') switchSectionView('schedules');
@@ -1150,6 +1300,13 @@ function editRecordClick(modelName, item) {
 
 async function deleteRecordClick(modelName, id) {
     if (!id) return;
+    if (modelName === 'categories') {
+        const cat = (APP_STATE.records.categories || []).find(c => String(c._id) === String(id));
+        if (String(id).trim() === BLOCKED_CATEGORY_ID || isBlockedCategory(cat)) {
+            notifyStatus('La categoría Bloqueados no se puede eliminar');
+            return;
+        }
+    }
     APP_STATE.selectedIds[modelName]?.delete(id);
     await syncRecord(modelName, 'remove', { _id: id });
 }

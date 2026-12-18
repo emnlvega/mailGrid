@@ -27,12 +27,123 @@ function buildContactSemanticIndex(contact) {
     ].filter(Boolean).join(' '));
 }
 
-function getFilteredSortedContacts() {
-    const problematicSet = new Set(['bounced', 'unsubscribed', 'invalid', 'spam']);
-    let items = [...(APP_STATE.records.contacts || [])];
+function isBlockedContactsFilterActive() {
+    const filterVal = String(APP_STATE.selectedFilterCategory || '').trim();
+    if (filterVal === BLOCKED_CATEGORY_ID || filterVal.toLowerCase() === 'bloqueados') return true;
+    return Boolean(APP_STATE.showBlockedContacts);
+}
 
-    if (APP_STATE.selectedFilterCategory === '__none__') {
-        items = items.filter(c => !resolveCategoryForContact(c));
+function getContactCategoryIdsWithoutBlocked(contact) {
+    const blockedIds = getBlockedCategoryIds();
+    return Array.from(getContactCategoryIds(contact)).filter(
+        id => !blockedIds.has(String(id).trim().toLowerCase())
+    );
+}
+
+async function unblockContactsToUncategorized(contactsList) {
+    const items = (Array.isArray(contactsList) ? contactsList : [contactsList]).filter(Boolean);
+    if (!items.length) return;
+
+    for (const contact of items) {
+        const remainingIds = getContactCategoryIdsWithoutBlocked(contact);
+        const nextCatId = remainingIds[0] || '';
+        await callBackend('api', {
+            entity: 'contacts',
+            action: 'save',
+            payload: {
+                ...contact,
+                _id: contact._id,
+                categoryId: nextCatId,
+                category_id: nextCatId,
+                categoryIds: remainingIds,
+                active: true,
+                status: 'active'
+            }
+        });
+    }
+
+    await syncRecord('contacts', 'list');
+    await syncRecord('categories', 'list');
+    notifyStatus('Contactos desbloqueados');
+}
+
+
+function syncBlockedContactsButtonState() {
+    const btn = document.getElementById('toggleBlockedContactsBtn');
+    if (!btn) return;
+    const active = isBlockedContactsFilterActive();
+    btn.classList.toggle('active-mode', active);
+    btn.setAttribute('aria-pressed', String(active));
+}
+
+function isProblematicContact(contact) {
+    if (!contact) return false;
+    if (contact.active === false) return true;
+    const st = String(contact.status || '').trim().toLowerCase();
+    const bounceType = String(contact.bounceType || contact.bounce_type || '').trim().toLowerCase();
+    const problematicSet = new Set([
+        'bounced',
+        'soft_bounce',
+        'hard_bounce',
+        'soft-bounce',
+        'hard-bounce',
+        'unsubscribed',
+        'invalid',
+        'spam'
+    ]);
+    return problematicSet.has(st) || bounceType === 'soft' || bounceType === 'hard';
+}
+
+function replaceProblematicWithBlockedButton() {
+    const probBtn = document.querySelector('[data-contact-status-filter="problematic"]');
+    const row = probBtn?.parentElement || document.querySelector('.subscribers-filters-row');
+    if (!row) return;
+
+    let btn = document.getElementById('toggleBlockedContactsBtn');
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'toggleBlockedContactsBtn';
+        btn.className = 'btn-teal btn-sm';
+        btn.innerHTML = '<i class="fa-solid fa-user-lock"></i><span>Bloqueados</span>';
+        btn.addEventListener('click', () => {
+            const next = !isBlockedContactsFilterActive();
+            APP_STATE.showBlockedContacts = next;
+            APP_STATE.selectedFilterCategory = next ? BLOCKED_CATEGORY_ID : '';
+            const filterSel = document.getElementById('filterCategorySelect');
+            if (filterSel) {
+                filterSel.value = APP_STATE.selectedFilterCategory;
+                syncCustomDropdownFromSelect(filterSel);
+            }
+            APP_STATE.contactsPage = 1;
+            syncBlockedContactsButtonState();
+            renderRecordList('contacts');
+        });
+    }
+
+    btn.style.borderColor = '#ff1e1e';
+    btn.style.color = '#ff4d4d';
+
+    if (probBtn && probBtn.parentElement === row) {
+        row.replaceChild(btn, probBtn);
+    } else if (!btn.parentElement) {
+        row.appendChild(btn);
+    }
+    syncBlockedContactsButtonState();
+}
+
+function ensureBlockedContactsButton() {
+    replaceProblematicWithBlockedButton();
+}
+
+function getFilteredSortedContacts() {
+    let items = [...(APP_STATE.records.contacts || [])];
+    const blockedMode = isBlockedContactsFilterActive();
+
+    if (blockedMode) {
+        items = items.filter(c => isContactInBlockedCategory(c));
+    } else if (APP_STATE.selectedFilterCategory === '__none__') {
+        items = items.filter(c => !resolveCategoryForContact(c) && !isContactInBlockedCategory(c));
     } else if (APP_STATE.selectedFilterCategory) {
         const filterCat = (APP_STATE.records.categories || []).find(
             c => String(c._id) === String(APP_STATE.selectedFilterCategory)
@@ -48,6 +159,8 @@ function getFilteredSortedContacts() {
             }
             return false;
         });
+    } else {
+        items = items.filter(c => !isContactInBlockedCategory(c));
     }
 
     if (APP_STATE.selectedContactTag) {
@@ -58,17 +171,16 @@ function getFilteredSortedContacts() {
     }
 
     const statusFilter = APP_STATE.contactStatusFilter || 'all';
-    if (statusFilter === 'active') {
-        items = items.filter(c => c.active !== false && !problematicSet.has(String(c.status || '').toLowerCase()));
-    } else if (statusFilter === 'paused') {
-        items = items.filter(c => c.active === false);
-    } else if (statusFilter === 'problematic' || APP_STATE.onlyProblematicContacts) {
-        items = items.filter(c => {
-            const st = String(c.status || '').trim().toLowerCase();
-            return c.active === false || problematicSet.has(st);
-        });
-    } else if (statusFilter === 'uncategorized') {
-        items = items.filter(c => !resolveCategoryForContact(c));
+    if (!blockedMode) {
+        if (statusFilter === 'active') {
+            items = items.filter(c => !isProblematicContact(c));
+        } else if (statusFilter === 'paused') {
+            items = items.filter(c => c.active === false);
+        } else if (statusFilter === 'problematic' || APP_STATE.onlyProblematicContacts) {
+            items = items.filter(c => isProblematicContact(c));
+        } else if (statusFilter === 'uncategorized') {
+            items = items.filter(c => !resolveCategoryForContact(c));
+        }
     }
 
     const tokens = normalizeSearchText(APP_STATE.contactSearchQuery)
@@ -1066,13 +1178,21 @@ async function batchRemoveContactsCategory() {
     const ids = Array.from(APP_STATE.selectedIds.contacts);
     if (!ids.length) return;
 
-    for (const id of ids) {
-        const contact = (APP_STATE.records.contacts || []).find(c => c._id === id);
-        if (!contact) continue;
+    const contacts = ids
+        .map(id => (APP_STATE.records.contacts || []).find(c => c._id === id))
+        .filter(Boolean);
+
+    if (isBlockedContactsFilterActive()) {
+        APP_STATE.selectedIds.contacts.clear();
+        await unblockContactsToUncategorized(contacts);
+        return;
+    }
+
+    for (const contact of contacts) {
         await callBackend('api', {
             entity: 'contacts',
             action: 'save',
-            payload: { ...contact, categoryId: '' }
+            payload: { ...contact, categoryId: '', category_id: '', categoryIds: [] }
         });
     }
 

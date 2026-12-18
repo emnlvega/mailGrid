@@ -1086,6 +1086,11 @@ function renderScheduleSelectors() {
 
     catWrap.innerHTML = '';
     (APP_STATE.records.categories || []).forEach(cat => {
+        const catId = String(cat._id || '').trim();
+        const catNameLower = String(cat.name || '').trim().toLowerCase();
+        if (catId === '7938425d-b392-46d5-939c-02bdb475671a' || catNameLower === 'bloqueados' || catNameLower === 'blocked') {
+            return;
+        }
         const catColor = cat.color || '#5aa9d6';
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1657,7 +1662,14 @@ function renderAllSchedulesList() {
         const comp = getCompanyMeta(camp && camp.company);
         const catIds = JSON.parse(sch.categoryIds || '[]');
         const catNames = catIds
-            .map(id => (APP_STATE.records.categories || []).find(c => c._id === id)?.name)
+            .map(id => (APP_STATE.records.categories || []).find(c => c._id === id))
+            .filter(c => {
+                if (!c) return false;
+                const cId = String(c._id || '').trim();
+                const cName = String(c.name || '').trim().toLowerCase();
+                return cId !== '7938425d-b392-46d5-939c-02bdb475671a' && cName !== 'bloqueados' && cName !== 'blocked';
+            })
+            .map(c => c.name)
             .filter(Boolean)
             .join(', ');
         const failedEmails = getFailedScheduleEmails(sch);
@@ -2066,7 +2078,14 @@ function renderWeeklyTimeline() {
             const comp = getCompanyMeta(camp && camp.company);
             const catIds = JSON.parse(sch.categoryIds || '[]');
             const catNames = catIds
-                .map(id => (APP_STATE.records.categories || []).find(c => c._id === id)?.name)
+                .map(id => (APP_STATE.records.categories || []).find(c => c._id === id))
+                .filter(c => {
+                    if (!c) return false;
+                    const cId = String(c._id || '').trim();
+                    const cName = String(c.name || '').trim().toLowerCase();
+                    return cId !== '7938425d-b392-46d5-939c-02bdb475671a' && cName !== 'bloqueados' && cName !== 'blocked';
+                })
+                .map(c => c.name)
                 .filter(Boolean)
                 .join(', ');
             const prog = getScheduleAudienceProgress(sch);
