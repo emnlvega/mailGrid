@@ -197,11 +197,11 @@ function ensureScheduleBatchControls() {
         const row = document.createElement('div');
         row.id = 'scheduleBatchControlsRow';
         row.className = 'compact-field';
-        row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr);gap:0.5rem;align-items:end;margin:0.55rem 0;';
+        row.style.cssText = 'display:grid;grid-template-columns:max-content;gap:0.5rem;align-items:end;margin:0.55rem 0;';
         row.innerHTML = `
-            <div>
+            <div style="width:120px;">
                 <label for="scheduleBatchLimitInput">Límite por lote</label>
-                <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="${defaultLimit}" placeholder="300">
+                <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="${defaultLimit}" placeholder="300" style="width:100%;">
             </div>
         `;
         const hourWrap = document.getElementById('scheduleHourGrid')?.closest('.hours-ampm-row') || document.getElementById('scheduleHourGrid');
@@ -249,14 +249,23 @@ function updateClockHandsVisual(clockBox) {
     const hourDeg = ((target.hour12 % 12) / 12) * 360;
     const minDeg = 0;
 
+    const dial = clockBox.querySelector('.schedule-large-clock-dial');
+    const radius = dial ? dial.clientWidth / 2 : 92;
+    const hourLen = Math.max(28, Math.round(radius * 0.56));
+    const minLen = Math.max(40, Math.round(radius * 0.78));
+
     const hourHand = clockBox.querySelector('.schedule-large-hour-hand');
     const minHand = clockBox.querySelector('.schedule-large-min-hand');
     const readout = clockBox.querySelector('.schedule-large-clock-readout');
 
     if (hourHand) {
+        hourHand.style.height = `${hourLen}px`;
+        hourHand.style.width = '3px';
         hourHand.style.transform = `translate(-50%, -100%) rotate(${hourDeg}deg)`;
     }
     if (minHand) {
+        minHand.style.height = `${minLen}px`;
+        minHand.style.width = '2px';
         minHand.style.transform = `translate(-50%, -100%) rotate(${minDeg}deg)`;
     }
     if (readout) {
@@ -502,16 +511,37 @@ function syncHoursClockAndPeriodLayout(hourWrap) {
         pmBtn.style.color = !isAm ? '#090d14' : '#94a3b8';
     }
 
-    hoursRow.style.display = 'flex';
+    const dialSize = 184;
+    const dial = clockBox.querySelector('.schedule-large-clock-dial');
+    if (dial) {
+        dial.style.width = `${dialSize}px`;
+        dial.style.height = `${dialSize}px`;
+    }
+
+    const hoursField = hoursRow.closest('.compact-field');
+    const hoursLabel = hoursField?.querySelector('label');
+    if (hoursLabel) {
+        hoursLabel.style.display = 'block';
+        hoursLabel.style.width = `${dialSize}px`;
+        hoursLabel.style.textAlign = 'center';
+    }
+
+    hoursRow.style.display = 'grid';
+    hoursRow.style.gridTemplateColumns = `${dialSize}px minmax(0, 1fr)`;
     hoursRow.style.alignItems = 'center';
-    hoursRow.style.justifyContent = 'space-between';
-    hoursRow.style.gap = '0.65rem';
+    hoursRow.style.justifyItems = 'start';
+    hoursRow.style.gap = '0.9rem';
+    hoursRow.style.width = '100%';
 
     if (clockBox.parentElement !== hoursRow || hoursRow.firstElementChild !== clockBox) {
         hoursRow.prepend(clockBox);
     }
 
-    hourWrap.style.flex = '1 1 auto';
+    hourWrap.style.display = 'grid';
+    hourWrap.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+    hourWrap.style.gap = '0.32rem';
+    hourWrap.style.width = '100%';
+    hourWrap.style.maxWidth = '245px';
     hourWrap.style.minWidth = '0';
 
     updateClockHandsVisual(clockBox);
@@ -523,9 +553,23 @@ function relocateScheduleActionsBelowDays(dayWrap) {
     const actionsRow = panel?.querySelector('.compact-actions');
     if (!daysPane || !actionsRow) return;
 
-    actionsRow.style.marginTop = '0.65rem';
-    if (actionsRow.parentElement !== daysPane) {
-        daysPane.appendChild(actionsRow);
+    const targetParent = document.getElementById('scheduleLeftCol') || daysPane;
+    actionsRow.style.cssText = 'display:flex;flex-wrap:nowrap;align-items:center;gap:0.5rem;margin-top:auto;padding-top:0.45rem;width:100%;';
+
+    const saveBtn = document.getElementById('saveScheduleButton');
+    const resetBtn = document.getElementById('resetScheduleButton');
+    if (saveBtn) {
+        saveBtn.style.flex = '1 1 auto';
+        saveBtn.style.minHeight = '40px';
+        saveBtn.style.fontWeight = '700';
+    }
+    if (resetBtn) {
+        resetBtn.style.flex = '0 0 auto';
+        resetBtn.style.minHeight = '40px';
+    }
+
+    if (actionsRow.parentElement !== targetParent) {
+        targetParent.appendChild(actionsRow);
     }
 }
 
@@ -593,15 +637,28 @@ function showCampaignHoverPreview(btn, camp) {
 }
 
 function setSchedulePeriod(period) {
-    APP_STATE.schedulePeriod = period === 'PM' ? 'PM' : 'AM';
+    const nextPeriod = period === 'PM' ? 'PM' : 'AM';
+    APP_STATE.schedulePeriod = nextPeriod;
+
+    if (APP_STATE.pickedScheduleHours instanceof Set && APP_STATE.pickedScheduleHours.size) {
+        const migrated = new Set();
+        APP_STATE.pickedScheduleHours.forEach(key => {
+            const parsed = parseScheduleHourKey(key);
+            if (parsed) {
+                migrated.add(getScheduleHourKey(parsed.hour12, nextPeriod));
+            }
+        });
+        APP_STATE.pickedScheduleHours = migrated;
+    }
+
     if (APP_STATE.hoverScheduleHour) {
         APP_STATE.hoverScheduleHour = {
             ...APP_STATE.hoverScheduleHour,
-            period: APP_STATE.schedulePeriod,
-            hour24: toHour24(APP_STATE.hoverScheduleHour.hour12, APP_STATE.schedulePeriod)
+            period: nextPeriod,
+            hour24: toHour24(APP_STATE.hoverScheduleHour.hour12, nextPeriod)
         };
     }
-    syncPeriodToggleButtons(APP_STATE.schedulePeriod);
+    syncPeriodToggleButtons(nextPeriod);
     renderScheduleSelectors();
 }
 
@@ -662,6 +719,9 @@ function renderScheduleCampaignPicker() {
     if (!grid || !input) return;
 
     const campaigns = APP_STATE.records.campaigns || [];
+    const pagerId = 'scheduleCampaignPager';
+    document.getElementById(pagerId)?.remove();
+
     if (!campaigns.length) {
         grid.innerHTML = '<span class="mono-tag">No hay campañas guardadas</span>';
         grid.dataset.renderedSig = '';
@@ -674,70 +734,126 @@ function renderScheduleCampaignPicker() {
         input.value = campaigns[0]._id;
     }
 
-    const sig = campaigns
+    const pageSize = 12;
+    const totalPages = Math.max(1, Math.ceil(campaigns.length / pageSize));
+    const selectedIdx = Math.max(0, campaigns.findIndex(c => c._id === input.value));
+    const currentPage = Math.min(
+        totalPages - 1,
+        Math.max(0, Number.isInteger(APP_STATE.scheduleCampaignPage) ? APP_STATE.scheduleCampaignPage : Math.floor(selectedIdx / pageSize))
+    );
+    APP_STATE.scheduleCampaignPage = currentPage;
+
+    const startIdx = currentPage * pageSize;
+    const pageCampaigns = campaigns.slice(startIdx, startIdx + pageSize);
+
+    grid.style.display = 'grid';
+    grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(195px, 1fr))';
+    grid.style.gap = '0.45rem';
+    grid.style.width = '100%';
+
+    const sig = `${currentPage}/${totalPages}|` + pageCampaigns
         .map(c => `${c._id}:${c.color || ''}:${c.company || ''}:${c.title || ''}:${computeContentHash(c.htmlContent || '')}`)
         .join('|');
 
-    if (grid.dataset.renderedSig === sig && grid.children.length === campaigns.length) {
+    if (grid.dataset.renderedSig !== sig || grid.children.length !== pageCampaigns.length) {
+        grid.dataset.renderedSig = sig;
+        grid.innerHTML = '';
+
+        pageCampaigns.forEach(camp => {
+            const accent = camp.color || '#34d399';
+            const comp = getCompanyMeta(camp.company);
+            const backdropHtml = buildCampaignBackdropHtml(camp.htmlContent, accent);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'campaign-choice-card';
+            btn.dataset.campaignId = camp._id;
+            btn.style.setProperty('--camp-accent', accent);
+            btn.style.position = 'relative';
+            btn.style.overflow = 'hidden';
+            btn.style.minHeight = '54px';
+            btn.style.padding = '0.55rem 0.65rem';
+            if (input.value === camp._id) btn.classList.add('is-picked');
+
+            if (backdropHtml) {
+                btn.insertAdjacentHTML('afterbegin', backdropHtml);
+            }
+
+            const left = document.createElement('span');
+            left.className = 'campaign-choice-left';
+            left.style.position = 'relative';
+            left.style.zIndex = '1';
+
+            const dot = document.createElement('span');
+            dot.className = 'campaign-choice-dot';
+
+            const title = document.createElement('span');
+            title.className = 'campaign-choice-title';
+            title.textContent = camp.title || 'Sin asunto';
+
+            left.appendChild(dot);
+            left.appendChild(title);
+
+            const compDot = document.createElement('span');
+            compDot.className = 'company-dot';
+            compDot.style.setProperty('--company-color', comp.color);
+            compDot.style.position = 'relative';
+            compDot.style.zIndex = '1';
+
+            btn.appendChild(left);
+            btn.appendChild(compDot);
+
+            btn.addEventListener('click', () => {
+                setSelectedScheduleCampaign(camp._id);
+            });
+
+            grid.appendChild(btn);
+        });
+    } else {
         grid.querySelectorAll('.campaign-choice-card').forEach(btn => {
             btn.classList.toggle('is-picked', btn.dataset.campaignId === input.value);
         });
-        updateScheduleValidationBanner();
-        return;
     }
 
-    grid.dataset.renderedSig = sig;
-    grid.innerHTML = '';
-    campaigns.forEach(camp => {
-        const accent = camp.color || '#34d399';
-        const comp = getCompanyMeta(camp.company);
-        const backdropHtml = buildCampaignBackdropHtml(camp.htmlContent, accent);
+    if (totalPages > 1) {
+        const pager = document.createElement('div');
+        pager.id = pagerId;
+        pager.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;gap:0.35rem;margin-top:0.45rem;flex-wrap:wrap;';
 
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'campaign-choice-card';
-        btn.dataset.campaignId = camp._id;
-        btn.style.setProperty('--camp-accent', accent);
-        btn.style.position = 'relative';
-        btn.style.overflow = 'hidden';
-        btn.style.minHeight = '64px';
-        btn.style.padding = '0.75rem 0.85rem';
-        if (input.value === camp._id) btn.classList.add('is-picked');
+        const makeBtn = (label, targetPage, disabled) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'grid-cell-btn';
+            b.textContent = label;
+            b.disabled = disabled;
+            b.style.padding = '0.24rem 0.5rem';
+            b.style.fontSize = '0.75rem';
+            if (!disabled) {
+                b.addEventListener('click', () => {
+                    APP_STATE.scheduleCampaignPage = targetPage;
+                    renderScheduleCampaignPicker();
+                });
+            }
+            return b;
+        };
 
-        if (backdropHtml) {
-            btn.insertAdjacentHTML('afterbegin', backdropHtml);
+        if (totalPages > 2) {
+            pager.appendChild(makeBtn('«', 0, currentPage === 0));
+        }
+        pager.appendChild(makeBtn('‹', currentPage - 1, currentPage === 0));
+
+        const info = document.createElement('span');
+        info.className = 'mono-tag';
+        info.textContent = `${currentPage + 1} / ${totalPages}`;
+        pager.appendChild(info);
+
+        pager.appendChild(makeBtn('›', currentPage + 1, currentPage >= totalPages - 1));
+        if (totalPages > 2) {
+            pager.appendChild(makeBtn('»', totalPages - 1, currentPage >= totalPages - 1));
         }
 
-        const left = document.createElement('span');
-        left.className = 'campaign-choice-left';
-        left.style.position = 'relative';
-        left.style.zIndex = '1';
-
-        const dot = document.createElement('span');
-        dot.className = 'campaign-choice-dot';
-
-        const title = document.createElement('span');
-        title.className = 'campaign-choice-title';
-        title.textContent = camp.title || 'Sin asunto';
-
-        left.appendChild(dot);
-        left.appendChild(title);
-
-        const compDot = document.createElement('span');
-        compDot.className = 'company-dot';
-        compDot.style.setProperty('--company-color', comp.color);
-        compDot.style.position = 'relative';
-        compDot.style.zIndex = '1';
-
-        btn.appendChild(left);
-        btn.appendChild(compDot);
-
-        btn.addEventListener('click', () => {
-            setSelectedScheduleCampaign(camp._id);
-        });
-
-        grid.appendChild(btn);
-    });
+        grid.insertAdjacentElement('afterend', pager);
+    }
 
     updateScheduleValidationBanner();
 }
@@ -745,6 +861,23 @@ function renderScheduleCampaignPicker() {
 
 
 function populateFormValues(entity, record) {
+    if (entity === 'campaigns' && record) {
+        const idEl = document.getElementById(RECORD_MODELS.campaigns.formIds._id);
+        const titleEl = document.getElementById(RECORD_MODELS.campaigns.formIds.title);
+        const colorEl = document.getElementById(RECORD_MODELS.campaigns.formIds.color);
+        const htmlEl = document.getElementById(RECORD_MODELS.campaigns.formIds.htmlContent);
+
+        if (idEl) idEl.value = record._id || '';
+        if (titleEl) titleEl.value = record.title || '';
+        if (colorEl) colorEl.value = record.color || '#34d399';
+        setSelectedCompany(record.company || 'grupo6');
+        refreshAllColorPresets();
+
+        if (htmlEl) htmlEl.value = record.htmlContent || '';
+        loadBlocksFromHtml(record.htmlContent || '');
+        return;
+    }
+
     if (entity === 'schedules' && record) {
         ensureScheduleNameInput();
         ensureScheduleBatchControls();
@@ -804,7 +937,14 @@ function populateFormValues(entity, record) {
 
 function ensureScheduleNameInput() {
     const existingInput = document.getElementById('scheduleNameInput');
-    if (existingInput) return existingInput;
+    if (existingInput) {
+        const existingWrap = existingInput.closest('.compact-field');
+        if (existingWrap) {
+            existingWrap.style.maxWidth = '320px';
+            existingWrap.style.width = '100%';
+        }
+        return existingInput;
+    }
 
     const campaignIdInput = document.getElementById('scheduleCampaignIdInput') || document.getElementById('scheduleIdInput');
     const panel = campaignIdInput ? campaignIdInput.closest('.compact-panel, .grid-panel') : document.getElementById('section-schedules');
@@ -813,6 +953,8 @@ function ensureScheduleNameInput() {
     const wrap = document.createElement('div');
     wrap.className = 'compact-field';
     wrap.id = 'scheduleNameFieldWrap';
+    wrap.style.maxWidth = '320px';
+    wrap.style.width = '100%';
 
     const label = document.createElement('label');
     label.setAttribute('for', 'scheduleNameInput');
@@ -932,6 +1074,16 @@ function renderScheduleSelectors() {
     const hourWrap = document.getElementById('scheduleHourGrid');
     if (!catWrap || !dayWrap || !hourWrap) return;
 
+    if (!APP_STATE.pickedScheduleHours || !APP_STATE.pickedScheduleHours.size) {
+        const now = new Date();
+        const hasMinutesOrSeconds = now.getMinutes() > 0 || now.getSeconds() > 0 || now.getMilliseconds() > 0;
+        const nextHour24 = (now.getHours() + (hasMinutesOrSeconds ? 1 : 0)) % 24;
+        const nextInfo = fromHour24(nextHour24);
+        APP_STATE.schedulePeriod = nextInfo.period;
+        APP_STATE.pickedScheduleHours = new Set([getScheduleHourKey(nextInfo.hour12, nextInfo.period)]);
+        syncPeriodToggleButtons(nextInfo.period);
+    }
+
     catWrap.innerHTML = '';
     (APP_STATE.records.categories || []).forEach(cat => {
         const catColor = cat.color || '#5aa9d6';
@@ -968,7 +1120,8 @@ function renderScheduleSelectors() {
     ];
     dayWrap.style.display = 'grid';
     dayWrap.style.gridTemplateColumns = 'repeat(7, minmax(0, 1fr))';
-    dayWrap.style.gap = '0.4rem';
+    dayWrap.style.gap = '0.35rem';
+    dayWrap.style.width = '100%';
     dayWrap.innerHTML = '';
     days.forEach(d => {
         const dayDate = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + d.offset);
@@ -977,6 +1130,8 @@ function renderScheduleSelectors() {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'grid-cell-btn schedule-day-square';
+        btn.style.width = '100%';
+        btn.style.maxWidth = 'none';
         if (isExactToday) {
             btn.classList.add('is-today-marker');
             btn.style.boxShadow = 'inset 0 0 0 1px rgba(255, 255, 255, 0.28)';
@@ -992,12 +1147,57 @@ function renderScheduleSelectors() {
         dayWrap.appendChild(btn);
     });
 
-    const batchRow = document.getElementById('scheduleBatchControlsRow');
+    const panel = document.querySelector('#section-schedules .compact-panel');
+    const nameField = document.getElementById('scheduleNameFieldWrap');
+    const campaignField = document.getElementById('scheduleCampaignGrid')?.closest('.compact-field');
     const daysPane = dayWrap.closest('.schedule-days-pane');
-    if (batchRow && daysPane) {
-        const hourRow = hourWrap.closest('.hours-ampm-row') || hourWrap;
-        if (hourRow.parentElement === daysPane) {
-            daysPane.insertBefore(batchRow, hourRow);
+    const hoursField = hourWrap.closest('.compact-field');
+    const batchRow = document.getElementById('scheduleBatchControlsRow');
+
+    if (panel && daysPane && hoursField) {
+        let layoutGrid = document.getElementById('scheduleTwoColLayout');
+        if (!layoutGrid) {
+            layoutGrid = document.createElement('div');
+            layoutGrid.id = 'scheduleTwoColLayout';
+            panel.appendChild(layoutGrid);
+        }
+        layoutGrid.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:1.1rem;align-items:stretch;width:100%;';
+
+        let leftCol = document.getElementById('scheduleLeftCol');
+        let rightCol = document.getElementById('scheduleRightCol');
+        if (!leftCol) {
+            leftCol = document.createElement('div');
+            leftCol.id = 'scheduleLeftCol';
+            layoutGrid.appendChild(leftCol);
+        }
+        if (!rightCol) {
+            rightCol = document.createElement('div');
+            rightCol.id = 'scheduleRightCol';
+            layoutGrid.appendChild(rightCol);
+        }
+        leftCol.style.cssText = 'display:flex;flex-direction:column;gap:0.65rem;min-width:0;width:100%;';
+        rightCol.style.cssText = 'display:flex;flex-direction:column;gap:0.75rem;min-width:0;width:100%;';
+
+        const catField = catWrap.closest('.compact-field');
+        if (nameField) {
+            nameField.style.maxWidth = '100%';
+            if (nameField.parentElement !== leftCol) leftCol.appendChild(nameField);
+        }
+        if (catField && catField.parentElement !== leftCol) leftCol.appendChild(catField);
+        if (daysPane.parentElement !== leftCol) leftCol.appendChild(daysPane);
+        daysPane.style.width = '100%';
+        daysPane.style.maxWidth = '100%';
+        if (batchRow && batchRow.parentElement !== daysPane) {
+            daysPane.insertBefore(batchRow, hourWrap.closest('.hours-ampm-row') || hourWrap);
+        }
+
+        if (campaignField) {
+            campaignField.style.width = '100%';
+            if (campaignField.parentElement !== rightCol) rightCol.appendChild(campaignField);
+        }
+        if (hoursField) {
+            hoursField.style.width = '100%';
+            if (hoursField.parentElement !== rightCol) rightCol.appendChild(hoursField);
         }
     }
 

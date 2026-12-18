@@ -318,13 +318,29 @@ function isSolarkCompany(companyValue) {
     return raw === 'solark' || getCompanyMeta(companyValue) === COMPANY_META.solark;
 }
 
+function getContactDeliveryBadge(email, contacts = []) {
+    const em = String(email || '').trim().toLowerCase();
+    if (!em) return '';
+    const match = (Array.isArray(contacts) ? contacts : []).find(
+        c => String((c && c.email) || '').trim().toLowerCase() === em
+    );
+    if (!match) return '';
+    const st = String(match.status || '').trim().toLowerCase();
+    const softCnt = Number(match.softBounceCount || 0);
+    if (st === 'bounced') return 'Hard bounce · inactivo';
+    if (st === 'blocked') return 'Blocked · inactivo';
+    if (st === 'soft_bounced') return `Soft bounce (${softCnt}/3) · inactivo`;
+    if (softCnt > 0) return `Soft bounce (${softCnt}/3)`;
+    return '';
+}
+
 function buildScheduleRecipientReport(sch, contacts = []) {
     const catIds = parseJsonArraySafe(sch.categoryIds).map(String).filter(Boolean);
     const targetSet = new Set(catIds);
     const matchedContacts = contacts.filter(c => {
         if (c.active === false) return false;
         const st = String(c.status || '').trim().toLowerCase();
-        if (st && st !== 'active' && ['bounced', 'unsubscribed', 'invalid', 'spam'].includes(st)) return false;
+        if (st && st !== 'active' && ['bounced', 'blocked', 'soft_bounced', 'unsubscribed', 'invalid', 'spam'].includes(st)) return false;
         if (!targetSet.size) return false;
         const cCats = Array.from(getContactCategoryIds(c)).map(String);
         return cCats.some(id => targetSet.has(id));
@@ -2157,12 +2173,13 @@ function renderStatsSection() {
         const bouncesWhoHtml = current.bounceUsers.length
             ? current.bounceUsers.map(u => {
                 const dotColor = u.type === 'Blocked' ? '#ec4899' : u.type === 'Hard bounce' ? '#ef4444' : '#eab308';
+                const badgeTxt = getContactDeliveryBadge(u.email, contacts);
                 return `
                     <div class="stat-row-item">
                         <div class="stat-row-left">
                             <span class="stat-row-dot" style="background:${dotColor};"></span>
                             <span class="stat-row-name">${u.email}</span>
-                            <span class="mono-tag">${u.type} · ${u.reason}</span>
+                            <span class="mono-tag">${u.type} · ${u.reason}${badgeTxt ? ` · ${badgeTxt}` : ''}</span>
                         </div>
                         <span class="mono-tag">${u.last}</span>
                     </div>
