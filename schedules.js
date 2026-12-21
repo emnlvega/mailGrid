@@ -53,6 +53,100 @@ function getScheduleBatchConfig(sch = {}) {
     return { batchLimit, autoNextDay };
 }
 
+function extractScheduleInfoFromLogs(sch = {}, camp = null, logsList = APP_STATE.wixLogs || []) {
+    const schId = String(sch._id || sch.originalScheduleId || '').trim().toLowerCase();
+    const schName = String(sch.name || '').trim().toLowerCase();
+    const campTitle = String((camp && camp.title) || '').trim().toLowerCase();
+
+    const sentLogs = parseJsonArraySafe(sch.sentLogs);
+    const sentEmails = new Set();
+    const sentEvents = [];
+    const failedEvents = [];
+    const deliveredEvents = [];
+    const openEvents = [];
+    const clickEvents = [];
+    const bounceEvents = [];
+    const unsubEvents = [];
+    const spamEvents = [];
+
+    sentLogs.forEach(entry => {
+        if (!entry || typeof entry !== 'object') return;
+        const email = String(entry.email || '').trim().toLowerCase();
+        const st = String(entry.status || 'sent').trim().toLowerCase();
+        const date = entry.date || '';
+        if (st === 'failed' || st === 'error') {
+            failedEvents.push({ email, date, reason: entry.error || 'failed' });
+        } else {
+            if (email) sentEmails.add(email);
+            sentEvents.push({ email, date, status: st });
+        }
+    });
+
+    (Array.isArray(logsList) ? logsList : []).forEach(entry => {
+        if (!entry || typeof entry !== 'object') return;
+        const rawMsg = entry.message ?? entry.msg ?? entry.text ?? entry.log ?? entry.details ?? '';
+        const text = typeof rawMsg === 'string' ? rawMsg : JSON.stringify(rawMsg);
+        const lower = text.toLowerCase();
+        const entrySchId = String(entry.scheduleId || '').trim().toLowerCase();
+
+        const matchesSchedule =
+            (schId && (entrySchId === schId || lower.includes(schId))) ||
+            (schName && lower.includes(`webhook: ${schName}`)) ||
+            (campTitle && !schName && lower.includes(campTitle.toLowerCase()));
+
+        if (!matchesSchedule) return;
+
+        const emailMatch = text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+        const email = emailMatch ? emailMatch[1].toLowerCase() : '';
+        const date = entry.timestamp || entry.dateIso || entry.date || entry._createdDate || '';
+
+        if (lower.includes('recibió la campaña') || lower.includes('delivered')) {
+            if (email) sentEmails.add(email);
+            deliveredEvents.push({ email, date, raw: text });
+        } else if (lower.includes('abierto la campaña') || lower.includes('opened')) {
+            openEvents.push({ email, date, raw: text });
+        } else if (lower.includes('clic en un enlace') || lower.includes('clicked')) {
+            clickEvents.push({ email, date, raw: text });
+        } else if (lower.includes('rebote') || lower.includes('bounce') || lower.includes('bloqueo')) {
+            bounceEvents.push({ email, date, raw: text });
+        } else if (lower.includes('dio de baja') || lower.includes('unsub')) {
+            unsubEvents.push({ email, date, raw: text });
+        } else if (lower.includes('spam')) {
+            spamEvents.push({ email, date, raw: text });
+        } else if (lower.includes('enviados,')) {
+            const m = text.match(/(\d+)\s+enviados,\s*(\d+)\s+pendientes/i);
+            if (m) {
+                sch.__logSentCount = Math.max(Number(sch.__logSentCount || 0), Number(m[1] || 0));
+                sch.__logPendingCount = Number(m[2] || 0);
+            }
+        }
+    });
+
+    const uniqueDeliveredEmails = new Set(deliveredEvents.map(e => e.email).filter(Boolean));
+    const uniqueOpenEmails = new Set(openEvents.map(e => e.email).filter(Boolean));
+    const uniqueClickEmails = new Set(clickEvents.map(e => e.email).filter(Boolean));
+
+    return {
+        sentEmails,
+        sentEvents,
+        failedEvents,
+        deliveredEvents,
+        deliveredCount: deliveredEvents.length,
+        uniqueDeliveredCount: uniqueDeliveredEmails.size,
+        openEvents,
+        opensCount: openEvents.length,
+        uniqueOpensCount: uniqueOpenEmails.size,
+        clickEvents,
+        clicksCount: clickEvents.length,
+        uniqueClicksCount: uniqueClickEmails.size,
+        bounceEvents,
+        unsubEvents,
+        spamEvents,
+        logSentCount: Number(sch.__logSentCount || 0),
+        logPendingCount: sch.__logPendingCount
+    };
+}
+
 function getScheduleAudienceProgress(sch = {}) {
     const catIds = parseJsonArraySafe(sch.categoryIds).map(String);
     const targetSet = new Set(catIds);
@@ -66,13 +160,26 @@ function getScheduleAudienceProgress(sch = {}) {
         return cCats.some(id => targetSet.has(id));
     });
 
-    const logs = parseJsonArraySafe(sch.sentLogs);
-    const sentSet = new Set(
-        logs
+    const camp = (APP_STATE.records.campaigns || []).find(c => String(c._id) === String(sch.campaignId)) || null;
+    const logInfo = extractScheduleInfoFromLogs(sch, camp, APP_STATE.wixLogs || []);
+
+    const schId = String(sch._id || sch.originalScheduleId || '').trim();
+    const campLogs = Array.isArray(APP_STATE.wixCampaignLogs) ? APP_STATE.wixCampaignLogs : [];
+    const matchedCampLog = schId
+        ? campLogs.find(entry => {
+            if (!entry) return false;
+            if (String(entry.scheduleId || '').trim() === schId) return true;
+            return Array.isArray(entry.batchScheduleIds) && entry.batchScheduleIds.map(String).includes(schId);
+        })
+        : null;
+
+    const sentSet = new Set([
+        ...logInfo.sentEmails,
+        ...parseJsonArraySafe(matchedCampLog?.recipientLogs)
             .filter(l => !l.status || ['sent', 'delivered'].includes(String(l.status).toLowerCase()))
             .map(l => String(l.email || '').trim().toLowerCase())
             .filter(Boolean)
-    );
+    ]);
 
     let sentMatched = 0;
     matched.forEach(c => {
@@ -80,11 +187,17 @@ function getScheduleAudienceProgress(sch = {}) {
         if (em && sentSet.has(em)) sentMatched++;
     });
 
-    const total = Math.max(matched.length, sentSet.size);
-    const sent = Math.max(sentMatched, sentSet.size);
-    const pending = Math.max(0, total - sent);
+    const isMarkedSent = String(sch.status || '').toLowerCase() === 'sent';
+    const total = Math.max(matched.length, sentSet.size, Number(matchedCampLog?.totalAttempted || 0));
+    let sent = Math.max(sentMatched, sentSet.size, logInfo.logSentCount, Number(matchedCampLog?.sentCount || 0));
+
+    if (isMarkedSent && total > 0 && sent < total && logInfo.logPendingCount === 0) {
+        sent = total;
+    }
+
+    const pending = isMarkedSent && logInfo.logPendingCount === 0 ? 0 : Math.max(0, total - sent);
     const pct = total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0;
-    return { total, sent, pending, pct };
+    return { total, sent, pending, pct, logInfo };
 }
 
 async function loadDailyEmailLimitSetting() {

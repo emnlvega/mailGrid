@@ -334,7 +334,7 @@ function getContactDeliveryBadge(email, contacts = []) {
     return '';
 }
 
-function buildScheduleRecipientReport(sch, contacts = []) {
+function buildScheduleRecipientReport(sch, contacts = [], allSchedules = []) {
     const catIds = parseJsonArraySafe(sch.categoryIds).map(String).filter(Boolean);
     const targetSet = new Set(catIds);
     const matchedContacts = contacts.filter(c => {
@@ -346,17 +346,67 @@ function buildScheduleRecipientReport(sch, contacts = []) {
         return cCats.some(id => targetSet.has(id));
     });
 
-    const logs = parseJsonArraySafe(sch.sentLogs);
+    const schId = String(sch._id || sch.originalScheduleId || '').trim();
+    const campId = String(sch.campaignId || '').trim();
+    const isTest = Boolean(sch.isTestCampaign || sch.isTest);
+    const normName = String(sch.name || '').replace(/\s*(?:\(|\[)?(?:lote|batch)\s*\d+.*$/i, '').trim().toLowerCase();
+
+    const campLogs = Array.isArray(APP_STATE.wixCampaignLogs) ? APP_STATE.wixCampaignLogs : [];
+    const matchedCampLog = campLogs.find(entry => {
+        if (!entry) return false;
+        if (schId && String(entry.scheduleId || '').trim() === schId) return true;
+        if (schId && Array.isArray(entry.batchScheduleIds) && entry.batchScheduleIds.map(String).includes(schId)) return true;
+        if (campId && String(entry.campaignId || '').trim() === campId && Boolean(entry.isTest) === isTest) return true;
+        return false;
+    }) || null;
+
+    const batchSchIds = new Set(
+        [
+            schId,
+            ...(Array.isArray(matchedCampLog?.batchScheduleIds) ? matchedCampLog.batchScheduleIds.map(String) : [])
+        ].filter(Boolean)
+    );
+
+    const siblingSchedules = (Array.isArray(allSchedules) ? allSchedules : []).filter(other => {
+        if (!other || other === sch) return false;
+        const otherId = String(other._id || other.originalScheduleId || '').trim();
+        if (otherId && batchSchIds.has(otherId)) return true;
+        const otherCampId = String(other.campaignId || '').trim();
+        const otherIsTest = Boolean(other.isTestCampaign || other.isTest);
+        const otherNormName = String(other.name || '').replace(/\s*(?:\(|\[)?(?:lote|batch)\s*\d+.*$/i, '').trim().toLowerCase();
+        if (!campId || otherCampId !== campId || otherIsTest !== isTest) return false;
+        const otherCats = parseJsonArraySafe(other.categoryIds).map(String).sort().join(',');
+        const curCats = catIds.slice().sort().join(',');
+        if (otherCats && otherCats === curCats) return true;
+        return Boolean(normName && otherNormName && normName === otherNormName);
+    });
+
+    const combinedLogs = [
+        ...parseJsonArraySafe(sch.sentLogs),
+        ...siblingSchedules.flatMap(s => parseJsonArraySafe(s.sentLogs)),
+        ...(matchedCampLog ? parseJsonArraySafe(matchedCampLog.recipientLogs) : [])
+    ];
+
     const logByEmail = new Map();
-    logs.forEach(entry => {
+    combinedLogs.forEach(entry => {
         if (!entry || typeof entry !== 'object') return;
         const em = String(entry.email || '').trim().toLowerCase();
         if (!em) return;
-        logByEmail.set(em, {
-            email: String(entry.email || '').trim(),
-            status: String(entry.status || 'sent').trim().toLowerCase(),
-            date: entry.date ? new Date(entry.date).toLocaleString() : ''
-        });
+        const status = String(entry.status || 'sent').trim().toLowerCase();
+        const dateMs = entry.date ? new Date(entry.date).getTime() : 0;
+        const prev = logByEmail.get(em);
+        const prevMs = prev && prev.dateRaw ? new Date(prev.dateRaw).getTime() : 0;
+        const prevIsSent = prev && (prev.status === 'sent' || prev.status === 'delivered');
+        const curIsSent = status === 'sent' || status === 'delivered';
+
+        if (!prev || (curIsSent && !prevIsSent) || (curIsSent === prevIsSent && dateMs >= prevMs)) {
+            logByEmail.set(em, {
+                email: String(entry.email || '').trim(),
+                status,
+                dateRaw: entry.date || '',
+                date: entry.date ? new Date(entry.date).toLocaleString() : ''
+            });
+        }
     });
 
     const sentList = [];
@@ -398,15 +448,33 @@ function buildScheduleRecipientReport(sch, contacts = []) {
         }
     });
 
-    const total = sentList.length + pendingList.length;
-    const pct = total > 0 ? Math.min(100, Math.round((sentList.length / total) * 100)) : 0;
+    const isMarkedSent = String(sch.status || '').toLowerCase() === 'sent';
+    const logSentCount = Number(matchedCampLog?.sentCount || 0);
+    const logTotalCount = Number(matchedCampLog?.totalAttempted || 0);
+
+    if (isMarkedSent && pendingList.length > 0 && (sentList.length >= logTotalCount && logTotalCount > 0 || sentList.length >= logSentCount && logSentCount > 0)) {
+        pendingList.forEach(item => {
+            sentList.push({
+                email: item.email,
+                name: item.name,
+                status: 'sent',
+                date: item.date || (sch.scheduledAt ? new Date(sch.scheduledAt).toLocaleString() : '')
+            });
+        });
+        pendingList.length = 0;
+    }
+
+    const total = Math.max(sentList.length + pendingList.length, logTotalCount);
+    const sentCount = Math.max(sentList.length, isMarkedSent && pendingList.length === 0 ? total : 0);
+    const pendingCount = Math.max(0, total - sentCount);
+    const pct = total > 0 ? Math.min(100, Math.round((sentCount / total) * 100)) : 0;
 
     return {
         sentList,
         pendingList,
         total,
-        sentCount: sentList.length,
-        pendingCount: pendingList.length,
+        sentCount,
+        pendingCount,
         pct
     };
 }
@@ -432,17 +500,40 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
 
     const allSchedules = getAllStatsSchedulesSource(schedules);
     const candidateSchedules = allSchedules;
+    const campLogs = Array.isArray(APP_STATE.wixCampaignLogs) ? APP_STATE.wixCampaignLogs : [];
 
     const sentSchedules = allSchedules.filter(sch => {
         const logs = parseJsonArraySafe(sch.sentLogs);
         return Boolean(sch.isTestCampaign || sch.isTest) || String(sch.status || '').toLowerCase() === 'sent' || logs.length > 0;
     });
 
+    const countedBatchKeys = new Set();
     sentSchedules.forEach(sch => {
         const camp = campaigns.find(c => c._id === sch.campaignId) || {};
+        const schId = String(sch._id || sch.originalScheduleId || '').trim();
+        const campId = String(sch.campaignId || '').trim();
+        const isTest = Boolean(sch.isTestCampaign || sch.isTest);
+        const normName = String(sch.name || '').replace(/\s*(?:\(|\[)?(?:lote|batch)\s*\d+.*$/i, '').trim().toLowerCase();
+        const batchKey = campId ? `camp_${campId}_${isTest}` : (normName ? `name_${normName}_${isTest}` : `sch_${schId}`);
+
+        const matchedCampLog = campLogs.find(entry => {
+            if (!entry) return false;
+            if (schId && String(entry.scheduleId || '').trim() === schId) return true;
+            if (schId && Array.isArray(entry.batchScheduleIds) && entry.batchScheduleIds.map(String).includes(schId)) return true;
+            if (campId && String(entry.campaignId || '').trim() === campId && Boolean(entry.isTest) === isTest) return true;
+            return false;
+        }) || null;
+
+        const report = buildScheduleRecipientReport(sch, contacts, allSchedules);
         const logs = parseJsonArraySafe(sch.sentLogs);
-        const count = logs.length > 0 ? logs.length : 1;
-        totalSent += logs.length;
+        const count = matchedCampLog
+            ? Math.max(Number(matchedCampLog.sentCount || 0), report.sentCount, logs.length)
+            : Math.max(report.sentCount, logs.length);
+
+        if (countedBatchKeys.has(batchKey)) return;
+        countedBatchKeys.add(batchKey);
+
+        totalSent += count;
         if (isSolarkCompany(camp.company)) companySent.solark += count;
         else companySent.grupo6 += count;
     });
@@ -456,10 +547,9 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
 
     const entries = candidateSchedules.map(sch => {
         const camp = campaigns.find(c => c._id === sch.campaignId) || {};
-        const logs = parseJsonArraySafe(sch.sentLogs);
-        const sentEmailsSet = new Set(
-            logs.map(l => String((l && l.email) || '').trim().toLowerCase()).filter(Boolean)
-        );
+        const schId = String(sch._id || sch.originalScheduleId || '').trim();
+        const campId = String(sch.campaignId || '').trim();
+        const isTest = Boolean(sch.isTestCampaign || sch.isTest);
         const catIds = parseJsonArraySafe(sch.categoryIds).map(String);
         const catNames = catIds
             .map(id => categories.find(cat => String(cat._id) === id)?.name)
@@ -470,31 +560,64 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
             return catIds.some(id => cCats.includes(id));
         });
 
-        const recipientReport = buildScheduleRecipientReport(sch, contacts);
-        const isTest = Boolean(sch.isTestCampaign || sch.isTest);
+        const recipientReport = buildScheduleRecipientReport(sch, contacts, allSchedules);
+
+        const matchedCampLog = campLogs.find(entry => {
+            if (!entry) return false;
+            if (schId && String(entry.scheduleId || '').trim() === schId) return true;
+            if (schId && Array.isArray(entry.batchScheduleIds) && entry.batchScheduleIds.map(String).includes(schId)) return true;
+            if (campId && String(entry.campaignId || '').trim() === campId && Boolean(entry.isTest) === isTest) return true;
+            return false;
+        }) || null;
+
+        const batchSchIds = new Set(
+            [
+                schId,
+                ...(Array.isArray(matchedCampLog?.batchScheduleIds) ? matchedCampLog.batchScheduleIds.map(String) : [])
+            ].filter(Boolean)
+        );
+
+        const combinedLogs = [
+            ...parseJsonArraySafe(sch.sentLogs),
+            ...allSchedules
+                .filter(other => {
+                    if (!other || other === sch) return false;
+                    const otherId = String(other._id || other.originalScheduleId || '').trim();
+                    if (otherId && batchSchIds.has(otherId)) return true;
+                    return campId && String(other.campaignId || '').trim() === campId && Boolean(other.isTestCampaign || other.isTest) === isTest;
+                })
+                .flatMap(s => parseJsonArraySafe(s.sentLogs)),
+            ...(matchedCampLog ? parseJsonArraySafe(matchedCampLog.recipientLogs) : [])
+        ];
+
+        const sentEmailsSet = new Set(
+            [
+                ...combinedLogs.map(l => String((l && l.email) || '').trim().toLowerCase()).filter(Boolean),
+                ...recipientReport.sentList.map(u => String((u && u.email) || '').trim().toLowerCase()).filter(Boolean)
+            ]
+        );
+
         const scheduleName = String(sch.name || '').trim();
-        const campaignName = String(camp.title || logs[0]?.subject || 'Sin asunto').trim();
+        const campaignName = String(camp.title || combinedLogs[0]?.subject || 'Sin asunto').trim();
         const subjectTitle = `${isTest ? '[PRUEBA] ' : ''}${scheduleName ? `${scheduleName} · ` : ''}${campaignName}`;
 
-        const logTimesMs = logs
-            .map(l => (l && l.date ? new Date(l.date).getTime() : 0))
-            .filter(t => Number.isFinite(t) && t > 0);
-        const minSentMs = logTimesMs.length ? Math.min(...logTimesMs) : 0;
-        const maxSentMs = logTimesMs.length ? Math.max(...logTimesMs) : 0;
-
+        const campTitleLower = String(camp.title || '').trim().toLowerCase();
         const sourceEvents = events.filter(ev => {
-            if (!ev._emailKey || !sentEmailsSet.has(ev._emailKey)) return false;
-            if (ev.subject && camp.title) {
-                const sameSubject = String(ev.subject).trim().toLowerCase() === String(camp.title).trim().toLowerCase();
-                if (!sameSubject) return false;
+            if (!ev._emailKey) return false;
+            const evSchId = String(ev.scheduleId || '').trim();
+            const matchesSch = evSchId && batchSchIds.has(evSchId);
+            const matchesEmail = sentEmailsSet.has(ev._emailKey);
+            if (!matchesSch && !matchesEmail) return false;
+
+            const evSubj = String(ev.subject || '').trim().toLowerCase();
+            if (evSubj && campTitleLower && evSubj !== campTitleLower && !matchesSch) {
+                return false;
             }
-            if (minSentMs > 0 && ev._tsMs && ev._tsMs < minSentMs - 10000) return false;
-            if (maxSentMs > 0 && ev._tsMs && ev._tsMs > maxSentMs + 24 * 60 * 60 * 1000) return false;
             return true;
         });
 
         const m = {
-            sentTo: Math.max(logs.length, sentEmailsSet.size),
+            sentTo: Math.max(recipientReport.sentCount, combinedLogs.length, sentEmailsSet.size),
             delivered: 0,
             opens: 0,
             uniqueOpens: 0,
@@ -527,6 +650,9 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
                 }
             }
             if (info.bucket === 'open' || info.bucket === 'uniqueOpen') {
+                if (!deliveredUsers.has(email)) {
+                    deliveredUsers.set(email, { email, last: timeStr });
+                }
                 if (!openUsers.has(email)) {
                     openUsers.set(email, { email, count: 0, last: timeStr });
                 }
@@ -539,6 +665,9 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
                 userOpen.last = timeStr || userOpen.last;
             }
             if (info.bucket === 'click') {
+                if (!deliveredUsers.has(email)) {
+                    deliveredUsers.set(email, { email, last: timeStr });
+                }
                 if (!clickUsers.has(email)) {
                     clickUsers.set(email, { email, count: 0, links: new Set(), last: timeStr });
                 }
@@ -598,7 +727,7 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
             status: sch.status || 'pending',
             scheduledAt: sch.scheduledAt,
             catNames: catNames.length ? catNames : ['All contacts'],
-            audienceCount: matchedContacts.length || logs.length,
+            audienceCount: recipientReport.total || matchedContacts.length || combinedLogs.length,
             recipientReport,
             metrics: m,
             effectiveOpens,

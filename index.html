@@ -14,24 +14,25 @@
 <body>
     <div class="bg-mesh-layer" aria-hidden="true"></div>
 
-    <section id="gateView" class="gate-shell">
-        <div class="grid-panel gate-box">
-            <div class="panel-bar">
-                <span class="badge-gold">AUTH GATE</span>
-                <span class="mono-tag">WIX CMS</span>
-            </div>
-            <h1 class="display-title gate-title">MAILGRID</h1>
-            <p class="muted-copy gate-sub">Ingresa tu usuario registrado en AuthorizedUsers para desbloquear el panel.</p>
+    <section id="gateView" class="gate-shell gate-split">
+        <div class="gate-media-pane" aria-hidden="true">
+            <video class="gate-media-video" autoplay loop muted playsinline preload="metadata">
+                <source src="banner.mp4" type="video/mp4">
+            </video>
+        </div>
+        <form id="authGateForm" class="gate-box gate-auth-pane" autocomplete="on" method="post">
+            <img src="logo.svg" alt="MailGrid" class="gate-brand-logo">
+            <h1 class="display-title gate-title">Iniciar sesión</h1>
             <div class="field-group">
                 <label for="gateUserInput">Usuario</label>
-                <input type="text" id="gateUserInput" class="grid-input" placeholder="usuario" autocomplete="off">
+                <input type="text" id="gateUserInput" name="username" class="grid-input" placeholder="usuario@dominio.com" autocomplete="username" autocapitalize="none" spellcheck="false" required>
             </div>
-            <button type="button" id="verifyButton" class="btn-gold btn-full">
+            <button type="submit" id="verifyButton" class="btn-gold btn-full gate-submit-btn">
                 <i class="fa-solid fa-key"></i>
                 <span>Verificar Acceso</span>
             </button>
-            <p id="gateMessage" class="feedback-line"></p>
-        </div>
+            <p id="gateMessage" class="feedback-line" aria-live="polite"></p>
+        </form>
     </section>
 
     <div id="workspaceView" class="workspace-shell hidden-view">
@@ -660,12 +661,19 @@
     <script src="logs.js"></script>
     <script>
     initSectionRouting();
+    initAuthGatePersistence();
     refreshSelectorOptions();
     initCampaignCanvasEvents();
     const savedSession = localStorage.getItem(APP_CONFIG.sessionStorageKey);
+    const savedUser = String(localStorage.getItem('mailgrid_session_user') || '').trim();
+    const issuedAt = Number(localStorage.getItem('mailgrid_session_issued_at') || 0);
+    const isStale = !issuedAt || (Date.now() - issuedAt) > (12 * 60 * 60 * 1000);
     if (savedSession) {
         switchSectionView(APP_STATE.activeSection, false);
-        enterWorkspace(savedSession, false).then(() => {
+        const bootPromise = (isStale && savedUser)
+            ? tryRefreshSessionToken().then(tok => enterWorkspace(tok || savedSession, false))
+            : enterWorkspace(savedSession, false);
+        bootPromise.then(() => {
             switchSectionView(APP_STATE.activeSection, false);
         });
     }

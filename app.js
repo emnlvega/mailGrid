@@ -279,6 +279,35 @@ function notifyStatus(message) {
     }, 2800);
 }
 
+function initAuthGatePersistence() {
+    const form = document.getElementById('authGateForm');
+    const input = document.getElementById('gateUserInput');
+    if (form && !form.dataset.authBound) {
+        form.dataset.authBound = '1';
+        form.addEventListener('submit', ev => {
+            ev.preventDefault();
+            verifyButtonClick();
+        });
+    }
+    if (input && !input.dataset.syncBound) {
+        input.dataset.syncBound = '1';
+        const savedUser = String(localStorage.getItem('mailgrid_session_user') || '').trim();
+        if (savedUser && !input.value) input.value = savedUser;
+    }
+    if (!document.body.dataset.sessionVisBound) {
+        document.body.dataset.sessionVisBound = '1';
+        document.addEventListener('visibilitychange', async () => {
+            if (document.visibilityState !== 'visible' || !APP_STATE.sessionToken) return;
+            const issuedAt = Number(localStorage.getItem('mailgrid_session_issued_at') || 0);
+            const maxAgeMs = 12 * 60 * 60 * 1000;
+            if (!issuedAt || (Date.now() - issuedAt) > maxAgeMs) {
+                const refreshed = await tryRefreshSessionToken();
+                if (refreshed) await loadAllRecords();
+            }
+        });
+    }
+}
+
 async function tryRefreshSessionToken() {
     const savedUser = String(localStorage.getItem('mailgrid_session_user') || '').trim();
     if (!savedUser) return null;
@@ -292,6 +321,7 @@ async function tryRefreshSessionToken() {
             if (data && data.token) {
                 APP_STATE.sessionToken = data.token;
                 localStorage.setItem(APP_CONFIG.sessionStorageKey, data.token);
+                localStorage.setItem('mailgrid_session_issued_at', String(Date.now()));
                 return data.token;
             }
             return null;
@@ -342,8 +372,10 @@ async function authorizeUser(username) {
     const msgEl = document.getElementById('gateMessage');
     try {
         msgEl.textContent = 'Verificando...';
-        const data = await callBackend('auth', { username }, false, false);
-        localStorage.setItem('mailgrid_session_user', String(username || '').trim());
+        const cleanUser = String(username || '').trim();
+        const data = await callBackend('auth', { username: cleanUser }, false, false);
+        localStorage.setItem('mailgrid_session_user', cleanUser);
+        localStorage.setItem('mailgrid_session_issued_at', String(Date.now()));
         msgEl.textContent = '';
         await enterWorkspace(data.token, true);
     } catch (err) {
@@ -407,6 +439,9 @@ function enhanceSidebarNavTiles() {
 async function enterWorkspace(token, showToast = true) {
     APP_STATE.sessionToken = token;
     localStorage.setItem(APP_CONFIG.sessionStorageKey, token);
+    if (!localStorage.getItem('mailgrid_session_issued_at')) {
+        localStorage.setItem('mailgrid_session_issued_at', String(Date.now()));
+    }
     document.getElementById('gateView').classList.add('hidden-view');
     document.getElementById('workspaceView').classList.remove('hidden-view');
     enhanceSidebarNavTiles();
@@ -1220,6 +1255,7 @@ function verifyButtonClick() {
 function signOutButtonClick() {
     localStorage.removeItem(APP_CONFIG.sessionStorageKey);
     localStorage.removeItem('mailgrid_session_user');
+    localStorage.removeItem('mailgrid_session_issued_at');
     APP_STATE.sessionToken = null;
     location.reload();
 }

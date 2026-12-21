@@ -4410,3 +4410,120 @@ select.grid-input optgroup {
   margin-right: 0;
   box-sizing: border-box;
 }
+
+.gate-shell.gate-split {
+  min-height: 100vh;
+  width: 100%;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 62fr) minmax(420px, 38fr);
+  align-items: stretch;
+  gap: 0;
+}
+
+.gate-media-pane {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-strong);
+}
+
+.gate-stock-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: saturate(0.85) contrast(1.05) brightness(0.75);
+}
+
+form#authGateForm.gate-auth-pane {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  padding: 2.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.1rem;
+  background:
+    radial-gradient(circle at 85% 12%, rgba(16, 185, 129, 0.14), transparent 55%),
+    linear-gradient(180deg, var(--bg-elevated) 0%, var(--bg-void) 100%);
+  border: none;
+  border-radius: 0;
+}
+
+.gate-auth-pane .gate-brand-logo {
+  height: 34px;
+  width: auto;
+  max-width: 210px;
+  object-fit: contain;
+  align-self: flex-start;
+}
+
+.gate-auth-pane .gate-title {
+  margin: 0;
+  font-size: 1.75rem;
+}
+
+.gate-auth-pane .field-group {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.gate-auth-pane .grid-input {
+  width: 100%;
+}
+
+.gate-auth-pane .gate-submit-btn {
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 980px) {
+  .gate-shell.gate-split {
+    grid-template-columns: 1fr;
+  }
+
+  .gate-media-pane {
+    min-height: 240px;
+    border-right: none;
+    border-bottom: 1px solid var(--border-strong);
+  }
+
+  form#authGateForm.gate-auth-pane {
+    min-height: auto;
+    padding: 1.5rem;
+  }
+}
+
+.gate-media-pane {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-strong);
+}
+
+.gate-media-video {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: auto;
+  height: auto;
+  min-width: 100%;
+  min-height: 100%;
+  transform: translate(-50%, -50%) scale(1.25);
+  transform-origin: center center;
+  object-fit: cover;
+  filter: saturate(0.85) contrast(1.05) brightness(0.75);
+}
+
+.gate-media-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--accent-mint, #34d399);
+  mix-blend-mode: color;
+  pointer-events: none;
+}

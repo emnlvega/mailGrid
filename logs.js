@@ -238,9 +238,29 @@ function renderSentCampaignDetailModal(entry) {
             ? entry.webhookEvents
             : recipients.flatMap(r => (Array.isArray(r.webhookEvents) ? r.webhookEvents : [])));
 
+    const campaignLogsList = (() => {
+        const schIds = new Set(
+            [
+                entry.scheduleId,
+                ...(Array.isArray(entry.batchScheduleIds) ? entry.batchScheduleIds : [])
+            ].map(x => String(x || '').trim()).filter(Boolean)
+        );
+        const campTitleLower = String(entry.campaignName || entry.campaignTitle || '').trim().toLowerCase();
+        const rawLogs = Array.isArray(APP_STATE.wixLogs) ? APP_STATE.wixLogs : [];
+        return rawLogs.filter(l => {
+            if (!l) return false;
+            const lSchId = String(l.scheduleId || '').trim();
+            if (lSchId && schIds.has(lSchId)) return true;
+            const txt = String(l.message || l.msg || l.text || l.log || l.details || '').toLowerCase();
+            if (campTitleLower && txt.includes(campTitleLower)) return true;
+            return false;
+        });
+    })();
+
     const state = {
-        tab: 'category',
+        tab: 'logs',
         statusFilter: 'all',
+        logTypeFilter: 'all',
         query: '',
         layoutMode: 'stack',
         openGroups: new Set(),
@@ -271,6 +291,7 @@ function renderSentCampaignDetailModal(entry) {
     const tsFormatted = formatTijuanaLogTimestamp(entry.sentAt || entry._createdDate || '');
     const schDisplay = entry.scheduleName || entry.campaignTitle || 'Schedule sin nombre';
     const campDisplay = entry.campaignName || '';
+    const batchCount = Number(entry.batchCount || 1);
 
     const heroLeft = document.createElement('div');
     heroLeft.className = 'sched-wh-title-group scd-hero-left';
@@ -279,6 +300,7 @@ function renderSentCampaignDetailModal(entry) {
             <span class="company-dot" style="--company-color:${escapeHtmlBasic(visual.comp.color)};"></span>
             <span class="badge-teal">${escapeHtmlBasic(visual.comp.label)}</span>
             <span class="badge-gold">${escapeHtmlBasic(String(entry.status || 'ok').toUpperCase())}</span>
+            ${batchCount > 1 ? `<span class="mono-tag">${batchCount} LOTES</span>` : ''}
             ${entry.isTest ? '<span class="mono-tag">TEST</span>' : ''}
             ${visual.isDeleted ? '<span class="mono-tag">ELIMINADA</span>' : ''}
             <span class="mono-tag">${escapeHtmlBasic(tsFormatted)}</span>
@@ -290,6 +312,7 @@ function renderSentCampaignDetailModal(entry) {
             <span class="mono-tag">Fallidos: ${failedCount}</span>
             <span class="mono-tag">Destinatarios: ${recipients.length}</span>
             <span class="mono-tag">Webhooks: ${allWebhooks.length}</span>
+            <span class="mono-tag">Logs: ${campaignLogsList.length}</span>
         </div>
         <div class="cat-progress-track scd-hero-progress">
             <div class="cat-progress-fill" style="width:${pct}%;"></div>
@@ -326,6 +349,7 @@ function renderSentCampaignDetailModal(entry) {
     tabsWrap.className = 'scd-tabs-wrap';
 
     const tabDefs = [
+        { id: 'logs', label: 'Logs', icon: 'fa-terminal' },
         { id: 'category', label: 'Por categoría', icon: 'fa-layer-group' },
         { id: 'contact', label: 'Por contacto', icon: 'fa-address-book' },
         { id: 'stream', label: 'Envío y webhook', icon: 'fa-bolt' }
@@ -342,6 +366,7 @@ function renderSentCampaignDetailModal(entry) {
             state.openGroups.clear();
             state.openRows.clear();
             syncTabStyles();
+            syncToolbarVisibility();
             renderBody();
         });
         tabsWrap.appendChild(b);
@@ -366,6 +391,13 @@ function renderSentCampaignDetailModal(entry) {
             <option value="sent">Enviados</option>
             <option value="failed">Fallidos</option>
         </select>
+        <select class="grid-input compact-select" data-scd-log-type style="display:none;">
+            <option value="all">Todos los tipos</option>
+            <option value="info">INFO</option>
+            <option value="warning">WARNING</option>
+            <option value="error">ERROR</option>
+            <option value="ok">OK</option>
+        </select>
         <input type="search" class="grid-input scd-search-input" placeholder="Buscar contacto, correo, categoría, evento..." />
     `;
 
@@ -380,6 +412,20 @@ function renderSentCampaignDetailModal(entry) {
         tabButtons.forEach((btn, id) => {
             btn.classList.toggle('active-mode', state.tab === id);
         });
+    }
+
+    function syncToolbarVisibility() {
+        const isLogsTab = state.tab === 'logs';
+        const statusSel = controlsWrap.querySelector('[data-scd-status]');
+        const logTypeSel = controlsWrap.querySelector('[data-scd-log-type]');
+        const searchInp = controlsWrap.querySelector('.scd-search-input');
+        if (statusSel) statusSel.style.display = isLogsTab ? 'none' : '';
+        if (logTypeSel) logTypeSel.style.display = isLogsTab ? '' : 'none';
+        if (searchInp) {
+            searchInp.placeholder = isLogsTab
+                ? 'Buscar en logs de la campaña...'
+                : 'Buscar contacto, correo, categoría, evento...';
+        }
     }
 
     function renderCollapsibleItem({ rowKey, titleHtml, badgesHtml, summaryText, detailEntries, webhooksList, errorText }) {
@@ -463,6 +509,86 @@ function renderSentCampaignDetailModal(entry) {
     }
 
     function renderBody() {
+        const listLayoutClass = state.layoutMode === 'grid' ? 'scd-cards-grid' : 'scd-cards-stack';
+        const groupKeys = [];
+        const rowKeys = [];
+
+        if (state.tab === 'logs') {
+            const q = String(state.query || '').trim().toLowerCase();
+            const typeFilter = String(state.logTypeFilter || 'all').toLowerCase();
+            const matchedLogs = campaignLogsList.filter(l => {
+                const sev = classifyLogSeverity(l);
+                if (typeFilter !== 'all' && sev.key !== typeFilter && String(l.level || '').toLowerCase() !== typeFilter) {
+                    return false;
+                }
+                if (!q) return true;
+                const src = String(l.source || l.origin || l.module || '').toLowerCase();
+                const msg = String(l.message || l.msg || l.text || l.log || l.details || '').toLowerCase();
+                return src.includes(q) || msg.includes(q) || sev.key.includes(q);
+            });
+
+            if (!matchedLogs.length) {
+                bodyScroll.innerHTML = '<div class="contacts-empty-state"><span class="mono-tag">Sin logs para esta campaña con el filtro actual</span></div>';
+                return;
+            }
+
+            const listWrap = document.createElement('div');
+            listWrap.className = 'stack-list';
+            listWrap.innerHTML = matchedLogs.map((l, idx) => {
+                const sev = classifyLogSeverity(l);
+                const srcLabel = l.source || l.origin || l.module || l.component || l.tag || 'WIX';
+                const isWebhookRow = String(srcLabel).toLowerCase() === 'post_brevowebhook';
+                const isDeletedRow = String(srcLabel).toUpperCase() === 'DELETED_SCHEDULE';
+                const delMeta = isDeletedRow ? getDeletedScheduleMeta(l) : null;
+                const ts = formatTijuanaLogTimestamp(l.timestamp || l.dateIso || l.date || l._createdDate || '');
+                const rawMsg = l.message ?? l.msg ?? l.text ?? l.log ?? l.details ?? l;
+                const fullMsg = typeof rawMsg === 'string' ? rawMsg : JSON.stringify(rawMsg);
+                const logType = resolveLogTypeStyle(l, fullMsg);
+                const whResolved = isWebhookRow ? resolveWebhookLogInfo(l, fullMsg) : null;
+                const displayPlain = isWebhookRow ? whResolved.summary : `${srcLabel}: ${fullMsg}`;
+                const detailPlain = isWebhookRow ? whResolved.detailText : fullMsg;
+                const displayHtml = isWebhookRow
+                    ? formatWebhookSummaryHtml(displayPlain)
+                    : `<span class="log-tok-plain">${escapeHtmlBasic(displayPlain)}</span>`;
+                const detailHtml = formatLogDetailHtml(detailPlain);
+                const rk = `camp_log_${idx}`;
+                rowKeys.push(rk);
+                const isOpen = state.openRows.has(rk);
+                const borderColor = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : 'var(--border)');
+                const accentLeft = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : (logType.color || 'var(--border)'));
+                const bgColor = delMeta ? delMeta.rowBg : 'transparent';
+                const tagLabel = delMeta ? delMeta.badgeText : sev.label;
+                const filterStyle = delMeta && delMeta.grayscale ? 'filter:grayscale(100%);' : '';
+                const typeDotHtml = logType.color
+                    ? `<span title="${escapeHtmlBasic(logType.label || logType.key)}" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${escapeHtmlBasic(logType.color)};opacity:0.85;flex-shrink:0;"></span>`
+                    : '';
+
+                return `
+                    <div class="wix-log-item ${sev.isError ? 'is-error' : ''}" data-scd-toggle-row="${escapeHtmlBasic(rk)}" style="cursor:pointer;border:1px solid ${borderColor};border-left:3px solid ${accentLeft};background:${bgColor};${filterStyle}">
+                        <div class="wix-log-head">
+                            <div class="wix-log-head-left">
+                                <span class="mono-tag">#${idx + 1}</span>
+                                ${typeDotHtml}
+                                <span class="mono-tag" style="${delMeta ? `color:${delMeta.accent};border-color:${delMeta.accent};` : ''}">[${escapeHtmlBasic(tagLabel)}]</span>
+                                <strong class="wix-log-summary" style="${delMeta ? `color:${delMeta.accent};` : ''}">${displayHtml}</strong>
+                            </div>
+                            <div class="wix-log-head-right">
+                                <span>${escapeHtmlBasic(ts)}</span>
+                                <button type="button" class="btn-teal btn-sm wix-log-toggle-btn">
+                                    <span>${isOpen ? 'Ocultar' : 'Detalle'}</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="wix-log-msg wix-log-detail-box" style="display:${isOpen ? 'block' : 'none'};">${detailHtml}</div>
+                    </div>
+                `;
+            }).join('');
+            bodyScroll.innerHTML = '';
+            bodyScroll.appendChild(listWrap);
+            bindRowAndGroupEvents(groupKeys, rowKeys);
+            return;
+        }
+
         const grouped = groupRecipientsForDetail(recipients, state.statusFilter, state.query);
         bodyScroll.innerHTML = '';
 
@@ -470,10 +596,6 @@ function renderSentCampaignDetailModal(entry) {
             bodyScroll.innerHTML = '<div class="contacts-empty-state"><span class="mono-tag">Sin registros que coincidan con el filtro actual</span></div>';
             return;
         }
-
-        const listLayoutClass = state.layoutMode === 'grid' ? 'scd-cards-grid' : 'scd-cards-stack';
-        const groupKeys = [];
-        const rowKeys = [];
 
         if (state.tab === 'category') {
             grouped.byCategory.forEach(catGroup => {
@@ -641,12 +763,18 @@ function renderSentCampaignDetailModal(entry) {
         renderBody();
     });
 
+    controlsWrap.querySelector('[data-scd-log-type]')?.addEventListener('change', ev => {
+        state.logTypeFilter = ev.target.value;
+        renderBody();
+    });
+
     controlsWrap.querySelector('.scd-search-input')?.addEventListener('input', ev => {
         state.query = ev.target.value || '';
         renderBody();
     });
 
     syncTabStyles();
+    syncToolbarVisibility();
     renderBody();
 
     dialog.appendChild(hero);
@@ -1470,27 +1598,107 @@ function buildDerivedSentCampaignLogs(
         .filter(Boolean);
 }
 
+function isNoisyAutoHiddenWixLog(entry = {}, rawMsg = '') {
+    const text = String(rawMsg || entry.message || entry.msg || entry.text || entry.log || '').toLowerCase();
+    return text.includes('recibió la campaña.') || text.includes('registró el evento "request".');
+}
+
+function getCampaignBatchGroupKey(entry = {}) {
+    const campId = String(entry.campaignId || '').trim();
+    const campTitle = String(entry.campaignName || entry.campaignTitle || '').replace(/^[^·]+·\s*/, '').trim().toLowerCase();
+    const schName = String(entry.scheduleName || '').replace(/\s*(?:\(|\[)?(?:lote|batch)\s*\d+.*$/i, '').trim().toLowerCase();
+    const isTest = Boolean(entry.isTest) ? 'test' : 'real';
+    if (campId) return `camp_${campId}_${isTest}`;
+    if (campTitle) return `title_${campTitle}_${isTest}`;
+    if (schName) return `sch_${schName}_${isTest}`;
+    return String(entry.scheduleId || entry._id || '');
+}
+
 function mergeSentCampaignLogs(backendLogs = [], schedules = [], campaigns = [], webhookEvents = []) {
     const derived = buildDerivedSentCampaignLogs(schedules, campaigns, webhookEvents);
-    const merged = [];
+    const rawMerged = [];
     const seenKeys = new Set();
 
     (Array.isArray(backendLogs) ? backendLogs : []).forEach(item => {
         if (!item || typeof item !== 'object') return;
         const key = String(item.scheduleId || item._id || `${item.campaignId || ''}_${item.sentAt || ''}`);
         seenKeys.add(key);
-        merged.push(item);
+        rawMerged.push(item);
     });
 
     derived.forEach(item => {
         const key = String(item.scheduleId || item._id || '');
         if (!seenKeys.has(key)) {
             seenKeys.add(key);
-            merged.push(item);
+            rawMerged.push(item);
         }
     });
 
-    return merged;
+    const groupedMap = new Map();
+    rawMerged.forEach(item => {
+        const groupKey = getCampaignBatchGroupKey(item);
+        if (!groupedMap.has(groupKey)) {
+            groupedMap.set(groupKey, {
+                ...item,
+                batchCount: 1,
+                batchScheduleIds: item.scheduleId ? [String(item.scheduleId)] : [],
+                recipientLogs: parseCampaignRecipientLogs(item.recipientLogs),
+                webhookEvents: Array.isArray(item.webhookEvents) ? [...item.webhookEvents] : []
+            });
+            return;
+        }
+
+        const acc = groupedMap.get(groupKey);
+        acc.batchCount += 1;
+        if (item.scheduleId && !acc.batchScheduleIds.includes(String(item.scheduleId))) {
+            acc.batchScheduleIds.push(String(item.scheduleId));
+        }
+
+        const itemRecipients = parseCampaignRecipientLogs(item.recipientLogs);
+        const existingEmails = new Set(
+            acc.recipientLogs.map(r => String((r && r.email) || '').trim().toLowerCase()).filter(Boolean)
+        );
+        itemRecipients.forEach(r => {
+            const em = String((r && r.email) || '').trim().toLowerCase();
+            if (!em || !existingEmails.has(em)) {
+                if (em) existingEmails.add(em);
+                acc.recipientLogs.push(r);
+            }
+        });
+
+        const itemWebhooks = Array.isArray(item.webhookEvents) ? item.webhookEvents : [];
+        const existingWhKeys = new Set(
+            acc.webhookEvents.map((w, i) => String((w && (w._id || w.messageId)) || `${w && w.email || ''}_${w && w.eventType || ''}_${w && w.dateIso || w && w.ts || i}`))
+        );
+        itemWebhooks.forEach((w, i) => {
+            const k = String((w && (w._id || w.messageId)) || `${w && w.email || ''}_${w && w.eventType || ''}_${w && w.dateIso || w && w.ts || i}`);
+            if (!existingWhKeys.has(k)) {
+                existingWhKeys.add(k);
+                acc.webhookEvents.push(w);
+            }
+        });
+
+        acc.sentCount = Number(acc.sentCount || 0) + Number(item.sentCount || 0);
+        acc.failedCount = Number(acc.failedCount || 0) + Number(item.failedCount || 0);
+        acc.totalAttempted = Math.max(
+            Number(acc.totalAttempted || 0) + Number(item.totalAttempted || 0),
+            acc.recipientLogs.length
+        );
+
+        const itemDate = new Date(item.sentAt || item._createdDate || 0).getTime();
+        const accDate = new Date(acc.sentAt || acc._createdDate || 0).getTime();
+        if (Number.isFinite(itemDate) && itemDate > accDate) {
+            acc.sentAt = item.sentAt || item._createdDate || acc.sentAt;
+        }
+
+        acc.status = acc.failedCount > 0 && acc.sentCount > 0
+            ? 'partial'
+            : acc.failedCount > 0 && acc.sentCount === 0
+                ? 'error'
+                : 'ok';
+    });
+
+    return Array.from(groupedMap.values());
 }
 
 function openCampaignInStatsFromLogs(entry = {}) {
@@ -1759,6 +1967,75 @@ function renderSchedulesToolbar(containerId = 'allSchedulesListContainer') {
     return toolbar;
 }
 
+function resolveLogCampaignColor(entry = {}, rawMsg = '') {
+    const text = String(rawMsg || entry.message || entry.msg || entry.text || entry.log || '');
+    const campaigns = APP_STATE.records.campaigns || [];
+    const schedules = APP_STATE.records.schedules || [];
+    const deletedSchedules = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : Array.isArray(APP_STATE.deletedSchedules)
+            ? APP_STATE.deletedSchedules
+            : [];
+
+    const campById = new Map(campaigns.map(c => [String(c._id || ''), c]));
+    let camp = entry.campaignId ? campById.get(String(entry.campaignId)) : null;
+
+    if (!camp && entry.scheduleId) {
+        const allSch = [...schedules, ...deletedSchedules];
+        const sch = allSch.find(s => String(s._id || s.originalScheduleId || '') === String(entry.scheduleId));
+        if (sch && sch.campaignId) camp = campById.get(String(sch.campaignId)) || null;
+    }
+
+    if (!camp && text) {
+        const prefixMatch = text.match(/^webHook:\s*(.+?)\s*-\s*(.+?):\s*(.+)$/i);
+        const candidateTitle = prefixMatch ? String(prefixMatch[2] || '').trim().toLowerCase() : '';
+        if (candidateTitle) {
+            camp = campaigns.find(c => String(c.title || '').trim().toLowerCase() === candidateTitle) || null;
+        }
+        if (!camp) {
+            const lowerText = text.toLowerCase();
+            camp = campaigns.find(c => c.title && lowerText.includes(String(c.title).trim().toLowerCase())) || null;
+        }
+    }
+
+    return (camp && camp.color) || '';
+}
+
+function resolveLogTypeStyle(entry = {}, rawMsg = '') {
+    const text = String(rawMsg || entry.message || entry.msg || entry.text || entry.log || '').toLowerCase();
+    const src = String(entry.source || entry.origin || entry.module || entry.component || entry.tag || '').toLowerCase();
+    const campColor = resolveLogCampaignColor(entry, rawMsg);
+
+    if (text.includes('abierto la campaña') || text.includes('"open"') || text.includes('opened')) {
+        return { key: 'open', label: 'OPEN', color: campColor || '#38bdf8' };
+    }
+    if (text.includes('clic en un enlace') || text.includes('"click"') || text.includes('clicked')) {
+        return { key: 'click', label: 'CLICK', color: '#a855f7' };
+    }
+    if (text.includes('recibió la campaña') || text.includes('"delivered"') || text.includes('delivered')) {
+        return { key: 'delivered', label: 'DELIVERED', color: '#34d399' };
+    }
+    if (text.includes('"request"') || text.includes('request')) {
+        return { key: 'request', label: 'REQUEST', color: '#64748b' };
+    }
+    if (text.includes('rebote') || text.includes('bloqueo') || text.includes('bounce') || text.includes('blocked')) {
+        return { key: 'bounce', label: 'BOUNCE', color: '#f97316' };
+    }
+    if (text.includes('dio de baja') || text.includes('unsub')) {
+        return { key: 'unsub', label: 'UNSUB', color: '#f43f5e' };
+    }
+    if (text.includes('spam')) {
+        return { key: 'spam', label: 'SPAM', color: '#ec4899' };
+    }
+    if (src.includes('cron')) {
+        return { key: 'cron', label: 'CRON', color: '#eab308' };
+    }
+    if (src.includes('webhook')) {
+        return { key: 'webhook', label: 'WEBHOOK', color: campColor || '#14b8a6' };
+    }
+    return { key: 'other', label: '', color: campColor || '' };
+}
+
 function renderFilteredWixLogs({
     containerId = 'wixLogsContainer',
     badgeId = 'wixLogsCountBadge',
@@ -1776,6 +2053,16 @@ function renderFilteredWixLogs({
         APP_STATE.expandedWixLogIds = [];
     }
     const expandedSet = new Set(APP_STATE.expandedWixLogIds);
+
+    if (typeof APP_STATE.wixLogSourceFilter !== 'string') {
+        APP_STATE.wixLogSourceFilter = 'all';
+    }
+    if (typeof APP_STATE.wixLogTypeFilter !== 'string') {
+        APP_STATE.wixLogTypeFilter = 'all';
+    }
+    if (typeof APP_STATE.showHiddenNoisyWixLogs !== 'boolean') {
+        APP_STATE.showHiddenNoisyWixLogs = false;
+    }
 
     const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
         ? APP_STATE.DeletedSchedules
@@ -1804,18 +2091,40 @@ function renderFilteredWixLogs({
 
     const combinedLogs = [...(logsList || []), ...deletedLogEntries];
     const lvlFilter = String(levelFilter || 'all').toLowerCase();
+    const srcFilter = String(APP_STATE.wixLogSourceFilter || 'all').toLowerCase();
+    const typeFilter = String(APP_STATE.wixLogTypeFilter || 'all').toLowerCase();
     const q = String(searchQuery || '').trim().toLowerCase();
 
+    const sources = Array.from(new Set(
+        combinedLogs.map(e => String(e.source || e.origin || e.module || e.component || e.tag || 'WIX').trim()).filter(Boolean)
+    )).sort();
+
+    let hiddenNoisyCount = 0;
+
     const filtered = combinedLogs.filter(entry => {
+        const rawMsg = entry.message ?? entry.msg ?? entry.text ?? entry.log ?? entry.details ?? entry.error ?? entry.description ?? entry;
+        const fullRawMsg = typeof rawMsg === 'string' ? rawMsg : JSON.stringify(rawMsg);
+        const isNoisy = isNoisyAutoHiddenWixLog(entry, fullRawMsg);
+        if (isNoisy) {
+            hiddenNoisyCount += 1;
+            if (!APP_STATE.showHiddenNoisyWixLogs) return false;
+        }
+
         const sev = classifyLogSeverity(entry);
         if (lvlFilter !== 'all' && sev.key !== lvlFilter && String(entry.level || '').toLowerCase() !== lvlFilter) {
             return false;
         }
+
+        const src = String(entry.source || entry.origin || entry.module || entry.component || entry.tag || 'WIX').toLowerCase();
+        if (srcFilter !== 'all' && src !== srcFilter) return false;
+
+        const logType = resolveLogTypeStyle(entry, fullRawMsg);
+        if (typeFilter !== 'all' && logType.key !== typeFilter) return false;
+
         if (!q) return true;
-        const src = String(entry.source || entry.origin || entry.module || entry.component || entry.tag || entry.category || '').toLowerCase();
-        const msg = String(entry.message || entry.msg || entry.text || entry.log || entry.details || entry.error || entry.description || '').toLowerCase();
+        const msg = fullRawMsg.toLowerCase();
         const rawJson = JSON.stringify(entry).toLowerCase();
-        return src.includes(q) || msg.includes(q) || sev.key.includes(q) || rawJson.includes(q);
+        return src.includes(q) || msg.includes(q) || sev.key.includes(q) || logType.key.includes(q) || rawJson.includes(q);
     });
 
     const totalItems = filtered.length;
@@ -1825,99 +2134,245 @@ function renderFilteredWixLogs({
 
     badge.textContent = `${totalItems} (Pág ${currentPage}/${totalPages})`;
 
-    if (!totalItems) {
-        container.innerHTML = '<span class="mono-tag">Sin logs que coincidan con el filtro</span>';
-        return;
-    }
-
-    const startIdx = (currentPage - 1) * WIX_LOGS_PAGE_SIZE;
-    const pageSlice = filtered.slice(startIdx, startIdx + WIX_LOGS_PAGE_SIZE);
-
-    const itemsHtml = pageSlice.map((entry, idx) => {
-        const globalIdx = startIdx + idx;
-        const sev = classifyLogSeverity(entry);
-        const srcLabel = entry.source || entry.origin || entry.module || entry.component || entry.tag || 'WIX';
-        const isWebhookRow = String(srcLabel).toLowerCase() === 'post_brevowebhook';
-        const isDeletedRow = String(srcLabel).toUpperCase() === 'DELETED_SCHEDULE';
-        const delMeta = isDeletedRow ? getDeletedScheduleMeta(entry) : null;
-        const logKey = String(entry._id || `${srcLabel}_${entry.timestamp || entry._createdDate || globalIdx}_${globalIdx}`);
-        const isOpen = expandedSet.has(logKey);
-        const tsFormatted = formatTijuanaLogTimestamp(entry.timestamp || entry.dateIso || entry.date || entry.createdAt || entry._createdDate || '');
-        const rawMsg = entry.message ?? entry.msg ?? entry.text ?? entry.log ?? entry.details ?? entry.error ?? entry.description ?? entry;
-        const fullRawMsg = typeof rawMsg === 'string' ? rawMsg : JSON.stringify(rawMsg);
-
-        const whResolved = isWebhookRow ? resolveWebhookLogInfo(entry, fullRawMsg) : null;
-        const displayPlain = isWebhookRow ? whResolved.summary : `${srcLabel}: ${summarizeLogMessage(fullRawMsg)}`;
-        const detailPlain = isWebhookRow ? whResolved.detailText : fullRawMsg;
-
-        const displayHtml = isWebhookRow
-            ? formatWebhookSummaryHtml(displayPlain)
-            : `<span class="log-tok-plain">${escapeHtmlBasic(displayPlain)}</span>`;
-        const detailHtml = formatLogDetailHtml(detailPlain);
-
-        const borderColor = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : 'var(--border)');
-        const bgColor = delMeta ? delMeta.rowBg : 'transparent';
-        const tagLabel = delMeta ? delMeta.badgeText : sev.label;
-        const filterStyle = delMeta && delMeta.grayscale ? 'filter:grayscale(100%);' : '';
-
-        return `
-            <div class="wix-log-item ${sev.isError ? 'is-error' : ''}" data-log-key="${escapeHtmlBasic(logKey)}" style="border:1px solid ${borderColor};border-left:4px solid ${borderColor};background:${bgColor};${filterStyle}">
-                <div class="wix-log-head">
-                    <div class="wix-log-head-left">
-                        <span class="mono-tag">#${globalIdx + 1}</span>
-                        <span class="mono-tag" style="${delMeta ? `color:${delMeta.accent};border-color:${delMeta.accent};` : ''}">[${escapeHtmlBasic(tagLabel)}]</span>
-                        <strong class="wix-log-summary" style="${delMeta ? `color:${delMeta.accent};` : ''}">${displayHtml}</strong>
-                    </div>
-                    <div class="wix-log-head-right">
-                        <span>${escapeHtmlBasic(tsFormatted)}</span>
-                        <button type="button" class="btn-teal btn-sm wix-log-toggle-btn" data-toggle-log="${escapeHtmlBasic(logKey)}">
-                            <span>${isOpen ? 'Ocultar' : 'Detalle'}</span>
-                        </button>
-                    </div>
-                </div>
-                <div class="wix-log-msg wix-log-detail-box" data-log-detail style="display:${isOpen ? 'block' : 'none'};">${detailHtml}</div>
-            </div>
-        `;
-    }).join('');
-
-    const paginationHtml = `
-        <div class="batch-bar wix-logs-sticky-pager">
-            <span class="mono-tag">Mostrando ${startIdx + 1}–${Math.min(startIdx + pageSlice.length, totalItems)} de ${totalItems} · Auto-refresh 30s</span>
-            <div class="pager-stepper">
-                <button type="button" class="pager-btn" data-wix-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''} title="Página anterior">
-                    <i class="fa-solid fa-chevron-left"></i><span>&lt;</span>
-                </button>
-                <span class="mono-tag pager-label">Pág ${currentPage} / ${totalPages}</span>
-                <button type="button" class="pager-btn" data-wix-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''} title="Página siguiente">
-                    <i class="fa-solid fa-chevron-right"></i><span>&gt;</span>
-                </button>
-            </div>
+    const filterBarHtml = `
+        <div class="batch-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:0.45rem;margin-bottom:0.65rem;">
+            <input type="search" data-wix-exec-search class="grid-input" placeholder="Buscar en execution logs..." value="${escapeHtmlBasic(searchQuery || '')}" style="flex:1;min-width:190px;padding:0.35rem 0.6rem;" />
+            <select data-wix-exec-level class="grid-input compact-select">
+                <option value="all" ${lvlFilter === 'all' ? 'selected' : ''}>Nivel: Todos</option>
+                <option value="info" ${lvlFilter === 'info' ? 'selected' : ''}>INFO</option>
+                <option value="warning" ${lvlFilter === 'warning' ? 'selected' : ''}>WARNING</option>
+                <option value="error" ${lvlFilter === 'error' ? 'selected' : ''}>ERROR</option>
+                <option value="ok" ${lvlFilter === 'ok' ? 'selected' : ''}>OK</option>
+            </select>
+            <select data-wix-exec-type class="grid-input compact-select">
+                <option value="all" ${typeFilter === 'all' ? 'selected' : ''}>Tipo: Todos</option>
+                <option value="open" ${typeFilter === 'open' ? 'selected' : ''}>OPEN</option>
+                <option value="click" ${typeFilter === 'click' ? 'selected' : ''}>CLICK</option>
+                <option value="delivered" ${typeFilter === 'delivered' ? 'selected' : ''}>DELIVERED</option>
+                <option value="request" ${typeFilter === 'request' ? 'selected' : ''}>REQUEST</option>
+                <option value="bounce" ${typeFilter === 'bounce' ? 'selected' : ''}>BOUNCE</option>
+                <option value="unsub" ${typeFilter === 'unsub' ? 'selected' : ''}>UNSUB</option>
+                <option value="spam" ${typeFilter === 'spam' ? 'selected' : ''}>SPAM</option>
+                <option value="cron" ${typeFilter === 'cron' ? 'selected' : ''}>CRON</option>
+                <option value="webhook" ${typeFilter === 'webhook' ? 'selected' : ''}>WEBHOOK</option>
+            </select>
+            <select data-wix-exec-source class="grid-input compact-select">
+                <option value="all" ${srcFilter === 'all' ? 'selected' : ''}>Origen: Todos</option>
+                ${sources.map(s => `<option value="${escapeHtmlBasic(s.toLowerCase())}" ${srcFilter === s.toLowerCase() ? 'selected' : ''}>${escapeHtmlBasic(s)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn-teal btn-sm" data-wix-toggle-noisy>
+                <span>${APP_STATE.showHiddenNoisyWixLogs ? 'Ocultar ruido' : `Mostrar ocultos (${hiddenNoisyCount})`}</span>
+            </button>
         </div>
     `;
 
-    container.innerHTML = `${paginationHtml}<div class="stack-list">${itemsHtml}</div>`;
+    const listHtml = !totalItems
+        ? '<span class="mono-tag">Sin logs que coincidan con el filtro</span>'
+        : (() => {
+            const startIdx = (currentPage - 1) * WIX_LOGS_PAGE_SIZE;
+            const pageSlice = filtered.slice(startIdx, startIdx + WIX_LOGS_PAGE_SIZE);
 
-    container.querySelectorAll('[data-toggle-log]').forEach(btn => {
-        btn.addEventListener('click', ev => {
+            const itemsHtml = pageSlice.map((entry, idx) => {
+                const globalIdx = startIdx + idx;
+                const sev = classifyLogSeverity(entry);
+                const srcLabel = entry.source || entry.origin || entry.module || entry.component || entry.tag || 'WIX';
+                const isWebhookRow = String(srcLabel).toLowerCase() === 'post_brevowebhook';
+                const isDeletedRow = String(srcLabel).toUpperCase() === 'DELETED_SCHEDULE';
+                const delMeta = isDeletedRow ? getDeletedScheduleMeta(entry) : null;
+                const logKey = String(entry._id || `${srcLabel}_${entry.timestamp || entry._createdDate || globalIdx}_${globalIdx}`);
+                const isOpen = expandedSet.has(logKey);
+                const tsFormatted = formatTijuanaLogTimestamp(entry.timestamp || entry.dateIso || entry.date || entry.createdAt || entry._createdDate || '');
+                const rawMsg = entry.message ?? entry.msg ?? entry.text ?? entry.log ?? entry.details ?? entry.error ?? entry.description ?? entry;
+                const fullRawMsg = typeof rawMsg === 'string' ? rawMsg : JSON.stringify(rawMsg);
+
+                const logType = resolveLogTypeStyle(entry, fullRawMsg);
+                const whResolved = isWebhookRow ? resolveWebhookLogInfo(entry, fullRawMsg) : null;
+                const displayPlain = isWebhookRow ? whResolved.summary : `${srcLabel}: ${summarizeLogMessage(fullRawMsg)}`;
+                const detailPlain = isWebhookRow ? whResolved.detailText : fullRawMsg;
+
+                const displayHtml = isWebhookRow
+                    ? formatWebhookSummaryHtml(displayPlain)
+                    : `<span class="log-tok-plain">${escapeHtmlBasic(displayPlain)}</span>`;
+                const detailHtml = formatLogDetailHtml(detailPlain);
+
+                const borderColor = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : 'var(--border)');
+                const accentLeft = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : (logType.color || 'var(--border)'));
+                const bgColor = delMeta ? delMeta.rowBg : 'transparent';
+                const tagLabel = delMeta ? delMeta.badgeText : sev.label;
+                const filterStyle = delMeta && delMeta.grayscale ? 'filter:grayscale(100%);' : '';
+                const typeDotHtml = logType.color
+                    ? `<span title="${escapeHtmlBasic(logType.label || logType.key)}" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${escapeHtmlBasic(logType.color)};opacity:0.85;flex-shrink:0;"></span>`
+                    : '';
+
+                return `
+                    <div class="wix-log-item ${sev.isError ? 'is-error' : ''}" data-log-key="${escapeHtmlBasic(logKey)}" style="border:1px solid ${borderColor};border-left:3px solid ${accentLeft};background:${bgColor};${filterStyle}">
+                        <div class="wix-log-head" data-toggle-log="${escapeHtmlBasic(logKey)}" style="cursor:pointer;">
+                            <div class="wix-log-head-left">
+                                <span class="mono-tag">#${globalIdx + 1}</span>
+                                ${typeDotHtml}
+                                <span class="mono-tag" style="${delMeta ? `color:${delMeta.accent};border-color:${delMeta.accent};` : ''}">[${escapeHtmlBasic(tagLabel)}]</span>
+                                <strong class="wix-log-summary" style="${delMeta ? `color:${delMeta.accent};` : ''}">${displayHtml}</strong>
+                            </div>
+                            <div class="wix-log-head-right">
+                                <span>${escapeHtmlBasic(tsFormatted)}</span>
+                                <button type="button" class="btn-teal btn-sm wix-log-toggle-btn" data-toggle-log-btn="${escapeHtmlBasic(logKey)}">
+                                    <span>${isOpen ? 'Ocultar' : 'Detalle'}</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="wix-log-msg wix-log-detail-box" data-log-detail style="display:${isOpen ? 'block' : 'none'};">${detailHtml}</div>
+                    </div>
+                `;
+            }).join('');
+
+            const paginationHtml = `
+                <div class="batch-bar wix-logs-sticky-pager">
+                    <span class="mono-tag">Mostrando ${startIdx + 1}–${Math.min(startIdx + pageSlice.length, totalItems)} de ${totalItems} · Auto-refresh 30s</span>
+                    <div class="pager-stepper">
+                        <button type="button" class="pager-btn" data-wix-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''} title="Página anterior">
+                            <i class="fa-solid fa-chevron-left"></i><span>&lt;</span>
+                        </button>
+                        <span class="mono-tag pager-label">Pág ${currentPage} / ${totalPages}</span>
+                        <button type="button" class="pager-btn" data-wix-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''} title="Página siguiente">
+                            <i class="fa-solid fa-chevron-right"></i><span>&gt;</span>
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            return `${paginationHtml}<div class="stack-list">${itemsHtml}</div>`;
+        })();
+
+    let barEl = container.querySelector('[data-wix-exec-bar]');
+    let bodyEl = container.querySelector('[data-wix-exec-body]');
+
+    if (!barEl || !bodyEl) {
+        container.innerHTML = `<div data-wix-exec-bar>${filterBarHtml}</div><div data-wix-exec-body>${listHtml}</div>`;
+        barEl = container.querySelector('[data-wix-exec-bar]');
+        bodyEl = container.querySelector('[data-wix-exec-body]');
+
+        const searchEl = barEl.querySelector('[data-wix-exec-search]');
+        searchEl?.addEventListener('input', ev => {
+            APP_STATE.wixLogSearchQuery = ev.target.value || '';
+            saveWixLogPage(1);
+            renderFilteredWixLogs({
+                containerId,
+                badgeId,
+                logsList: APP_STATE.wixLogs || [],
+                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
+                searchQuery: APP_STATE.wixLogSearchQuery
+            });
+        });
+
+        barEl.querySelector('[data-wix-exec-level]')?.addEventListener('change', ev => {
+            APP_STATE.wixLogLevelFilter = ev.target.value;
+            saveWixLogPage(1);
+            renderFilteredWixLogs({
+                containerId,
+                badgeId,
+                logsList: APP_STATE.wixLogs || [],
+                levelFilter: APP_STATE.wixLogLevelFilter,
+                searchQuery: APP_STATE.wixLogSearchQuery || ''
+            });
+        });
+
+        barEl.querySelector('[data-wix-exec-type]')?.addEventListener('change', ev => {
+            APP_STATE.wixLogTypeFilter = ev.target.value;
+            saveWixLogPage(1);
+            renderFilteredWixLogs({
+                containerId,
+                badgeId,
+                logsList: APP_STATE.wixLogs || [],
+                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
+                searchQuery: APP_STATE.wixLogSearchQuery || ''
+            });
+        });
+
+        barEl.querySelector('[data-wix-exec-source]')?.addEventListener('change', ev => {
+            APP_STATE.wixLogSourceFilter = ev.target.value;
+            saveWixLogPage(1);
+            renderFilteredWixLogs({
+                containerId,
+                badgeId,
+                logsList: APP_STATE.wixLogs || [],
+                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
+                searchQuery: APP_STATE.wixLogSearchQuery || ''
+            });
+        });
+
+        barEl.querySelector('[data-wix-toggle-noisy]')?.addEventListener('click', () => {
+            APP_STATE.showHiddenNoisyWixLogs = !APP_STATE.showHiddenNoisyWixLogs;
+            saveWixLogPage(1);
+            renderFilteredWixLogs({
+                containerId,
+                badgeId,
+                logsList: APP_STATE.wixLogs || [],
+                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
+                searchQuery: APP_STATE.wixLogSearchQuery || ''
+            });
+        });
+    } else {
+        const noisyBtnSpan = barEl.querySelector('[data-wix-toggle-noisy] span');
+        if (noisyBtnSpan) {
+            noisyBtnSpan.textContent = APP_STATE.showHiddenNoisyWixLogs
+                ? 'Ocultar ruido'
+                : `Mostrar ocultos (${hiddenNoisyCount})`;
+        }
+        const searchEl = barEl.querySelector('[data-wix-exec-search]');
+        if (searchEl && document.activeElement !== searchEl && searchEl.value !== (searchQuery || '')) {
+            searchEl.value = searchQuery || '';
+        }
+        const levelEl = barEl.querySelector('[data-wix-exec-level]');
+        if (levelEl && document.activeElement !== levelEl) levelEl.value = lvlFilter;
+        const typeEl = barEl.querySelector('[data-wix-exec-type]');
+        if (typeEl && document.activeElement !== typeEl) typeEl.value = typeFilter;
+        const sourceEl = barEl.querySelector('[data-wix-exec-source]');
+        if (sourceEl && document.activeElement !== sourceEl) sourceEl.value = srcFilter;
+    }
+
+    bodyEl.innerHTML = listHtml;
+
+    const toggleLogDetail = (key, itemEl) => {
+        if (!key || !itemEl) return;
+        const detailEl = itemEl.querySelector('[data-log-detail]');
+        const btnSpan = itemEl.querySelector('[data-toggle-log-btn] span');
+        const nowExpanded = !expandedSet.has(key);
+        if (nowExpanded) expandedSet.add(key);
+        else expandedSet.delete(key);
+        APP_STATE.expandedWixLogIds = Array.from(expandedSet);
+        if (detailEl) detailEl.style.display = nowExpanded ? 'block' : 'none';
+        if (btnSpan) btnSpan.textContent = nowExpanded ? 'Ocultar' : 'Detalle';
+    };
+
+    bodyEl.querySelectorAll('[data-toggle-log]').forEach(headEl => {
+        headEl.addEventListener('click', ev => {
             ev.stopPropagation();
-            const key = btn.dataset.toggleLog;
-            const itemEl = btn.closest('.wix-log-item');
-            const detailEl = itemEl ? itemEl.querySelector('[data-log-detail]') : null;
-            const nowExpanded = !expandedSet.has(key);
-            if (nowExpanded) expandedSet.add(key);
-            else expandedSet.delete(key);
-            APP_STATE.expandedWixLogIds = Array.from(expandedSet);
-            if (detailEl) detailEl.style.display = nowExpanded ? 'block' : 'none';
-            btn.querySelector('span').textContent = nowExpanded ? 'Ocultar' : 'Detalle';
+            const key = headEl.dataset.toggleLog;
+            const itemEl = headEl.closest('.wix-log-item');
+            toggleLogDetail(key, itemEl);
         });
     });
 
-    container.querySelectorAll('[data-wix-page]').forEach(btn => {
+    bodyEl.querySelectorAll('.wix-log-item').forEach(itemEl => {
+        itemEl.addEventListener('click', ev => {
+            if (ev.target.closest('[data-log-detail]')) return;
+            const key = itemEl.dataset.logKey;
+            toggleLogDetail(key, itemEl);
+        });
+    });
+
+    bodyEl.querySelectorAll('[data-wix-page]').forEach(btn => {
         btn.addEventListener('click', ev => {
             ev.stopPropagation();
             if (btn.disabled) return;
             saveWixLogPage(Number(btn.dataset.wixPage));
-            renderFilteredWixLogs({ containerId, badgeId, logsList, levelFilter, searchQuery });
+            renderFilteredWixLogs({
+                containerId,
+                badgeId,
+                logsList: APP_STATE.wixLogs || [],
+                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
+                searchQuery: APP_STATE.wixLogSearchQuery || ''
+            });
         });
     });
 }
