@@ -40,27 +40,105 @@ function getContactCategoryIdsWithoutBlocked(contact) {
     );
 }
 
+async function runBatchWithProgress({ title, items, concurrency = 8, getLabel, worker }) {
+    const list = Array.isArray(items) ? items : [];
+    const total = list.length;
+    if (!total) return [];
+
+    let overlay = document.getElementById('batchProgressOverlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'batchProgressOverlay';
+        overlay.className = 'sched-wh-overlay';
+        overlay.innerHTML = `
+            <div class="sched-wh-dialog" style="width:min(520px,100%);padding:1.25rem;gap:0.85rem;">
+                <div class="csv-summary-head">
+                    <span id="batchProgressTitle" class="badge-gold">PROCESANDO</span>
+                    <span id="batchProgressPct" class="mono-tag">0%</span>
+                </div>
+                <div class="cat-progress-track" style="height:10px;margin-top:0;">
+                    <div id="batchProgressBar" class="cat-progress-fill" style="width:0%;"></div>
+                </div>
+                <div id="batchProgressCurrent" class="mono-tag" style="color:var(--text-main);word-break:break-word;">Preparando...</div>
+                <div id="batchProgressCounts" class="muted-copy">0 / ${total}</div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+    }
+
+    const titleEl = document.getElementById('batchProgressTitle');
+    const pctEl = document.getElementById('batchProgressPct');
+    const barEl = document.getElementById('batchProgressBar');
+    const curEl = document.getElementById('batchProgressCurrent');
+    const cntEl = document.getElementById('batchProgressCounts');
+
+    if (titleEl) titleEl.textContent = title || 'PROCESANDO';
+
+    let done = 0;
+    const results = [];
+
+    const updateProgress = label => {
+        const pct = Math.min(100, Math.round((done / total) * 100));
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        if (barEl) barEl.style.width = `${pct}%`;
+        if (curEl) curEl.textContent = label;
+        if (cntEl) cntEl.textContent = `${done} / ${total}`;
+    };
+
+    overlay.classList.remove('hidden-view');
+    updateProgress('Iniciando lote...');
+
+    for (let i = 0; i < total; i += concurrency) {
+        const chunk = list.slice(i, i + concurrency);
+        const firstLabel = getLabel ? getLabel(chunk[0], i) : String(chunk[0]);
+        updateProgress(`Procesando (${done + 1}-${Math.min(total, done + chunk.length)} de ${total}): ${firstLabel}`);
+
+        const settled = await Promise.allSettled(
+            chunk.map((item, idx) => worker(item, i + idx))
+        );
+        results.push(...settled);
+
+        done += chunk.length;
+        const lastLabel = getLabel ? getLabel(chunk[chunk.length - 1], i + chunk.length - 1) : String(chunk[chunk.length - 1]);
+        updateProgress(`Completados ${done}/${total}: ${lastLabel}`);
+    }
+
+    updateProgress('Actualizando lista...');
+    overlay.classList.add('hidden-view');
+    return results;
+}
+
 async function unblockContactsToUncategorized(contactsList) {
     const items = (Array.isArray(contactsList) ? contactsList : [contactsList]).filter(Boolean);
     if (!items.length) return;
 
-    for (const contact of items) {
-        const remainingIds = getContactCategoryIdsWithoutBlocked(contact);
-        const nextCatId = remainingIds[0] || '';
-        await callBackend('api', {
-            entity: 'contacts',
-            action: 'save',
-            payload: {
-                ...contact,
-                _id: contact._id,
-                categoryId: nextCatId,
-                category_id: nextCatId,
-                categoryIds: remainingIds,
-                active: true,
-                status: 'active'
-            }
-        });
-    }
+    const blockedIds = getBlockedCategoryIds();
+
+    await runBatchWithProgress({
+        title: 'DESBLOQUEANDO',
+        items,
+        concurrency: 8,
+        getLabel: contact => contact.email || contact.name || contact._id,
+        worker: contact => {
+            const remainingIds = Array.from(getContactCategoryIds(contact)).filter(
+                id => !blockedIds.has(String(id).trim().toLowerCase())
+            );
+            const nextCatId = remainingIds[0] || '';
+            return callBackend('api', {
+                entity: 'contacts',
+                action: 'save',
+                payload: {
+                    ...contact,
+                    _id: contact._id,
+                    categoryId: nextCatId,
+                    category_id: nextCatId,
+                    categoryIds: remainingIds,
+                    active: true,
+                    status: 'active'
+                }
+            });
+        }
+    });
 
     await syncRecord('contacts', 'list');
     await syncRecord('categories', 'list');
@@ -278,11 +356,14 @@ function renderContactsPaginationBar(meta) {
             </div>
             <input type="number" id="contactsPageSizeInput" class="grid-input compact-select custom-page-size-input" min="1" max="5000" value="${currentSize > 0 ? currentSize : 24}" aria-label="Cantidad por página">
             <div class="pager-stepper">
-                <button type="button" id="contactsPrevPageBtn" class="pager-btn" ${meta.page <= 1 ? 'disabled' : ''} aria-label="Página anterior">
+                <button type="button" id="contactsPrevPageBtn" class="pager-btn" aria-label="Página anterior">
                     <i class="fa-solid fa-chevron-left"></i>
                 </button>
-                <span class="mono-tag pager-label">${meta.page} / ${meta.totalPages}</span>
-                <button type="button" id="contactsNextPageBtn" class="pager-btn" ${meta.page >= meta.totalPages ? 'disabled' : ''} aria-label="Página siguiente">
+                <span class="mono-tag pager-label" style="display:inline-flex;align-items:center;gap:2px;">
+                    <span id="contactsPageJumpTrigger" contenteditable="true" spellcheck="false" role="textbox" aria-label="Número de página" style="outline:none;border:none;background:transparent;color:inherit;font:inherit;padding:0;margin:0;min-width:1ch;text-align:right;cursor:text;">${meta.page}</span>
+                    <span>/ ${meta.totalPages}</span>
+                </span>
+                <button type="button" id="contactsNextPageBtn" class="pager-btn" aria-label="Página siguiente">
                     <i class="fa-solid fa-chevron-right"></i>
                 </button>
             </div>
@@ -331,13 +412,42 @@ function renderContactsPaginationBar(meta) {
     }
 
     document.getElementById('contactsPrevPageBtn')?.addEventListener('click', () => {
-        APP_STATE.contactsPage = Math.max(1, APP_STATE.contactsPage - 1);
+        APP_STATE.contactsPage = APP_STATE.contactsPage <= 1 ? meta.totalPages : APP_STATE.contactsPage - 1;
         renderRecordList('contacts');
     });
     document.getElementById('contactsNextPageBtn')?.addEventListener('click', () => {
-        APP_STATE.contactsPage = Math.min(meta.totalPages, APP_STATE.contactsPage + 1);
+        APP_STATE.contactsPage = APP_STATE.contactsPage >= meta.totalPages ? 1 : APP_STATE.contactsPage + 1;
         renderRecordList('contacts');
     });
+
+    const pageJump = document.getElementById('contactsPageJumpTrigger');
+    if (pageJump) {
+        const commitJump = () => {
+            const digits = String(pageJump.textContent || '').replace(/\D+/g, '');
+            if (!digits) {
+                pageJump.textContent = String(meta.page);
+                return;
+            }
+            const nextPage = Math.min(meta.totalPages, Math.max(1, Number(digits)));
+            pageJump.textContent = String(nextPage);
+            if (nextPage !== APP_STATE.contactsPage) {
+                APP_STATE.contactsPage = nextPage;
+                renderRecordList('contacts');
+            }
+        };
+        pageJump.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                commitJump();
+                pageJump.blur();
+            } else if (ev.key === 'Escape') {
+                ev.preventDefault();
+                pageJump.textContent = String(meta.page);
+                pageJump.blur();
+            }
+        });
+        pageJump.addEventListener('blur', commitJump);
+    }
 }
 
 function parseCsvLine(line, delimiter = ',') {
@@ -480,12 +590,20 @@ function resolveContactNameForRow(row, nCol, eCol, config = getNameExtractorConf
     const explicitName = nCol ? String(row[nCol] || '').trim() : '';
     if (explicitName) return explicitName;
 
-    const srcCol = config.sourceColIndex && config.sourceColIndex !== '__email__'
-        ? APP_STATE.csvHeaders[Number(config.sourceColIndex)] || ''
+    const fallbackCfg = {
+        sourceColIndex: '__email__',
+        delimiters: ['@', '.', '_', '-'],
+        casing: 'title',
+        stripNumbers: false,
+        firstTokenOnly: false,
+        ...(config || {})
+    };
+    const srcCol = fallbackCfg.sourceColIndex && fallbackCfg.sourceColIndex !== '__email__'
+        ? APP_STATE.csvHeaders[Number(fallbackCfg.sourceColIndex)] || ''
         : eCol;
     const rawSource = srcCol ? row[srcCol] : '';
     const rawEmail = eCol ? row[eCol] : '';
-    return deriveNameFromFieldValue(rawSource, rawEmail, config);
+    return deriveNameFromFieldValue(rawSource, rawEmail, fallbackCfg);
 }
 
 async function quickCreateCategoryFromCsv() {
@@ -499,16 +617,31 @@ async function quickCreateCategoryFromCsv() {
     }
 
     await syncRecord('categories', 'save', { name, color });
+    await syncRecord('categories', 'list');
+    refreshSelectorOptions();
     if (nameInput) nameInput.value = '';
 
     const created = (APP_STATE.records.categories || []).find(
         c => String(c.name || '').trim().toLowerCase() === name.toLowerCase()
     );
+    const mapCatSel = document.getElementById('mapCategorySelect');
     const contactCatSel = document.getElementById('contactCategorySelect');
-    if (created && contactCatSel) {
-        contactCatSel.value = String(created._id);
-        syncCustomDropdownFromSelect(contactCatSel);
+    if (created) {
+        if (mapCatSel) {
+            mapCatSel.value = String(created._id);
+            syncCustomDropdownFromSelect(mapCatSel, () => {
+                syncQuickCategoryCreatorVisibility();
+                renderCsvPreview();
+                syncContactsTopPanelsHeight();
+            });
+        }
+        if (contactCatSel) {
+            contactCatSel.value = String(created._id);
+            syncCustomDropdownFromSelect(contactCatSel);
+        }
     }
+    syncCsvQuickCategoryDropdown();
+    syncQuickCategoryCreatorVisibility();
     renderCsvPreview();
 }
 
@@ -686,37 +819,7 @@ function ensureContactsTopGridAndQuickCreator() {
         mapperBox.appendChild(quickBox);
         initColorPresets('csvQuickCategoryColorPresets', 'csvQuickCategoryColor', CATEGORY_COLOR_PRESETS);
 
-        document.getElementById('csvQuickCategorySaveBtn')?.addEventListener('click', async () => {
-            const nameInput = document.getElementById('csvQuickCategoryName');
-            const colorInput = document.getElementById('csvQuickCategoryColor');
-            const name = String(nameInput?.value || '').trim();
-            const color = String(colorInput?.value || '#5aa9d6').trim() || '#5aa9d6';
-            if (!name) return;
-
-            await syncRecord('categories', 'save', { name, color });
-            if (nameInput) nameInput.value = '';
-
-            const created = (APP_STATE.records.categories || []).find(
-                c => String(c.name || '').trim().toLowerCase() === name.toLowerCase()
-            );
-            if (created) {
-                const mapCatSel = document.getElementById('mapCategorySelect');
-                const contactCatSel = document.getElementById('contactCategorySelect');
-                if (mapCatSel) {
-                    mapCatSel.value = String(created._id);
-                    syncCustomDropdownFromSelect(mapCatSel, () => {
-                        syncQuickCategoryCreatorVisibility();
-                        renderCsvPreview();
-                    });
-                }
-                if (contactCatSel) {
-                    contactCatSel.value = String(created._id);
-                    syncCustomDropdownFromSelect(contactCatSel);
-                }
-            }
-            syncQuickCategoryCreatorVisibility();
-            renderCsvPreview();
-        });
+        document.getElementById('csvQuickCategorySaveBtn')?.addEventListener('click', quickCreateCategoryFromCsv);
     }
 }
 
@@ -747,8 +850,8 @@ function ensureNameExtractorControls() {
                     <div class="field-group">
                         <label for="csvNameCasing">Formato de texto</label>
                         <select id="csvNameCasing" class="grid-input">
-                            <option value="preserve">Mantener original</option>
                             <option value="title">Nombre Propio</option>
+                            <option value="preserve">Mantener original</option>
                             <option value="upper">MAYÚSCULAS</option>
                             <option value="lower">minúsculas</option>
                         </select>
@@ -825,6 +928,11 @@ function ensureNameExtractorControls() {
             if (prevVal) srcSel.value = prevVal;
             syncCustomDropdownFromSelect(srcSel, renderCsvPreview);
         }
+        const casingSel = document.getElementById('csvNameCasing');
+        if (casingSel && !casingSel.dataset.initializedTitle) {
+            casingSel.value = 'title';
+            casingSel.dataset.initializedTitle = '1';
+        }
         const card = document.getElementById('csvNameExtractorCard');
         const quickCatPanel = document.getElementById('csvQuickCategoryPanel');
         const tagsNotesSec = document.getElementById('csvTagsNotesSection');
@@ -852,7 +960,7 @@ function renderCsvMapper() {
 
     const options = APP_STATE.csvHeaders.map((h, idx) => `<option value="${idx}">${h}</option>`).join('');
     emailSel.innerHTML = options;
-    nameSel.innerHTML = `<option value="">-- Omitir (extraer del campo) --</option><option value="__extract__">Extraer con delimitadores</option>${options}`;
+    nameSel.innerHTML = `<option value="__extract__">Extraer con delimitadores</option><option value="">-- Omitir (extraer del campo) --</option>${options}`;
 
     const categories = APP_STATE.records.categories || [];
     const currentCat = document.getElementById('contactCategorySelect')?.value || catSel.value || '';
@@ -871,9 +979,8 @@ function renderCsvMapper() {
     if (eIdx >= 0) emailSel.value = String(eIdx);
     if (nIdx >= 0) {
         nameSel.value = String(nIdx);
-    } else if (APP_STATE.csvHeaders.length > 0) {
-        const fallbackIdx = APP_STATE.csvHeaders.findIndex((_, idx) => String(idx) !== emailSel.value);
-        nameSel.value = String(fallbackIdx >= 0 ? fallbackIdx : 0);
+    } else {
+        nameSel.value = '__extract__';
     }
 
     ensureNameExtractorControls();
@@ -991,13 +1098,14 @@ async function processMappedCsvImport() {
     const sharedTags = Array.from(new Set(String(csvTagsVal).split(',').map(t => t.trim().toLowerCase()).filter(Boolean)));
     const sharedNotes = String(csvNotesVal).trim() || parsedExtra.notes || '';
 
+    const categoriesById = new Map(
+        (APP_STATE.records.categories || []).map(cat => [String(cat._id), cat.name || ''])
+    );
     const existingByEmail = new Map(
         (APP_STATE.records.contacts || []).map(c => [normalizeEmail(c.email), c])
     );
-    const seenCsvEmails = new Set();
 
-    const valid = [];
-    const duplicates = [];
+    const lastCsvRowByEmail = new Map();
     const invalid = [];
 
     (APP_STATE.csvRows || []).forEach((row, idx) => {
@@ -1021,18 +1129,32 @@ async function processMappedCsvImport() {
             invalid.push(entry);
             return;
         }
-        if (existingByEmail.has(email) || seenCsvEmails.has(email)) {
-            duplicates.push({ ...entry, _existing: existingByEmail.get(email) || null });
-            return;
+        lastCsvRowByEmail.set(email, entry);
+    });
+
+    const valid = [];
+    const duplicates = [];
+
+    lastCsvRowByEmail.forEach((entry, email) => {
+        if (existingByEmail.has(email)) {
+            const ex = existingByEmail.get(email) || null;
+            const exCatId = String(ex?.categoryId || ex?.category_id || '').trim();
+            const exCatName = exCatId ? (categoriesById.get(exCatId) || exCatId) : 'Sin categoría';
+            duplicates.push({ ...entry, _existing: ex, _existingCatName: exCatName });
+        } else {
+            valid.push(entry);
         }
-        seenCsvEmails.add(email);
-        valid.push(entry);
     });
 
     if (!valid.length && !duplicates.length && !invalid.length) {
         notifyStatus('Sin filas válidas');
         return;
     }
+
+    const otherCategoryDups = duplicates.filter(d => {
+        const exCat = String(d._existing?.categoryId || d._existing?.category_id || '').trim();
+        return exCat && (!targetCatId || exCat !== String(targetCatId));
+    });
 
     let modal = document.getElementById('csvImportSummaryModal');
     if (!modal) {
@@ -1042,9 +1164,48 @@ async function processMappedCsvImport() {
         document.getElementById('csvMapperBox')?.insertAdjacentElement('afterend', modal);
     }
 
+    const subscribersPanel = document.getElementById('contactsListContainer')?.closest('.grid-panel');
+    const topSplit = document.getElementById('contactsTopSplitLayout');
+    const section = document.getElementById('section-contacts');
+
     const totalRows = valid.length + duplicates.length + invalid.length;
     const pct = n => totalRows ? Math.round((n / totalRows) * 100) : 0;
     const fmtSample = arr => arr.slice(0, 5).map(r => `<span class="csv-sample-chip">${r._rawEmail || r.email || '(vacío)'}</span>`).join('') || '<span class="muted-copy">-</span>';
+
+    let dupPage = 1;
+    const dupPageSize = 12;
+
+    const renderConflictsSection = () => {
+        if (!duplicates.length) return '';
+        const totalPages = Math.max(1, Math.ceil(duplicates.length / dupPageSize));
+        dupPage = Math.min(Math.max(1, dupPage), totalPages);
+        const start = (dupPage - 1) * dupPageSize;
+        const pageItems = duplicates.slice(start, start + dupPageSize);
+
+        const cardsHtml = pageItems.map(d => `
+            <div class="csv-conflict-item" style="padding:8px 10px;border:1px solid var(--border-subtle,#334155);border-radius:4px;">
+                <div class="mono-tag">${d.email}</div>
+                <div class="muted-copy">${d._existing?.name || d.name || '-'}</div>
+                <div class="badge-teal">Actual: ${d._existingCatName}</div>
+            </div>
+        `).join('');
+
+        return `
+            <div id="csvConflictsWrapper" style="margin-top:10px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                    <span class="mono-tag">Conflictos (${start + 1}-${start + pageItems.length} de ${duplicates.length})</span>
+                    <div class="pager-stepper">
+                        <button type="button" id="csvDupPrevBtn" class="pager-btn" ${dupPage <= 1 ? 'disabled' : ''} aria-label="Página anterior">&lt;</button>
+                        <span class="mono-tag pager-label">${dupPage} / ${totalPages}</span>
+                        <button type="button" id="csvDupNextBtn" class="pager-btn" ${dupPage >= totalPages ? 'disabled' : ''} aria-label="Página siguiente">&gt;</button>
+                    </div>
+                </div>
+                <div class="csv-conflicts-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;">
+                    ${cardsHtml}
+                </div>
+            </div>
+        `;
+    };
 
     modal.classList.remove('hidden-view');
     modal.innerHTML = `
@@ -1083,23 +1244,87 @@ async function processMappedCsvImport() {
                 <div class="csv-sample-list">${fmtSample(invalid)}</div>
             </div>
         </div>
+        <div id="csvConflictsSlot">${renderConflictsSection()}</div>
         <div class="csv-summary-footer">
-            <label class="mg-check-pill"><input type="checkbox" id="csvUpdateExistingCheckbox"><span>Actualizar existentes</span></label>
+            <div class="field-group">
+                <label for="csvDupActionSelect">Contactos ya existentes (${duplicates.length}, en otra categoría: ${otherCategoryDups.length})</label>
+                <select id="csvDupActionSelect" class="grid-input compact-select">
+                    <option value="skip">Omitir existentes</option>
+                    <option value="add_anyway">Agregar de todos modos (múltiples categorías)</option>
+                    <option value="replace_old">Borrar viejos e importar nuevos</option>
+                    <option value="move">Mover a nueva categoría (sin duplicar)</option>
+                    <option value="update">Actualizar datos y categoría</option>
+                </select>
+            </div>
             <div class="action-row">
                 <button type="button" id="confirmCsvSummaryBtn" class="btn-gold btn-sm">Ejecutar importación</button>
                 <button type="button" id="cancelCsvSummaryBtn" class="btn-teal btn-sm">Cancelar</button>
             </div>
         </div>
     `;
+
+    const bindConflictPager = () => {
+        const slot = document.getElementById('csvConflictsSlot');
+        if (!slot) return;
+        slot.innerHTML = renderConflictsSection();
+        document.getElementById('csvDupPrevBtn')?.addEventListener('click', () => {
+            dupPage = Math.max(1, dupPage - 1);
+            bindConflictPager();
+            syncContactsTopPanelsHeight();
+        });
+        document.getElementById('csvDupNextBtn')?.addEventListener('click', () => {
+            const totalPages = Math.max(1, Math.ceil(duplicates.length / dupPageSize));
+            dupPage = Math.min(totalPages, dupPage + 1);
+            bindConflictPager();
+            syncContactsTopPanelsHeight();
+        });
+    };
+    bindConflictPager();
+
+    [section, topSplit, modal].forEach(el => {
+        if (!el) return;
+        el.style.overflow = 'visible';
+        el.style.transform = 'none';
+    });
+    if (subscribersPanel) {
+        subscribersPanel.style.position = 'relative';
+        subscribersPanel.style.zIndex = '0';
+    }
+
+    const dupSel = document.getElementById('csvDupActionSelect');
+    if (dupSel) {
+        syncCustomDropdownFromSelect(dupSel);
+        const dupWrap = dupSel.closest('.mg-dropdown, .custom-select-wrap, .dropdown, .select-wrap') || dupSel.parentElement;
+        if (dupWrap) {
+            const menu = dupWrap.querySelector('.mg-dropdown-menu, .custom-select-menu, .custom-select-options, .dropdown-menu, [role="listbox"]');
+            const positionMenu = () => {
+                if (!menu) return;
+                const rect = dupWrap.getBoundingClientRect();
+                menu.style.position = 'fixed';
+                menu.style.top = `${Math.round(rect.bottom + 4)}px`;
+                menu.style.left = `${Math.round(rect.left)}px`;
+                menu.style.width = `${Math.round(rect.width)}px`;
+                menu.style.right = 'auto';
+                menu.style.bottom = 'auto';
+                menu.style.zIndex = '2147483647';
+            };
+            dupWrap.addEventListener('click', () => requestAnimationFrame(positionMenu));
+            window.addEventListener('scroll', positionMenu, { passive: true });
+            window.addEventListener('resize', positionMenu, { passive: true });
+        }
+    }
     syncContactsTopPanelsHeight();
 
-    document.getElementById('cancelCsvSummaryBtn').addEventListener('click', () => {
+    const cleanupModal = () => {
         modal.classList.add('hidden-view');
+        if (subscribersPanel) subscribersPanel.style.zIndex = '';
         syncContactsTopPanelsHeight();
-    });
+    };
+
+    document.getElementById('cancelCsvSummaryBtn').addEventListener('click', cleanupModal);
 
     document.getElementById('confirmCsvSummaryBtn').addEventListener('click', async () => {
-        const updateExisting = Boolean(document.getElementById('csvUpdateExistingCheckbox')?.checked);
+        const dupAction = document.getElementById('csvDupActionSelect')?.value || 'skip';
         const cleanValid = valid.map(({ email, name, categoryId, tags, notes, active }) => ({
             email,
             name,
@@ -1109,33 +1334,130 @@ async function processMappedCsvImport() {
             active
         }));
 
-        if (cleanValid.length) {
-            await syncRecord('contacts', 'bulkInsert', { items: cleanValid });
+        const removeTargets = (dupAction === 'replace_old' && duplicates.length)
+            ? duplicates.filter(d => d._existing && d._existing._id)
+            : [];
+        const updateTargets = (dupAction !== 'replace_old' && duplicates.length && (dupAction === 'move' || dupAction === 'update'))
+            ? duplicates.filter(d => d._existing && d._existing._id)
+            : [];
+        const insertItems = (dupAction === 'replace_old' && duplicates.length)
+            ? cleanValid.concat(
+                duplicates.map(d => ({
+                    email: d.email,
+                    name: d.name || d._existing?.name || '',
+                    categoryId: targetCatId || d._existing?.categoryId || '',
+                    tags: d.tags?.length ? d.tags : (d._existing?.tags || []),
+                    notes: d.notes || d._existing?.notes || '',
+                    active: true
+                }))
+            )
+            : (dupAction === 'add_anyway' && duplicates.length)
+                ? cleanValid.concat(
+                    duplicates.map(d => ({
+                        email: d.email,
+                        name: d.name || d._existing?.name || '',
+                        categoryId: targetCatId,
+                        tags: d.tags?.length ? d.tags : (d._existing?.tags || []),
+                        notes: d.notes || d._existing?.notes || '',
+                        active: true
+                    }))
+                )
+                : cleanValid;
+
+        const chunkSize = 25;
+        const insertChunks = [];
+        for (let i = 0; i < insertItems.length; i += chunkSize) {
+            insertChunks.push(insertItems.slice(i, i + chunkSize));
         }
 
-        if (updateExisting && duplicates.length) {
-            for (const dup of duplicates) {
-                if (dup._existing && dup._existing._id) {
-                    await syncRecord('contacts', 'save', {
-                        _id: dup._existing._id,
-                        email: dup.email,
-                        name: dup.name || dup._existing.name || '',
-                        categoryId: dup.categoryId || dup._existing.categoryId || '',
-                        tags: dup.tags?.length ? dup.tags : (dup._existing.tags || []),
-                        notes: dup.notes || dup._existing.notes || '',
-                        active: dup._existing.active !== false
-                    });
-                }
-            }
+        const totalSteps = removeTargets.length + insertChunks.length + updateTargets.length;
+        let doneSteps = 0;
+
+        let progressOverlay = document.getElementById('csvImportProgressOverlay');
+        if (!progressOverlay) {
+            progressOverlay = document.createElement('div');
+            progressOverlay.id = 'csvImportProgressOverlay';
+            progressOverlay.className = 'sched-wh-overlay';
+            progressOverlay.innerHTML = `
+                <div class="sched-wh-dialog" style="width:min(520px,100%);padding:1.25rem;gap:0.85rem;">
+                    <div class="csv-summary-head">
+                        <span class="badge-gold">IMPORTANDO CSV</span>
+                        <span id="csvImportProgressPct" class="mono-tag">0%</span>
+                    </div>
+                    <div class="cat-progress-track" style="height:10px;margin-top:0;">
+                        <div id="csvImportProgressBar" class="cat-progress-fill" style="width:0%;"></div>
+                    </div>
+                    <div id="csvImportProgressCurrent" class="mono-tag" style="color:var(--text-main);word-break:break-word;">Preparando...</div>
+                    <div id="csvImportProgressCounts" class="muted-copy">0 / ${totalSteps}</div>
+                </div>
+            `;
+            document.body.appendChild(progressOverlay);
         }
 
-        modal.classList.add('hidden-view');
+        const pctEl = document.getElementById('csvImportProgressPct');
+        const barEl = document.getElementById('csvImportProgressBar');
+        const curEl = document.getElementById('csvImportProgressCurrent');
+        const cntEl = document.getElementById('csvImportProgressCounts');
+
+        const updateProgress = label => {
+            const pctVal = totalSteps ? Math.min(100, Math.round((doneSteps / totalSteps) * 100)) : 100;
+            if (pctEl) pctEl.textContent = `${pctVal}%`;
+            if (barEl) barEl.style.width = `${pctVal}%`;
+            if (curEl) curEl.textContent = label;
+            if (cntEl) cntEl.textContent = `${doneSteps} / ${totalSteps}`;
+        };
+
+        progressOverlay.classList.remove('hidden-view');
+        updateProgress('Iniciando importación...');
+
+        for (const dup of removeTargets) {
+            updateProgress(`Eliminando: ${dup.email}`);
+            await callBackend('api', {
+                entity: 'contacts',
+                action: 'remove',
+                payload: { _id: dup._existing._id }
+            });
+            doneSteps++;
+            updateProgress(`Eliminado: ${dup.email}`);
+        }
+
+        for (let i = 0; i < insertChunks.length; i++) {
+            const batch = insertChunks[i];
+            const firstLabel = batch[0]?.email || '';
+            updateProgress(`Agregando lote ${i + 1}/${insertChunks.length}: ${firstLabel}`);
+            await syncRecord('contacts', 'bulkInsert', { items: batch });
+            doneSteps++;
+            updateProgress(`Lote ${i + 1}/${insertChunks.length} completado`);
+        }
+
+        for (const dup of updateTargets) {
+            const nextCat = targetCatId || dup._existing.categoryId || '';
+            updateProgress(`Actualizando: ${dup.email}`);
+            await syncRecord('contacts', 'save', {
+                _id: dup._existing._id,
+                email: dup.email,
+                name: dupAction === 'update' ? (dup.name || dup._existing.name || '') : (dup._existing.name || dup.name || ''),
+                categoryId: nextCat,
+                category_id: nextCat,
+                categoryIds: nextCat ? [nextCat] : [],
+                tags: dupAction === 'update' && dup.tags?.length ? dup.tags : (dup._existing.tags || []),
+                notes: dupAction === 'update' ? (dup.notes || dup._existing.notes || '') : (dup._existing.notes || ''),
+                active: dup._existing.active !== false
+            });
+            doneSteps++;
+            updateProgress(`Actualizado: ${dup.email}`);
+        }
+
+        updateProgress('Finalizando...');
+        progressOverlay.classList.add('hidden-view');
+
+        cleanupModal();
         document.getElementById('csvFileInput').value = '';
         document.getElementById('csvFileMeta').textContent = 'Sin archivo cargado';
         APP_STATE.csvHeaders = [];
         APP_STATE.csvRows = [];
         renderCsvMapper();
-        notifyStatus(`${cleanValid.length} contactos importados`);
+        notifyStatus(`${insertItems.length} contactos importados`);
     });
 }
 
@@ -1158,15 +1480,20 @@ async function batchAssignContactsCategory() {
     const ids = Array.from(APP_STATE.selectedIds.contacts);
     if (!targetCatId || !ids.length) return;
 
-    for (const id of ids) {
-        const contact = (APP_STATE.records.contacts || []).find(c => c._id === id);
-        if (!contact) continue;
-        await callBackend('api', {
+    const byId = new Map((APP_STATE.records.contacts || []).map(c => [String(c._id), c]));
+    const targets = ids.map(id => byId.get(String(id))).filter(Boolean);
+
+    await runBatchWithProgress({
+        title: 'ASIGNANDO CATEGORÍA',
+        items: targets,
+        concurrency: 8,
+        getLabel: contact => contact.email || contact.name || contact._id,
+        worker: contact => callBackend('api', {
             entity: 'contacts',
             action: 'save',
             payload: { ...contact, categoryId: targetCatId }
-        });
-    }
+        })
+    });
 
     APP_STATE.selectedIds.contacts.clear();
     await syncRecord('contacts', 'list');
@@ -1178,9 +1505,8 @@ async function batchRemoveContactsCategory() {
     const ids = Array.from(APP_STATE.selectedIds.contacts);
     if (!ids.length) return;
 
-    const contacts = ids
-        .map(id => (APP_STATE.records.contacts || []).find(c => c._id === id))
-        .filter(Boolean);
+    const byId = new Map((APP_STATE.records.contacts || []).map(c => [String(c._id), c]));
+    const contacts = ids.map(id => byId.get(String(id))).filter(Boolean);
 
     if (isBlockedContactsFilterActive()) {
         APP_STATE.selectedIds.contacts.clear();
@@ -1188,13 +1514,17 @@ async function batchRemoveContactsCategory() {
         return;
     }
 
-    for (const contact of contacts) {
-        await callBackend('api', {
+    await runBatchWithProgress({
+        title: 'QUITANDO CATEGORÍA',
+        items: contacts,
+        concurrency: 8,
+        getLabel: contact => contact.email || contact.name || contact._id,
+        worker: contact => callBackend('api', {
             entity: 'contacts',
             action: 'save',
             payload: { ...contact, categoryId: '', category_id: '', categoryIds: [] }
-        });
-    }
+        })
+    });
 
     APP_STATE.selectedIds.contacts.clear();
     await syncRecord('contacts', 'list');
@@ -1206,13 +1536,22 @@ async function batchDeleteSelected(entity) {
     const ids = Array.from(APP_STATE.selectedIds[entity]);
     if (!ids.length) return;
 
-    for (const id of ids) {
-        await callBackend('api', {
+    const byId = new Map((APP_STATE.records[entity] || []).map(r => [String(r._id), r]));
+
+    await runBatchWithProgress({
+        title: 'ELIMINANDO',
+        items: ids,
+        concurrency: 8,
+        getLabel: id => {
+            const rec = byId.get(String(id));
+            return rec?.email || rec?.name || id;
+        },
+        worker: id => callBackend('api', {
             entity,
             action: 'remove',
             payload: { _id: id }
-        });
-    }
+        })
+    });
 
     APP_STATE.selectedIds[entity].clear();
     await syncRecord(entity, 'list');

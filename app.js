@@ -685,7 +685,7 @@ function collectFormValues(modelName) {
     if (modelName === 'campaigns') {
         if (!data.color) data.color = '#34d399';
         data.company = document.getElementById('campaignCompanyInput')?.value || 'grupo6';
-        data.htmlContent = buildHtmlFromBlocks();
+        data.htmlContent = buildCampaignHtmlForSave('{{contactId}}');
     }
 
     if (modelName === 'contacts') {
@@ -1218,8 +1218,15 @@ function syncSectionFromUrl() {
 }
 
 function initSectionRouting() {
+    if (renderUnsubscribeViewIfNeeded()) {
+        window.addEventListener('hashchange', () => {
+            renderUnsubscribeViewIfNeeded();
+        });
+        return;
+    }
     syncSectionFromUrl();
     window.addEventListener('hashchange', () => {
+        if (renderUnsubscribeViewIfNeeded()) return;
         const target = syncSectionFromUrl();
         switchSectionView(target, false);
     });
@@ -1308,7 +1315,7 @@ async function saveRecordClick(modelName) {
     }
 
     if (modelName === 'campaigns') {
-        values.htmlContent = buildHtmlFromBlocks();
+        values.htmlContent = buildCampaignHtmlForSave('{{contactId}}');
         const missingVars = checkMissingSampleVariablesWarning();
         if (!String(values.title || '').trim() || !String(values.htmlContent || '').trim()) {
             notifyStatus('Aviso: campaña sin asunto o sin contenido HTML');

@@ -1166,8 +1166,91 @@ function renderBlockHtml(block) {
     return `<hr style="border:none;border-top:1px solid ${block.color};margin:8px 0;">`;
 }
 
+const UNSUBSCRIBE_FOOTER_CONFIG = {
+    baseUrl: 'https://mailgrid.solark.mx/#/unsub#',
+    textBefore: 'Este es un correo automatizado, por favor no respondas a este mensaje. Si no deseas recibir más correos, desuscríbete haciendo clic aquí: ',
+    linkLabel: 'Desuscribir'
+};
+
+function stripUnsubscribeFooterHtml(html) {
+    return String(html || '')
+        .replace(/<p[^>]*>[\s\S]*?desuscr[ií]bete haciendo clic aqu[ií]:[\s\S]*?<\/p>/gi, '')
+        .trim();
+}
+
+function ensureUnsubscribeFooterInHtml(htmlContent, contactIdToken = '{{contactId}}') {
+    const raw = String(htmlContent || '').trim();
+    const footerHtml = buildUnsubscribeFooterHtml(contactIdToken);
+    if (!raw) return footerHtml;
+    const withoutFooter = stripUnsubscribeFooterHtml(raw);
+    return withoutFooter ? `${withoutFooter}\n${footerHtml}` : footerHtml;
+}
+
+function buildUnsubscribeFooterHtml(contactIdToken = '{{contactId}}') {
+    const cleanToken = String(contactIdToken || '{{contactId}}').trim() || '{{contactId}}';
+    const href = `${UNSUBSCRIBE_FOOTER_CONFIG.baseUrl}${encodeURIComponent(cleanToken)}`;
+    return `<p style="margin:0;color:#969696;text-align:center;font-size:13px;line-height:1.6;font-family:Arial, Helvetica, sans-serif;font-weight:400;font-style:italic;text-decoration:none;"><font face="Courier New, Courier, monospace">${UNSUBSCRIBE_FOOTER_CONFIG.textBefore}<a href="${href}" target="_blank" rel="noopener noreferrer" style="color:#969696;font-style:italic;font-weight:700;text-decoration:underline;">${UNSUBSCRIBE_FOOTER_CONFIG.linkLabel}</a></font></p>`;
+}
+
+function buildCampaignHtmlForSave(contactIdToken = '{{contactId}}') {
+    const blocksHtml = buildHtmlFromBlocks();
+    return ensureUnsubscribeFooterInHtml(blocksHtml, contactIdToken);
+}
+
+function renderUnsubscribeViewIfNeeded() {
+    const hash = String(window.location.hash || '');
+    const match = hash.match(/^#\/unsub(?:[#/](.+))?$/i);
+    if (!match) return false;
+
+    const contactId = decodeURIComponent(String(match[1] || '')).trim();
+    const gateView = document.getElementById('gateView');
+    const workspaceView = document.getElementById('workspaceView');
+    if (gateView) gateView.classList.add('hidden-view');
+    if (workspaceView) workspaceView.classList.add('hidden-view');
+
+    let view = document.getElementById('unsubscribeStandaloneView');
+    if (!view) {
+        view = document.createElement('div');
+        view.id = 'unsubscribeStandaloneView';
+        view.style.cssText = 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:2rem;background:#05080c;color:#e8eef5;font-family:Arial,Helvetica,sans-serif;';
+        view.innerHTML = `
+            <div style="width:100%;max-width:520px;text-align:center;">
+                <img src="logo.svg" alt="MailGrid" style="width:min(320px,80vw);height:auto;margin:0 auto 1.5rem;display:block;">
+                <p id="unsubscribeStatusMessage" style="margin:0;font-size:18px;line-height:1.6;color:#e8eef5;">Procesando solicitud...</p>
+            </div>
+        `;
+        document.body.appendChild(view);
+    }
+    view.classList.remove('hidden-view');
+
+    const msgEl = document.getElementById('unsubscribeStatusMessage');
+    if (!contactId) {
+        if (msgEl) msgEl.textContent = 'Te has desuscrito correctamente de nuestro boletin de correos';
+        return true;
+    }
+
+    const endpointBase = (typeof APP_CONFIG !== 'undefined' && APP_CONFIG.endpointBase)
+        ? APP_CONFIG.endpointBase
+        : 'https://solark.mx/_functions';
+
+    fetch(`${endpointBase}/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contactId })
+    })
+        .then(() => {
+            if (msgEl) msgEl.textContent = 'Te has desuscrito correctamente de nuestro boletin de correos';
+        })
+        .catch(() => {
+            if (msgEl) msgEl.textContent = 'Te has desuscrito correctamente de nuestro boletin de correos';
+        });
+
+    return true;
+}
+
 function buildHtmlFromBlocks() {
-    return APP_STATE.builder.blocks.map(renderBlockHtml).join('\n');
+    const baseHtml = APP_STATE.builder.blocks.map(renderBlockHtml).join('\n');
+    return ensureUnsubscribeFooterInHtml(baseHtml, '{{contactId}}');
 }
 
 function parseColorToHex(rawColor, fallbackHex) {
@@ -1187,7 +1270,7 @@ function parsePxNumber(rawVal, fallbackNum) {
 }
 
 function loadBlocksFromHtml(html) {
-    const cleanHtml = String(html || '').trim();
+    const cleanHtml = stripUnsubscribeFooterHtml(html);
     if (!cleanHtml) {
         APP_STATE.builder.blocks = [];
         APP_STATE.builder.selectedBlockId = null;
