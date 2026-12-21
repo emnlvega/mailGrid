@@ -509,7 +509,7 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
 
     const countedBatchKeys = new Set();
     sentSchedules.forEach(sch => {
-        const camp = campaigns.find(c => c._id === sch.campaignId) || {};
+        const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null) || {};
         const schId = String(sch._id || sch.originalScheduleId || '').trim();
         const campId = String(sch.campaignId || '').trim();
         const isTest = Boolean(sch.isTestCampaign || sch.isTest);
@@ -546,7 +546,7 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
     });
 
     const entries = candidateSchedules.map(sch => {
-        const camp = campaigns.find(c => c._id === sch.campaignId) || {};
+        const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null) || {};
         const schId = String(sch._id || sch.originalScheduleId || '').trim();
         const campId = String(sch.campaignId || '').trim();
         const isTest = Boolean(sch.isTestCampaign || sch.isTest);
@@ -720,6 +720,8 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
             scheduleName,
             campaignName,
             campaignId: sch.campaignId,
+            htmlContent: camp.htmlContent || '',
+            isDeletedCampaign: Boolean(camp.__isDeletedCampaign),
             isTest,
             title: subjectTitle,
             color: camp.color || '#34d399',
@@ -766,7 +768,11 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
     };
 }
 
-function getCampaignByIdOrFallback(campaignId, fallbackTitle = '') {
+function getCampaignByIdOrFallback(campaignId, fallbackTitle = '', fallbackSnapshot = null) {
+    if (typeof resolveCampaignWithSnapshot === 'function') {
+        const resolved = resolveCampaignWithSnapshot(campaignId, fallbackTitle, fallbackSnapshot);
+        if (resolved) return resolved;
+    }
     const campaigns = APP_STATE.records.campaigns || [];
     if (campaignId) {
         const direct = campaigns.find(c => String(c._id) === String(campaignId));
@@ -1671,7 +1677,11 @@ function ensureInspectionContainer(section, current) {
     const inspectTab = APP_STATE.statsCategoryTab === 'overview' ? 'recipients' : (APP_STATE.statsCategoryTab || 'recipients');
 
     const schObj = current ? getAllStatsSchedulesSource(APP_STATE.records.schedules || []).find(s => String(s._id) === String(current.scheduleId)) : null;
-    const campRecord = getCampaignByIdOrFallback(schObj ? schObj.campaignId : '', titleText);
+    const campRecord = getCampaignByIdOrFallback(
+        schObj ? schObj.campaignId : (current ? current.campaignId : ''),
+        titleText,
+        current ? { title: current.campaignName, color: current.color, company: current.company, htmlContent: current.htmlContent } : null
+    );
     const snap = buildCampaignSnapshotPayload(current, campRecord);
     const compMeta = getCompanyMeta(snap.company);
     const rep = (current && current.recipientReport) || { total: 0, sentCount: 0, pendingCount: 0, pct: 0 };
@@ -1685,7 +1695,7 @@ function ensureInspectionContainer(section, current) {
             <div>
                 <div class="panel-bar" style="margin-bottom:0.55rem;">
                     <span class="badge-teal">VISTA DE LA CAMPAÑA</span>
-                    <span class="mono-tag">${snap.htmlContent.trim() ? 'HTML RENDERIZADO' : 'SIN CONTENIDO HTML'}</span>
+                    <span class="mono-tag">${snap.htmlContent.trim() ? (campRecord?.__isDeletedCampaign ? 'SNAPSHOT CMS ELIMINADO' : 'HTML RENDERIZADO') : 'SIN CONTENIDO HTML'}</span>
                 </div>
                 <div style="background:#ffffff;border:1px solid rgba(148,163,184,0.28);border-radius:10px;overflow:hidden;">
                     <iframe

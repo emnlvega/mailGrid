@@ -440,6 +440,110 @@ function openVariablesPreviewModalButtonClick() {
     });
 }
 
+function openDeletedCampaignsModalButtonClick() {
+    showDialog('SAVED CAMPAIGNS · ELIMINADOS (CMS)', async (body, close) => {
+        const renderDeletedList = async () => {
+            body.innerHTML = '<span class="mono-tag">Cargando campañas eliminadas...</span>';
+            const list = typeof fetchDeletedCampaignsFromBackend === 'function'
+                ? await fetchDeletedCampaignsFromBackend()
+                : (typeof getDeletedCampaignsList === 'function' ? getDeletedCampaignsList() : []);
+
+            body.innerHTML = '';
+            if (!list.length) {
+                const empty = document.createElement('p');
+                empty.className = 'muted-copy';
+                empty.textContent = 'No hay campañas eliminadas en deletedCampaigns.';
+                body.appendChild(empty);
+                return;
+            }
+
+            const grid = document.createElement('div');
+            grid.className = 'grid-cards';
+
+            list.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'rich-tile';
+                card.style.setProperty('--accent-color', item.color || '#94a3b8');
+
+                const title = document.createElement('div');
+                title.className = 'rich-tile-title';
+                title.textContent = item.title || 'Campaña eliminada';
+
+                const meta = document.createElement('div');
+                meta.className = 'rich-tile-meta';
+                const dtTxt = item.deletedAt ? new Date(item.deletedAt).toLocaleString() : 'Sin fecha';
+                const compLabel = getCompanyMeta(item.company).label;
+                meta.textContent = `${compLabel} · Eliminada: ${dtTxt}`;
+
+                const footer = document.createElement('div');
+                footer.className = 'rich-tile-footer';
+
+                const previewBtn = document.createElement('button');
+                previewBtn.type = 'button';
+                previewBtn.className = 'btn-teal btn-sm';
+                previewBtn.innerHTML = '<i class="fa-solid fa-eye"></i><span>Cargar en canvas</span>';
+                previewBtn.addEventListener('click', () => {
+                    const idEl = document.getElementById('campaignIdInput');
+                    const titleEl = document.getElementById('campaignTitleInput');
+                    const colorEl = document.getElementById('campaignColorInput');
+                    if (idEl) idEl.value = '';
+                    if (titleEl) titleEl.value = item.title || '';
+                    if (colorEl) colorEl.value = item.color || '#34d399';
+                    setSelectedCompany(item.company || 'grupo6');
+                    refreshAllColorPresets();
+                    loadBlocksFromHtml(item.htmlContent || '');
+                    close();
+                    notifyStatus('Snapshot cargado en el canvas');
+                });
+
+                const restoreBtn = document.createElement('button');
+                restoreBtn.type = 'button';
+                restoreBtn.className = 'btn-gold btn-sm';
+                restoreBtn.innerHTML = '<i class="fa-solid fa-rotate-left"></i><span>Restaurar</span>';
+                restoreBtn.addEventListener('click', async () => {
+                    await restoreDeletedCampaignItem(item);
+                    await renderDeletedList();
+                });
+
+                footer.appendChild(previewBtn);
+                footer.appendChild(restoreBtn);
+
+                card.appendChild(title);
+                card.appendChild(meta);
+                card.appendChild(footer);
+                grid.appendChild(card);
+            });
+
+            body.appendChild(grid);
+        };
+
+        await renderDeletedList();
+    });
+}
+
+function ensureSavedCampaignsTrashButton() {
+    const savedSection = document.getElementById('campaignsListContainer')?.closest('.grid-panel')
+        || document.getElementById('campaignsCountBadge')?.closest('.panel-bar')?.parentElement;
+    const bar = savedSection?.querySelector('.panel-bar');
+    if (!bar || document.getElementById('openDeletedCampaignsTrashBtn')) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'openDeletedCampaignsTrashBtn';
+    btn.className = 'btn-teal btn-sm';
+    btn.title = 'Ver campañas eliminadas (SAVED CAMPAIGNS)';
+    btn.setAttribute('aria-label', 'Ver campañas eliminadas');
+    btn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+    btn.addEventListener('click', openDeletedCampaignsModalButtonClick);
+
+    const badge = document.getElementById('campaignsCountBadge');
+    if (badge && badge.parentElement === bar) {
+        badge.insertAdjacentElement('beforebegin', btn);
+    } else {
+        bar.appendChild(btn);
+    }
+}
+
 function injectToolbarAndPaletteExtensions() {
     const topBar = document.querySelector('.canvas-top-bar .action-row');
     if (topBar && !document.getElementById('openTemplatesModalBtn')) {
@@ -457,9 +561,20 @@ function injectToolbarAndPaletteExtensions() {
         prevBtn.innerHTML = '<i class="fa-solid fa-eye"></i><span>Vista previa</span>';
         prevBtn.addEventListener('click', openVariablesPreviewModalButtonClick);
 
+        const trashBtn = document.createElement('button');
+        trashBtn.type = 'button';
+        trashBtn.id = 'openCanvasDeletedCampaignsBtn';
+        trashBtn.className = 'btn-teal btn-sm';
+        trashBtn.title = 'Campañas eliminadas';
+        trashBtn.innerHTML = '<i class="fa-solid fa-trash"></i><span>Eliminadas</span>';
+        trashBtn.addEventListener('click', openDeletedCampaignsModalButtonClick);
+
+        topBar.prepend(trashBtn);
         topBar.prepend(prevBtn);
         topBar.prepend(tplBtn);
     }
+
+    ensureSavedCampaignsTrashButton();
 
     const palette = document.querySelector('.palette-list');
     if (palette) {

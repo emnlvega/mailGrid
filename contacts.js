@@ -132,7 +132,11 @@ async function unblockContactsToUncategorized(contactsList) {
                     _id: contact._id,
                     categoryId: nextCatId,
                     category_id: nextCatId,
+                    categoriaId: nextCatId,
+                    category: nextCatId,
                     categoryIds: remainingIds,
+                    blocked: false,
+                    isBlocked: false,
                     active: true,
                     status: 'active'
                 }
@@ -140,8 +144,32 @@ async function unblockContactsToUncategorized(contactsList) {
         }
     });
 
+    const clearedIds = new Set(items.map(c => String(c._id)));
+    const blockedSet = new Set(Array.from(blockedIds).map(id => String(id).trim().toLowerCase()));
+    APP_STATE.records.contacts = (APP_STATE.records.contacts || []).map(c => {
+        if (!clearedIds.has(String(c._id))) return c;
+        const rem = Array.from(getContactCategoryIds(c)).filter(id => !blockedSet.has(String(id).trim().toLowerCase()));
+        const nextCat = rem[0] || '';
+        return {
+            ...c,
+            categoryId: nextCat,
+            category_id: nextCat,
+            categoriaId: nextCat,
+            category: nextCat,
+            categoryIds: rem,
+            blocked: false,
+            isBlocked: false,
+            active: true,
+            status: 'active'
+        };
+    });
+
+    renderRecordList('contacts');
+    renderRecordList('categories');
     await syncRecord('contacts', 'list');
     await syncRecord('categories', 'list');
+    renderRecordList('contacts');
+    renderRecordList('categories');
     notifyStatus('Contactos desbloqueados');
 }
 
@@ -172,6 +200,33 @@ function isProblematicContact(contact) {
     return problematicSet.has(st) || bounceType === 'soft' || bounceType === 'hard';
 }
 
+function scheduleContactsRefresh(delayMs = 250) {
+    clearTimeout(scheduleContactsRefresh.timer);
+    scheduleContactsRefresh.timer = setTimeout(() => {
+        refreshContactsFromBackend();
+    }, delayMs);
+}
+
+async function refreshContactsFromBackend() {
+    if (APP_STATE.isRefreshingContacts) {
+        APP_STATE.pendingContactsRefresh = true;
+        return;
+    }
+    APP_STATE.isRefreshingContacts = true;
+    try {
+        await Promise.all([
+            syncRecord('contacts', 'list'),
+            syncRecord('categories', 'list')
+        ]);
+    } finally {
+        APP_STATE.isRefreshingContacts = false;
+        if (APP_STATE.pendingContactsRefresh) {
+            APP_STATE.pendingContactsRefresh = false;
+            scheduleContactsRefresh(120);
+        }
+    }
+}
+
 function replaceProblematicWithBlockedButton() {
     const probBtn = document.querySelector('[data-contact-status-filter="problematic"]');
     const row = probBtn?.parentElement || document.querySelector('.subscribers-filters-row');
@@ -196,6 +251,7 @@ function replaceProblematicWithBlockedButton() {
             APP_STATE.contactsPage = 1;
             syncBlockedContactsButtonState();
             renderRecordList('contacts');
+            scheduleContactsRefresh(0);
         });
     }
 

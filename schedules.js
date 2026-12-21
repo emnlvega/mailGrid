@@ -160,7 +160,9 @@ function getScheduleAudienceProgress(sch = {}) {
         return cCats.some(id => targetSet.has(id));
     });
 
-    const camp = (APP_STATE.records.campaigns || []).find(c => String(c._id) === String(sch.campaignId)) || null;
+    const camp = typeof resolveCampaignWithSnapshot === 'function'
+        ? resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null)
+        : ((APP_STATE.records.campaigns || []).find(c => String(c._id) === String(sch.campaignId)) || null);
     const logInfo = extractScheduleInfoFromLogs(sch, camp, APP_STATE.wixLogs || []);
 
     const schId = String(sch._id || sch.originalScheduleId || '').trim();
@@ -1643,7 +1645,6 @@ function renderAllSchedulesList() {
     const companyFilter = String(APP_STATE.scheduleCompanyFilter || 'all').toLowerCase();
     const testFilter = String(APP_STATE.scheduleTestFilter || 'all').toLowerCase();
     const q = String(APP_STATE.scheduleSearchQuery || '').trim().toLowerCase();
-    const campById = new Map((APP_STATE.records.campaigns || []).map(c => [String(c._id || ''), c]));
 
     const pool = [];
     if (showAll || activeFilters.has('active')) {
@@ -1662,7 +1663,7 @@ function renderAllSchedulesList() {
 
     const schedules = pool
         .filter(item => {
-            const camp = campById.get(String(item.campaignId || '')) || null;
+            const camp = resolveCampaignWithSnapshot(item.campaignId, item.campaignTitle || item.name || '', item.campaignSnapshot || null);
             const comp = String((camp && camp.company) || item.company || 'grupo6').toLowerCase();
             if (companyFilter !== 'all' && comp !== companyFilter) return false;
 
@@ -1749,7 +1750,7 @@ function renderAllSchedulesList() {
 
     const filterSig = `${Array.from(activeFilters).join(',')}|${companyFilter}|${testFilter}|${q}`;
     const sig = `${filterSig}|` + schedules.map(sch => {
-        const camp = campById.get(String(sch.campaignId || ''));
+        const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const prog = getScheduleAudienceProgress(sch);
         const nextBatch = getScheduleNextBatchEstimate(sch, prog);
         const failedLen = getFailedScheduleEmails(sch).length;
@@ -1770,7 +1771,7 @@ function renderAllSchedulesList() {
 
     schedules.forEach(sch => {
         const dt = new Date(sch.scheduledAt);
-        const camp = campById.get(String(sch.campaignId || ''));
+        const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const campColor = (camp && camp.color) || '#34d399';
         const comp = getCompanyMeta(camp && camp.company);
         const catIds = JSON.parse(sch.categoryIds || '[]');
@@ -1978,7 +1979,7 @@ function renderWeeklyTimeline() {
     );
 
     const sig = `${weekOffset}|` + schedules.map(sch => {
-        const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+        const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const prog = getScheduleAudienceProgress(sch);
         return `${sch._id}:${sch.name || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
@@ -2186,7 +2187,7 @@ function renderWeeklyTimeline() {
 
         daySchedules.forEach(sch => {
             const dt = new Date(sch.scheduledAt);
-            const camp = (APP_STATE.records.campaigns || []).find(c => c._id === sch.campaignId);
+            const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
             const campColor = (camp && camp.color) || '#34d399';
             const comp = getCompanyMeta(camp && camp.company);
             const catIds = JSON.parse(sch.categoryIds || '[]');

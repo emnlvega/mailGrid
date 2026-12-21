@@ -481,92 +481,104 @@ function getContactCategoryIds(contact) {
     return ids;
 }
 
-function isBlockedCategory(category) {
-    if (!category) return false;
-    const name = String(category.name || '').trim().toLowerCase();
-    return name === 'bloqueados' || name === 'bloqueado' || name === 'blocked';
+function getDeletedCampaignsList() {
+    if (Array.isArray(APP_STATE.deletedCampaigns)) return APP_STATE.deletedCampaigns;
+    if (Array.isArray(APP_STATE.deletedCampaigns)) return APP_STATE.deletedCampaigns;
+    return [];
 }
 
-const BLOCKED_CATEGORY_ID = '7938425d-b392-46d5-939c-02bdb475671a';
-
-function getBlockedCategoryRecord() {
-    const categories = APP_STATE.records.categories || [];
-    return categories.find(
-        cat => String(cat._id || '').trim() === BLOCKED_CATEGORY_ID || isBlockedCategory(cat)
-    ) || null;
+function setDeletedCampaignsList(list) {
+    const clean = Array.isArray(list) ? list : [];
+    APP_STATE.deletedCampaigns = clean;
+    APP_STATE.deletedCampaigns = clean;
 }
 
-function getBlockedCategoryTargetId() {
-    const record = getBlockedCategoryRecord();
-    return record && record._id ? String(record._id).trim() : BLOCKED_CATEGORY_ID;
-}
+function resolveCampaignWithSnapshot(campaignId, fallbackTitle = '', fallbackSnapshot = null) {
+    const idKey = String(campaignId || '').trim();
+    const campaigns = APP_STATE.records.campaigns || [];
+    if (idKey) {
+        const direct = campaigns.find(c => String(c._id || '').trim() === idKey);
+        if (direct) return { ...direct, __isDeletedCampaign: false };
+    }
 
-async function moveContactsToBlockedCategory(contactsList, status = 'unsubscribed') {
-    const items = Array.isArray(contactsList) ? contactsList : [contactsList];
-    const validItems = items.filter(Boolean);
-    if (!validItems.length) return;
-
-    const blockedId = getBlockedCategoryTargetId();
-    for (const contact of validItems) {
-        const currentIds = Array.from(getContactCategoryIds(contact)).filter(
-            id => String(id).trim() !== BLOCKED_CATEGORY_ID
+    const deletedList = getDeletedCampaignsList();
+    if (idKey) {
+        const delById = deletedList.find(
+            c => String(c.originalCampaignId || c._id || '').trim() === idKey
         );
-        const nextCategoryIds = Array.from(new Set([...currentIds, blockedId]));
-        await syncRecord('contacts', 'save', {
-            ...contact,
-            _id: contact._id,
-            categoryId: blockedId,
-            category_id: blockedId,
-            categoryIds: nextCategoryIds,
-            active: false,
-            status
-        });
-    }
-}
-
-function moveToBlockedButtonClick(contactOrId, status = 'unsubscribed') {
-    const target = typeof contactOrId === 'object' && contactOrId !== null
-        ? contactOrId
-        : (APP_STATE.records.contacts || []).find(c => String(c._id) === String(contactOrId));
-    if (!target) return Promise.resolve();
-    return moveContactsToBlockedCategory([target], status);
-}
-
-function getBlockedCategoryIds() {
-    const ids = new Set([BLOCKED_CATEGORY_ID]);
-    (APP_STATE.records.categories || []).forEach(cat => {
-        if (isBlockedCategory(cat)) {
-            if (cat._id) ids.add(String(cat._id).trim());
-            if (cat.name) ids.add(String(cat.name).trim().toLowerCase());
-        }
-    });
-    return ids;
-}
-
-function getVisibleCategories() {
-    return (APP_STATE.records.categories || []).filter(cat => !isBlockedCategory(cat));
-}
-
-function isContactInBlockedCategory(contact) {
-    const blockedIds = getBlockedCategoryIds();
-    if (!blockedIds.size) return false;
-    const ids = getContactCategoryIds(contact);
-    for (const id of ids) {
-        if (blockedIds.has(String(id).trim().toLowerCase())) return true;
-    }
-    return false;
-}
-
-function resolveCategoryForContact(contact) {
-    const categories = APP_STATE.records.categories || [];
-    const rawIds = getContactCategoryIds(contact);
-    for (const cat of categories) {
-        if (isBlockedCategory(cat)) continue;
-        if (rawIds.has(String(cat._id)) || (cat.name && rawIds.has(String(cat.name).trim()))) {
-            return cat;
+        if (delById) {
+            return {
+                ...delById,
+                _id: delById.originalCampaignId || delById._id || idKey,
+                __isDeletedCampaign: true
+            };
         }
     }
+
+    if (fallbackSnapshot && (fallbackSnapshot.htmlContent || fallbackSnapshot.title)) {
+        return {
+            _id: idKey || fallbackSnapshot._id || '',
+            title: fallbackSnapshot.title || fallbackTitle || 'Campaña eliminada',
+            color: fallbackSnapshot.color || '#94a3b8',
+            company: fallbackSnapshot.company || 'grupo6',
+            htmlContent: fallbackSnapshot.htmlContent || '',
+            __isDeletedCampaign: true
+        };
+    }
+
+    const cleanTitle = String(fallbackTitle || '').replace(/^\[PRUEBA\]\s*/i, '').trim().toLowerCase();
+    if (cleanTitle) {
+        const byTitle = campaigns.find(c => String(c.title || '').trim().toLowerCase() === cleanTitle);
+        if (byTitle) return { ...byTitle, __isDeletedCampaign: false };
+        const delByTitle = deletedList.find(c => String(c.title || '').trim().toLowerCase() === cleanTitle);
+        if (delByTitle) return { ...delByTitle, __isDeletedCampaign: true };
+    }
+
     return null;
+}
+
+async function fetchDeletedCampaignsFromBackend() {
+    try {
+        const res = await callBackend('api', {
+            entity: 'campaigns',
+            action: 'listDeleted',
+            payload: {}
+        });
+        const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.deletedCampaigns) ? res.deletedCampaigns : []);
+        setDeletedCampaignsList(items);
+        return items;
+    } catch (err) {
+        return getDeletedCampaignsList();
+    }
+}
+
+async function restoreDeletedCampaignItem(campaignItem) {
+    const targetId = String(campaignItem?.originalCampaignId || campaignItem?._id || '').trim();
+    if (!targetId && !campaignItem?.htmlContent) {
+        notifyStatus('ERROR');
+        return;
+    }
+    try {
+        await callBackend('api', {
+            entity: 'campaigns',
+            action: 'restore',
+            payload: {
+                _id: campaignItem._id,
+                originalCampaignId: targetId,
+                item: campaignItem
+            }
+        });
+        await Promise.all([
+            syncRecord('campaigns', 'list'),
+            fetchDeletedCampaignsFromBackend()
+        ]);
+        renderScheduleCampaignPicker();
+        renderWeeklyTimeline();
+        renderStatsSection();
+        notifyStatus('Campaña restaurada');
+    } catch (err) {
+        notifyStatus('ERROR');
+    }
 }
 
 async function syncRecord(modelName, operation, payload = {}) {
@@ -578,6 +590,9 @@ async function syncRecord(modelName, operation, payload = {}) {
 
     if (operation === 'list') {
         APP_STATE.records[modelName] = response.items || [];
+        if (Array.isArray(response.deletedCampaigns)) {
+            setDeletedCampaignsList(response.deletedCampaigns);
+        }
         if (RECORD_MODELS[modelName] && RECORD_MODELS[modelName].listContainerId) {
             renderRecordList(modelName);
         }
@@ -594,7 +609,27 @@ async function syncRecord(modelName, operation, payload = {}) {
         return;
     }
 
+    if (modelName === 'campaigns' && (operation === 'remove' || operation === 'delete')) {
+        const deletedSnap = response?.deletedCampaign || response?.item || payload;
+        if (deletedSnap && (deletedSnap.htmlContent || deletedSnap.title)) {
+            const currentDeleted = getDeletedCampaignsList().slice();
+            const snapId = String(deletedSnap.originalCampaignId || deletedSnap._id || '').trim();
+            const filtered = currentDeleted.filter(
+                d => String(d.originalCampaignId || d._id || '').trim() !== snapId
+            );
+            filtered.unshift({
+                ...deletedSnap,
+                originalCampaignId: snapId || deletedSnap._id,
+                deletedAt: deletedSnap.deletedAt || new Date().toISOString()
+            });
+            setDeletedCampaignsList(filtered);
+        }
+    }
+
     await syncRecord(modelName, 'list');
+    if (modelName === 'campaigns') {
+        await fetchDeletedCampaignsFromBackend();
+    }
     if (modelName === 'categories' || modelName === 'contacts') {
         await syncRecord('contacts', 'list');
         await syncRecord('categories', 'list');
@@ -608,9 +643,10 @@ async function loadAllRecords() {
     const modelKeys = Object.keys(RECORD_MODELS);
     await Promise.all(modelKeys.map(key => syncRecord(key, 'list')));
     try {
-        const [whRes, logsRes] = await Promise.all([
+        const [whRes, logsRes, delCampRes] = await Promise.all([
             callBackend('api', { entity: 'webhookEvents', action: 'list', payload: {} }),
-            callBackend('api', { entity: 'schedules', action: 'getWixLogs', payload: { limit: 10000, all: true } })
+            callBackend('api', { entity: 'schedules', action: 'getWixLogs', payload: { limit: 10000, all: true } }),
+            callBackend('api', { entity: 'campaigns', action: 'listDeleted', payload: {} }).catch(() => ({ items: [] }))
         ]);
         const payload = logsRes && logsRes.data && typeof logsRes.data === 'object' && !Array.isArray(logsRes.data)
             ? logsRes.data
@@ -620,9 +656,14 @@ async function loadAllRecords() {
             : Array.isArray(payload.DeletedSchedules)
                 ? payload.DeletedSchedules
                 : [];
+        const rawDeletedCampaigns = Array.isArray(delCampRes?.items)
+            ? delCampRes.items
+            : (Array.isArray(payload.deletedCampaigns) ? payload.deletedCampaigns : []);
+
         APP_STATE.records.webhookEvents = Array.isArray(whRes.items) ? whRes.items : [];
         APP_STATE.DeletedSchedules = rawDeleted;
         APP_STATE.deletedSchedules = rawDeleted;
+        setDeletedCampaignsList(rawDeletedCampaigns);
         APP_STATE.wixLogs = Array.isArray(payload.logs) ? payload.logs : [];
         APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
             Array.isArray(payload.campaignLogs) ? payload.campaignLogs : [],
@@ -634,6 +675,7 @@ async function loadAllRecords() {
         APP_STATE.records.webhookEvents = [];
         APP_STATE.DeletedSchedules = [];
         APP_STATE.deletedSchedules = [];
+        setDeletedCampaignsList([]);
     }
     refreshSelectorOptions();
     renderScheduleCampaignPicker();
@@ -650,21 +692,6 @@ function normalizeEmail(str) {
 function isValidEmail(str) {
     const val = normalizeEmail(str);
     return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val);
-}
-
-function countActiveContactsForCategories() {
-    const problematicStatuses = new Set(['bounced', 'unsubscribed', 'invalid', 'spam']);
-    const counts = new Map();
-    (APP_STATE.records.contacts || []).forEach(c => {
-        if (c.active === false) return;
-        const st = String(c.status || '').trim().toLowerCase();
-        if (st && st !== 'active' && problematicStatuses.has(st)) return;
-        const ids = getContactCategoryIds(c);
-        ids.forEach(id => {
-            counts.set(id, (counts.get(id) || 0) + 1);
-        });
-    });
-    return counts;
 }
 
 function collectFormValues(modelName) {
@@ -713,6 +740,50 @@ function collectFormValues(modelName) {
     }
 
     return data;
+}
+
+function fillEntityForm(modelName, item) {
+    if ((modelName === 'campaigns' || modelName === 'schedules') && typeof populateFormValues === 'function') {
+        populateFormValues(modelName, item);
+        return;
+    }
+
+    const model = RECORD_MODELS[modelName];
+    if (!model || !model.formIds || !item) return;
+
+    for (const [field, elId] of Object.entries(model.formIds)) {
+        const el = document.getElementById(elId);
+        if (!el) continue;
+        el.value = item[field] !== undefined && item[field] !== null ? String(item[field]) : '';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    if (modelName === 'categories') {
+        refreshAllColorPresets();
+        document.getElementById('categoryNameInput')?.focus();
+    }
+}
+
+function clearEntityForm(modelName) {
+    if (modelName === 'schedules' && typeof resetFormValues === 'function') {
+        resetFormValues(modelName);
+        return;
+    }
+
+    const model = RECORD_MODELS[modelName];
+    if (!model || !model.formIds) return;
+
+    for (const [field, elId] of Object.entries(model.formIds)) {
+        const el = document.getElementById(elId);
+        if (!el) continue;
+        el.value = modelName === 'categories' && field === 'color' ? '#5aa9d6' : '';
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    if (modelName === 'categories') {
+        refreshAllColorPresets();
+    }
 }
 
 function updateSelectionCounters() {
@@ -807,6 +878,26 @@ function buildTileContent(modelName, item) {
         isPaused,
         isBlocked
     };
+}
+
+function openCategoryInContactsButtonClick(category) {
+    if (!category) return;
+    const isBlocked = String(category._id || '').trim() === BLOCKED_CATEGORY_ID || isBlockedCategory(category);
+    const targetFilter = isBlocked ? BLOCKED_CATEGORY_ID : String(category._id || '');
+
+    APP_STATE.showBlockedContacts = isBlocked;
+    APP_STATE.selectedFilterCategory = targetFilter;
+    APP_STATE.contactsPage = 1;
+
+    const filterSel = document.getElementById('filterCategorySelect');
+    if (filterSel) {
+        filterSel.value = targetFilter;
+        syncCustomDropdownFromSelect(filterSel);
+    }
+
+    switchSectionView('contacts');
+    syncBlockedContactsButtonState();
+    renderRecordList('contacts');
 }
 
 function renderRecordList(modelName) {
@@ -1076,25 +1167,21 @@ function renderRecordList(modelName) {
             actions.appendChild(dupBtn);
         }
 
-        if (isLockedBlockedCategory) {
+        if (modelName === 'categories') {
             const contactsBtn = document.createElement('button');
             contactsBtn.type = 'button';
             contactsBtn.className = 'btn-danger-sm';
-            contactsBtn.title = 'Gestionar contactos de Bloqueados';
-            contactsBtn.setAttribute('aria-label', 'Gestionar contactos de Bloqueados');
+            contactsBtn.title = `Ver contactos de ${infoData.title}`;
+            contactsBtn.setAttribute('aria-label', `Ver contactos de ${infoData.title}`);
             contactsBtn.innerHTML = '<i class="fa-solid fa-users"></i>';
             contactsBtn.addEventListener('click', ev => {
                 ev.stopPropagation();
-                APP_STATE.showBlockedContacts = true;
-                APP_STATE.selectedFilterCategory = BLOCKED_CATEGORY_ID;
-                const filterSel = document.getElementById('filterCategorySelect');
-                if (filterSel) filterSel.value = BLOCKED_CATEGORY_ID;
-                switchSectionView('contacts');
-                syncBlockedContactsButtonState();
-                renderRecordList('contacts');
+                openCategoryInContactsButtonClick(item);
             });
             actions.appendChild(contactsBtn);
-        } else {
+        }
+
+        if (!isLockedBlockedCategory) {
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
             editBtn.className = 'btn-danger-sm';
@@ -1176,7 +1263,6 @@ function renderRecordList(modelName) {
     }
 }
 
-
 function refreshSelectorOptions() {
     const categories = getVisibleCategories();
     const catOptions = `<option value="">-- Sin categoría --</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
@@ -1246,7 +1332,9 @@ function switchSectionView(sectionName, updateUrl = true) {
     document.querySelectorAll('.view-panel').forEach(panel => {
         panel.classList.toggle('active-panel', panel.id === `section-${sectionName}`);
     });
-    if (sectionName === 'stats') {
+    if (sectionName === 'contacts') {
+        scheduleContactsRefresh(0);
+    } else if (sectionName === 'stats') {
         renderStatsSection();
     } else if (sectionName === 'wixlogs') {
         ensureWixCampaignLogsSection();
@@ -1265,6 +1353,155 @@ function signOutButtonClick() {
     localStorage.removeItem('mailgrid_session_issued_at');
     APP_STATE.sessionToken = null;
     location.reload();
+}
+
+function positionSingleContactDupDropdown(wrap, menu) {
+    if (!wrap || !menu) return;
+    const rect = wrap.getBoundingClientRect();
+    menu.style.position = 'fixed';
+    menu.style.top = `${Math.round(rect.bottom + 4)}px`;
+    menu.style.left = `${Math.round(rect.left)}px`;
+    menu.style.width = `${Math.round(rect.width)}px`;
+    menu.style.right = 'auto';
+    menu.style.bottom = 'auto';
+    menu.style.zIndex = '2147483647';
+}
+
+function openSingleContactDuplicateModal(values, existingContact) {
+    const singleForm = document.getElementById('saveContactButton')?.closest('.grid-panel');
+    const subscribersPanel = document.querySelector('.grid-panel.panel-pad.subscribers-panel.contacts-subscribers-full')
+        || document.getElementById('contactsListContainer')?.closest('.grid-panel');
+    const topSplit = document.getElementById('contactsTopSplitLayout');
+    const section = document.getElementById('section-contacts');
+
+    let modal = document.getElementById('singleContactDupModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'singleContactDupModal';
+        modal.className = 'csv-summary-card';
+        if (singleForm) {
+            singleForm.insertAdjacentElement('afterend', modal);
+        } else {
+            document.body.appendChild(modal);
+        }
+    }
+
+    const categoriesById = new Map(
+        (APP_STATE.records.categories || []).map(cat => [String(cat._id), cat.name || ''])
+    );
+    const exCatId = String(existingContact?.categoryId || existingContact?.category_id || '').trim();
+    const exCatName = exCatId ? (categoriesById.get(exCatId) || exCatId) : 'Sin categoría';
+    const newCatId = String(values.categoryId || '').trim();
+    const newCatName = newCatId ? (categoriesById.get(newCatId) || newCatId) : 'Sin categoría';
+
+    [section, topSplit, singleForm, modal].forEach(el => {
+        if (!el) return;
+        el.style.overflow = 'visible';
+        el.style.transform = 'none';
+    });
+    if (subscribersPanel) {
+        subscribersPanel.style.position = 'relative';
+        subscribersPanel.style.zIndex = '0';
+    }
+
+    modal.classList.remove('hidden-view');
+    modal.style.position = 'relative';
+    modal.style.zIndex = '2147483646';
+    modal.innerHTML = `
+        <div class="csv-summary-head">
+            <span class="badge-gold">CONTACTO DUPLICADO</span>
+            <span class="mono-tag">${values.email}</span>
+        </div>
+        <div class="csv-conflict-item" style="padding:8px 10px;border:1px solid var(--border-subtle,#334155);border-radius:4px;margin:8px 0;">
+            <div class="mono-tag">Actual: ${existingContact?.name || '-'}</div>
+            <div class="badge-teal">Categoría actual: ${exCatName} -> Nueva: ${newCatName}</div>
+        </div>
+        <div class="csv-summary-footer">
+            <div class="field-group">
+                <label for="singleContactDupActionSelect">¿Qué deseas hacer con este contacto existente?</label>
+                <select id="singleContactDupActionSelect" class="grid-input compact-select">
+                    <option value="skip">Omitir existentes</option>
+                    <option value="add_anyway">Agregar de todos modos (múltiples categorías)</option>
+                    <option value="replace_old">Borrar viejos e importar nuevos</option>
+                    <option value="move">Mover a nueva categoría (sin duplicar)</option>
+                    <option value="update">Actualizar datos y categoría</option>
+                </select>
+            </div>
+            <div class="action-row">
+                <button type="button" id="confirmSingleDupBtn" class="btn-gold btn-sm">Aplicar</button>
+                <button type="button" id="cancelSingleDupBtn" class="btn-teal btn-sm">Cancelar</button>
+            </div>
+        </div>
+    `;
+
+    const sel = document.getElementById('singleContactDupActionSelect');
+    const cleanup = () => {
+        modal.classList.add('hidden-view');
+        if (subscribersPanel) subscribersPanel.style.zIndex = '';
+    };
+
+    if (sel) {
+        syncCustomDropdownFromSelect(sel);
+        const wrap = sel.closest('.mg-dropdown, .custom-select-wrap, .dropdown, .select-wrap') || sel.parentElement;
+        const menu = wrap?.querySelector('.mg-dropdown-menu, .custom-select-menu, .custom-select-options, .dropdown-menu, [role="listbox"]');
+        const syncPos = () => positionSingleContactDupDropdown(wrap, menu);
+        wrap?.addEventListener('click', () => requestAnimationFrame(syncPos));
+        window.addEventListener('scroll', syncPos, { passive: true });
+        window.addEventListener('resize', syncPos, { passive: true });
+    }
+
+    document.getElementById('cancelSingleDupBtn')?.addEventListener('click', cleanup);
+    document.getElementById('confirmSingleDupBtn')?.addEventListener('click', async () => {
+        const action = document.getElementById('singleContactDupActionSelect')?.value || 'skip';
+        if (action === 'skip') {
+            cleanup();
+            notifyStatus('Contacto omitido');
+            return;
+        }
+        if (action === 'replace_old') {
+            if (existingContact?._id) {
+                await syncRecord('contacts', 'remove', { _id: existingContact._id });
+            }
+            await syncRecord('contacts', 'save', { ...values, _id: '' });
+        } else if (action === 'add_anyway') {
+            await syncRecord('contacts', 'save', {
+                ...values,
+                _id: '',
+                tags: values.tags?.length ? values.tags : (existingContact?.tags || []),
+                notes: values.notes || existingContact?.notes || ''
+            });
+        } else if (action === 'move') {
+            const nextCat = newCatId || exCatId;
+            await syncRecord('contacts', 'save', {
+                ...existingContact,
+                _id: existingContact._id,
+                categoryId: nextCat,
+                category_id: nextCat,
+                categoriaId: nextCat,
+                category: nextCat,
+                categoryIds: nextCat ? [nextCat] : [],
+                active: existingContact?.active !== false
+            });
+        } else if (action === 'update') {
+            const nextCat = newCatId || exCatId;
+            await syncRecord('contacts', 'save', {
+                ...existingContact,
+                _id: existingContact._id,
+                email: values.email,
+                name: values.name || existingContact?.name || '',
+                categoryId: nextCat,
+                category_id: nextCat,
+                categoriaId: nextCat,
+                category: nextCat,
+                categoryIds: nextCat ? [nextCat] : [],
+                tags: values.tags?.length ? values.tags : (existingContact?.tags || []),
+                notes: values.notes || existingContact?.notes || '',
+                active: existingContact?.active !== false
+            });
+        }
+        cleanup();
+        clearEntityForm('contacts');
+    });
 }
 
 async function saveRecordClick(modelName) {
@@ -1304,14 +1541,14 @@ async function saveRecordClick(modelName) {
         );
         const matched = existingMap.get(normalized);
         const currentId = String(values._id || '').trim();
+        values.email = normalized;
+
         if (matched && (!currentId || String(matched._id) !== currentId)) {
-            const msg = 'El correo ya existe en contactos';
-            if (errEl) errEl.textContent = msg;
-            notifyStatus(msg);
+            if (errEl) errEl.textContent = '';
+            openSingleContactDuplicateModal(values, matched);
             return;
         }
         if (errEl) errEl.textContent = '';
-        values.email = normalized;
     }
 
     if (modelName === 'campaigns') {
@@ -1324,11 +1561,11 @@ async function saveRecordClick(modelName) {
         }
     }
     await syncRecord(modelName, 'save', values);
-    resetFormValues(modelName);
+    clearEntityForm(modelName);
 }
 
 function resetRecordClick(modelName) {
-    resetFormValues(modelName);
+    clearEntityForm(modelName);
 }
 
 function editRecordClick(modelName, item) {
@@ -1336,7 +1573,7 @@ function editRecordClick(modelName, item) {
         notifyStatus('Solo puedes gestionar contactos en Bloqueados');
         return;
     }
-    populateFormValues(modelName, item);
+    fillEntityForm(modelName, item);
     if (modelName === 'campaigns') switchSectionView('campaigns');
     if (modelName === 'schedules') switchSectionView('schedules');
 }
@@ -1424,6 +1661,7 @@ function importCsvButtonClick() {
 function filterCategoryChange() {
     APP_STATE.selectedFilterCategory = document.getElementById('filterCategorySelect').value;
     renderRecordList('contacts');
+    scheduleContactsRefresh(0);
 }
 
 document.addEventListener('click', ev => {
