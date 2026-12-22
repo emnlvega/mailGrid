@@ -786,14 +786,122 @@ function clearEntityForm(modelName) {
     }
 }
 
+async function batchBlockSelectedContacts() {
+    const ids = Array.from(APP_STATE.selectedIds.contacts);
+    if (!ids.length) return;
+
+    const dialogResult = await showAppDialog({
+        variant: 'warning',
+        title: 'Bloquear contactos',
+        message: `¿Bloquear ${ids.length} contacto(s) seleccionados?`,
+        confirmLabel: 'Sí, bloquear',
+        cancelLabel: 'Cancelar'
+    });
+    if (dialogResult !== 'ok') return;
+
+    const targets = getSelectedContactsScope(ids);
+
+    await runBatchWithProgress({
+        title: 'BLOQUEANDO',
+        items: targets,
+        concurrency: 8,
+        getLabel: contact => contact.email || contact.name || contact._id,
+        worker: contact => moveToBlockedButtonClick(contact, 'blocked')
+    });
+
+    APP_STATE.selectedIds.contacts.clear();
+    await syncRecord('contacts', 'list');
+    await syncRecord('categories', 'list');
+    notifyStatus('Contactos bloqueados en lote');
+}
+
 function updateSelectionCounters() {
     const count = APP_STATE.selectedIds.contacts.size;
     document.getElementById('selectedCategoriesCount').textContent = `${APP_STATE.selectedIds.categories.size} sel`;
     document.getElementById('selectedContactsCount').textContent = `${count} seleccionados`;
 
-    const batchDock = document.getElementById('contactsBatchBar');
+    const batchDock = document.querySelector('.subscribers-batch-dock') || document.getElementById('contactsBatchBar');
     if (batchDock) {
         batchDock.classList.toggle('hidden-view', count === 0);
+        batchDock.style.setProperty('display', count === 0 ? 'none' : 'flex', 'important');
+        batchDock.style.setProperty('flex-direction', 'row', 'important');
+        batchDock.style.setProperty('align-items', 'center', 'important');
+        batchDock.style.setProperty('flex-wrap', 'wrap', 'important');
+        batchDock.style.setProperty('gap', '0.45rem', 'important');
+        batchDock.style.setProperty('justify-content', 'flex-start', 'important');
+
+        const controlsContainer = document.getElementById('contactsBatchControls') || batchDock;
+        const deleteBtn = document.getElementById('batchDeleteContactsButton');
+        const clearBtn = document.getElementById('clearContactsSelectionButton');
+
+        let blockBtn = document.getElementById('batchBlockContactsButton');
+        if (!blockBtn) {
+            blockBtn = document.createElement('button');
+            blockBtn.type = 'button';
+            blockBtn.id = 'batchBlockContactsButton';
+            blockBtn.innerHTML = '<i class="fa-solid fa-user-lock"></i><span>Bloquear</span>';
+            blockBtn.addEventListener('click', batchBlockSelectedContacts);
+        }
+
+        blockBtn.className = 'btn-teal btn-sm';
+        blockBtn.style.setProperty('border-color', '#ff1e1e', 'important');
+        blockBtn.style.setProperty('color', '#ff4d4d', 'important');
+        blockBtn.style.setProperty('white-space', 'nowrap', 'important');
+        blockBtn.style.setProperty('flex', '0 0 auto', 'important');
+        blockBtn.style.setProperty('width', 'auto', 'important');
+        blockBtn.style.setProperty('margin', '0', 'important');
+        blockBtn.style.setProperty('margin-left', '0', 'important');
+        blockBtn.style.setProperty('margin-right', '0', 'important');
+
+        if (deleteBtn && deleteBtn.parentElement === controlsContainer) {
+            deleteBtn.insertAdjacentElement('afterend', blockBtn);
+        } else if (clearBtn && clearBtn.parentElement === controlsContainer) {
+            controlsContainer.insertBefore(blockBtn, clearBtn);
+        } else {
+            controlsContainer.appendChild(blockBtn);
+        }
+
+        controlsContainer.querySelectorAll('button').forEach(btn => {
+            btn.style.setProperty('margin', '0', 'important');
+            btn.style.setProperty('margin-left', '0', 'important');
+            btn.style.setProperty('margin-right', '0', 'important');
+            btn.style.setProperty('flex', '0 0 auto', 'important');
+        });
+    }
+}
+
+function updateSelectionCounters() {
+    const count = APP_STATE.selectedIds.contacts.size;
+    document.getElementById('selectedCategoriesCount').textContent = `${APP_STATE.selectedIds.categories.size} sel`;
+    document.getElementById('selectedContactsCount').textContent = `${count} seleccionados`;
+
+    const batchDock = document.querySelector('.subscribers-batch-dock') || document.getElementById('contactsBatchBar');
+    if (batchDock) {
+        batchDock.classList.toggle('hidden-view', count === 0);
+
+        const controlsContainer = document.getElementById('contactsBatchControls') || batchDock.querySelector('.batch-dock-right') || batchDock;
+        const deleteBtn = document.getElementById('batchDeleteContactsButton');
+        const clearBtn = document.getElementById('clearContactsSelectionButton');
+
+        let blockBtn = document.getElementById('batchBlockContactsButton');
+        if (!blockBtn) {
+            blockBtn = document.createElement('button');
+            blockBtn.type = 'button';
+            blockBtn.id = 'batchBlockContactsButton';
+            blockBtn.innerHTML = '<i class="fa-solid fa-user-lock"></i><span>Bloquear</span>';
+            blockBtn.addEventListener('click', batchBlockSelectedContacts);
+        }
+
+        blockBtn.className = 'btn-teal btn-sm subscribers-dock-block-btn';
+        blockBtn.removeAttribute('style');
+
+        if (deleteBtn && deleteBtn.parentElement === controlsContainer) {
+            deleteBtn.insertAdjacentElement('afterend', blockBtn);
+        } else if (clearBtn && clearBtn.parentElement === controlsContainer) {
+            controlsContainer.insertBefore(blockBtn, clearBtn);
+        } else {
+            controlsContainer.appendChild(blockBtn);
+        }
     }
 }
 
@@ -1689,6 +1797,14 @@ async function saveRecordClick(modelName) {
             openSingleContactDuplicateModal(values, matched);
             return;
         }
+
+        if (currentId) {
+            const currentContact = (APP_STATE.records.contacts || []).find(c => String(c._id) === currentId);
+            if (currentContact) {
+                const canProceed = await confirmAndUnblockContactsIfNeeded([currentContact], 'asignarle esta categoría');
+                if (!canProceed) return;
+            }
+        }
         if (errEl) errEl.textContent = '';
     }
 
@@ -1728,6 +1844,14 @@ async function deleteRecordClick(modelName, id) {
             return;
         }
     }
+    const dialogResult = await showAppDialog({
+        variant: 'delete',
+        title: 'Confirmar eliminación',
+        message: '¿Eliminar este elemento?',
+        confirmLabel: 'Sí, borrar',
+        cancelLabel: 'Cancelar'
+    });
+    if (dialogResult !== 'ok') return;
     APP_STATE.selectedIds[modelName]?.delete(id);
     await syncRecord(modelName, 'remove', { _id: id });
 }

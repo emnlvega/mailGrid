@@ -4668,3 +4668,17 @@ form#authGateForm.gate-auth-pane {
   flex: 1 1 0;
   width: 100%;
 }
+
+.subscribers-batch-dock .subscribers-dock-block-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: auto;
+  height: 30px;
+  padding: 0 0.7rem;
+  margin: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  border-color: #ff1e1e;
+  color: #ff4d4d;
+}

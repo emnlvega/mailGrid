@@ -40,7 +40,7 @@ function getContactCategoryIdsWithoutBlocked(contact) {
     );
 }
 
-async function runBatchWithProgress({ title, items, concurrency = 8, getLabel, worker }) {
+async function runBatchWithProgress({ title, items, concurrency = 2, chunkDelayMs = 650, maxRetries = 4, getLabel, worker }) {
     const list = Array.isArray(items) ? items : [];
     const total = list.length;
     if (!total) return [];
@@ -74,6 +74,23 @@ async function runBatchWithProgress({ title, items, concurrency = 8, getLabel, w
 
     if (titleEl) titleEl.textContent = title || 'PROCESANDO';
 
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    const runWithRetry = async (item, idx) => {
+        let attempt = 0;
+        while (true) {
+            try {
+                return await worker(item, idx);
+            } catch (err) {
+                attempt++;
+                if (attempt > maxRetries) throw err;
+                const waitMs = Math.min(15000, 1200 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 400);
+                updateProgress(`Cuota Wix (WDE0014), reintento ${attempt}/${maxRetries} en ${Math.round(waitMs / 1000)}s...`);
+                await sleep(waitMs);
+            }
+        }
+    };
+
     let done = 0;
     const results = [];
 
@@ -94,13 +111,17 @@ async function runBatchWithProgress({ title, items, concurrency = 8, getLabel, w
         updateProgress(`Procesando (${done + 1}-${Math.min(total, done + chunk.length)} de ${total}): ${firstLabel}`);
 
         const settled = await Promise.allSettled(
-            chunk.map((item, idx) => worker(item, i + idx))
+            chunk.map((item, idx) => runWithRetry(item, i + idx))
         );
         results.push(...settled);
 
         done += chunk.length;
         const lastLabel = getLabel ? getLabel(chunk[chunk.length - 1], i + chunk.length - 1) : String(chunk[chunk.length - 1]);
         updateProgress(`Completados ${done}/${total}: ${lastLabel}`);
+
+        if (i + concurrency < total && chunkDelayMs > 0) {
+            await sleep(chunkDelayMs);
+        }
     }
 
     updateProgress('Actualizando lista...');
@@ -117,7 +138,9 @@ async function unblockContactsToUncategorized(contactsList) {
     await runBatchWithProgress({
         title: 'DESBLOQUEANDO',
         items,
-        concurrency: 8,
+        concurrency: 2,
+        chunkDelayMs: 700,
+        maxRetries: 5,
         getLabel: contact => contact.email || contact.name || contact._id,
         worker: contact => {
             const remainingIds = Array.from(getContactCategoryIds(contact)).filter(
@@ -1531,23 +1554,52 @@ function loadCsvFile(file) {
     reader.readAsText(file);
 }
 
+function getSelectedContactsScope(ids) {
+    const idList = Array.isArray(ids) ? ids : Array.from(ids || []);
+    const byId = new Map((APP_STATE.records.contacts || []).map(c => [String(c._id), c]));
+    return idList.map(id => byId.get(String(id))).filter(Boolean);
+}
+
+async function confirmAndUnblockContactsIfNeeded(contactsList, actionDescription) {
+    const items = (Array.isArray(contactsList) ? contactsList : []).filter(Boolean);
+    const blockedContacts = items.filter(c => isContactInBlockedCategory(c));
+    if (!blockedContacts.length) return true;
+
+    const dialogResult = await showAppDialog({
+        variant: 'warning',
+        title: 'Contactos bloqueados',
+        message: `Hay ${blockedContacts.length} contacto(s) bloqueados en la selección. ¿Estás seguro de ${actionDescription}? Primero se desbloquearán y luego se aplicará la categoría.`,
+        confirmLabel: 'Sí, continuar',
+        cancelLabel: 'Cancelar'
+    });
+    if (dialogResult !== 'ok') return false;
+
+    await unblockContactsToUncategorized(blockedContacts);
+    return true;
+}
+
 async function batchAssignContactsCategory() {
     const targetCatId = document.getElementById('batchCategorySelect').value;
     const ids = Array.from(APP_STATE.selectedIds.contacts);
     if (!targetCatId || !ids.length) return;
 
-    const byId = new Map((APP_STATE.records.contacts || []).map(c => [String(c._id), c]));
-    const targets = ids.map(id => byId.get(String(id))).filter(Boolean);
+    const targets = getSelectedContactsScope(ids);
+    const canProceed = await confirmAndUnblockContactsIfNeeded(targets, 'asignarles esta categoría');
+    if (!canProceed) return;
+
+    const refreshedTargets = getSelectedContactsScope(ids);
 
     await runBatchWithProgress({
         title: 'ASIGNANDO CATEGORÍA',
-        items: targets,
-        concurrency: 8,
+        items: refreshedTargets,
+        concurrency: 2,
+        chunkDelayMs: 700,
+        maxRetries: 5,
         getLabel: contact => contact.email || contact.name || contact._id,
         worker: contact => callBackend('api', {
             entity: 'contacts',
             action: 'save',
-            payload: { ...contact, categoryId: targetCatId }
+            payload: { ...contact, categoryId: targetCatId, category_id: targetCatId, categoryIds: [targetCatId] }
         })
     });
 
@@ -1561,8 +1613,7 @@ async function batchRemoveContactsCategory() {
     const ids = Array.from(APP_STATE.selectedIds.contacts);
     if (!ids.length) return;
 
-    const byId = new Map((APP_STATE.records.contacts || []).map(c => [String(c._id), c]));
-    const contacts = ids.map(id => byId.get(String(id))).filter(Boolean);
+    const contacts = getSelectedContactsScope(ids);
 
     if (isBlockedContactsFilterActive()) {
         APP_STATE.selectedIds.contacts.clear();
@@ -1570,9 +1621,14 @@ async function batchRemoveContactsCategory() {
         return;
     }
 
+    const canProceed = await confirmAndUnblockContactsIfNeeded(contacts, 'quitarles la categoría');
+    if (!canProceed) return;
+
+    const refreshedContacts = getSelectedContactsScope(ids);
+
     await runBatchWithProgress({
         title: 'QUITANDO CATEGORÍA',
-        items: contacts,
+        items: refreshedContacts,
         concurrency: 8,
         getLabel: contact => contact.email || contact.name || contact._id,
         worker: contact => callBackend('api', {
@@ -1591,6 +1647,15 @@ async function batchRemoveContactsCategory() {
 async function batchDeleteSelected(entity) {
     const ids = Array.from(APP_STATE.selectedIds[entity]);
     if (!ids.length) return;
+
+    const dialogResult = await showAppDialog({
+        variant: 'delete',
+        title: 'Confirmar eliminación',
+        message: `¿Eliminar ${ids.length} elemento(s) seleccionados?`,
+        confirmLabel: 'Sí, borrar',
+        cancelLabel: 'Cancelar'
+    });
+    if (dialogResult !== 'ok') return;
 
     const byId = new Map((APP_STATE.records[entity] || []).map(r => [String(r._id), r]));
 
