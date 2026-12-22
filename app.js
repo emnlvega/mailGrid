@@ -404,7 +404,7 @@ function enhanceSidebarNavTiles() {
             .top-rail .brand-mark { flex:0 0 auto; position:relative; z-index:2; width:100%; min-height:54px; padding-bottom:0.25rem; }
             .top-rail .brand-logo-wide { display:block; width:100%; height:auto; max-height:52px; object-fit:contain; }
             .top-rail .nav-strip { display:grid; grid-template-rows:repeat(6, minmax(0, 1fr)); gap:0.55rem; flex:1 1 auto; min-height:0; margin-top:0; padding-top:0; }
-            .top-rail .nav-pill { position:relative; display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; height:100%; width:100%; padding:0.85rem 1rem; border-radius:var(--radius-md); border:1px solid var(--border-strong); background:radial-gradient(circle at 86% 18%, var(--pill-glow), transparent 62%), linear-gradient(155deg, var(--pill-fill) 0%, rgba(12, 20, 31, 0.96) 58%, rgba(5, 8, 12, 0.99) 100%); box-shadow:inset 0 1px 0 rgba(255,255,255,0.07), var(--shadow-elevation); text-align:left; overflow:hidden; }
+            .top-rail .nav-pill { position:relative; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:0.55rem; height:100%; width:100%; padding:0.85rem 1rem; border-radius:var(--radius-md); border:1px solid var(--border-strong); background:radial-gradient(circle at 86% 18%, var(--pill-glow), transparent 62%), linear-gradient(155deg, var(--pill-fill) 0%, rgba(12, 20, 31, 0.96) 58%, rgba(5, 8, 12, 0.99) 100%); box-shadow:inset 0 1px 0 rgba(255,255,255,0.07), var(--shadow-elevation); text-align:left; overflow:hidden; }
             .top-rail .nav-pill::after { content:""; position:absolute; inset:0; border-radius:inherit; background:linear-gradient(135deg, rgba(255,255,255,0.04) 0%, transparent 45%); pointer-events:none; }
             .top-rail .nav-pill i { font-size:1.85rem; color:var(--pill-icon); filter:drop-shadow(0 0 6px var(--pill-glow)); }
             .top-rail .nav-pill .mg-pill-title { font-family:var(--font-display); font-size:1.02rem; font-weight:700; color:var(--text-main); line-height:1.15; }
@@ -593,7 +593,7 @@ async function syncRecord(modelName, operation, payload = {}) {
         if (Array.isArray(response.deletedCampaigns)) {
             setDeletedCampaignsList(response.deletedCampaigns);
         }
-        if (RECORD_MODELS[modelName] && RECORD_MODELS[modelName].listContainerId) {
+        if (RECORD_MODELS[modelName] && RECORD_MODELS[modelName].listContainerId && RECORD_MODELS[modelName].countBadgeId) {
             renderRecordList(modelName);
         }
         if (modelName === 'contacts') {
@@ -904,7 +904,8 @@ function renderRecordList(modelName) {
     const model = RECORD_MODELS[modelName];
     if (!model || !model.listContainerId) return;
     const listEl = document.getElementById(model.listContainerId);
-    const badgeEl = document.getElementById(model.countBadgeId);
+    const badgeEl = model.countBadgeId ? document.getElementById(model.countBadgeId) : null;
+    if (!listEl) return;
 
     let items = APP_STATE.records[modelName] || [];
     let visibleIds = [];
@@ -945,9 +946,9 @@ function renderRecordList(modelName) {
         const pageMeta = getPaginatedContacts(filteredItems);
         items = pageMeta.pageItems;
         visibleIds = items.map(c => c._id);
-        badgeEl.textContent = `${pageMeta.total} total`;
+        if (badgeEl) badgeEl.textContent = `${pageMeta.total} total`;
         renderContactsPaginationBar(pageMeta);
-    } else {
+    } else if (badgeEl) {
         badgeEl.textContent = String(items.length);
     }
 
@@ -1315,6 +1316,146 @@ function initSectionRouting() {
         if (renderUnsubscribeViewIfNeeded()) return;
         const target = syncSectionFromUrl();
         switchSectionView(target, false);
+    });
+}
+
+const APP_DIALOG_PRESETS = {
+    info: {
+        borderColor: '#38bdf8',
+        badgeColor: '#38bdf8',
+        icon: 'fa-circle-info',
+        title: 'Información',
+        confirmLabel: 'OK',
+        cancelLabel: 'Cancelar'
+    },
+    success: {
+        borderColor: '#34d399',
+        badgeColor: '#34d399',
+        icon: 'fa-circle-check',
+        title: 'Listo',
+        confirmLabel: 'OK',
+        cancelLabel: 'Cancelar'
+    },
+    warning: {
+        borderColor: '#f59e0b',
+        badgeColor: '#fbbf24',
+        icon: 'fa-triangle-exclamation',
+        title: 'Advertencia',
+        confirmLabel: 'Sí',
+        cancelLabel: 'Cancelar'
+    },
+    error: {
+        borderColor: '#f43f5e',
+        badgeColor: '#fb7185',
+        icon: 'fa-circle-xmark',
+        title: 'Error',
+        confirmLabel: 'OK',
+        cancelLabel: 'Cerrar'
+    },
+    delete: {
+        borderColor: '#ef4444',
+        badgeColor: '#f87171',
+        icon: 'fa-trash',
+        title: 'Confirmar eliminación',
+        confirmLabel: 'Sí, borrar',
+        cancelLabel: 'Cancelar'
+    }
+};
+
+function showAppDialog(options = {}) {
+    const existing = document.getElementById('mgAppDialogOverlay');
+    if (existing) existing.remove();
+
+    const variantKey = String(options.variant || 'info').toLowerCase();
+    const preset = APP_DIALOG_PRESETS[variantKey] || APP_DIALOG_PRESETS.info;
+    const borderColor = options.borderColor || preset.borderColor;
+    const badgeColor = options.badgeColor || preset.badgeColor;
+    const title = options.title || preset.title;
+    const message = options.message || options.text || '';
+    const iconClass = options.icon || preset.icon;
+
+    const actions = Array.isArray(options.actions) && options.actions.length
+        ? options.actions
+        : [
+            { id: 'cancel', label: options.cancelLabel || preset.cancelLabel || 'Cancelar', value: 'cancel', variant: 'teal' },
+            { id: 'ok', label: options.confirmLabel || preset.confirmLabel || 'OK', value: 'ok', variant: 'gold' }
+        ];
+
+    return new Promise(resolve => {
+        let settled = false;
+        const finish = result => {
+            if (settled) return;
+            settled = true;
+            document.removeEventListener('keydown', onKeyDown);
+            overlay.remove();
+            resolve(result);
+        };
+
+        const overlay = document.createElement('div');
+        overlay.id = 'mgAppDialogOverlay';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(5,8,12,0.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;z-index:2147483647;padding:1rem;';
+
+        const box = document.createElement('div');
+        box.className = 'grid-panel panel-pad';
+        box.style.cssText = `width:100%;max-width:${Number(options.maxWidth) || 440}px;border:1.5px solid ${borderColor};box-shadow:0 0 0 1px ${borderColor}33,0 20px 44px rgba(0,0,0,0.65);`;
+
+        const bar = document.createElement('div');
+        bar.className = 'panel-bar';
+        bar.style.borderBottomColor = `${borderColor}55`;
+
+        const badge = document.createElement('span');
+        badge.className = 'badge-gold';
+        badge.style.color = badgeColor;
+        badge.innerHTML = `<i class="fa-solid ${iconClass}" style="margin-right:0.4rem;"></i>${title}`;
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn-danger-sm';
+        closeBtn.setAttribute('aria-label', 'Cerrar');
+        closeBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+        closeBtn.addEventListener('click', () => finish('close'));
+
+        bar.appendChild(badge);
+        bar.appendChild(closeBtn);
+        box.appendChild(bar);
+
+        const body = document.createElement('div');
+        body.style.cssText = 'display:flex;flex-direction:column;gap:1rem;';
+
+        const textEl = document.createElement('p');
+        textEl.className = 'muted-copy';
+        textEl.style.cssText = 'color:var(--text-main);font-size:0.9rem;margin:0;white-space:pre-line;';
+        textEl.textContent = message;
+        body.appendChild(textEl);
+
+        const footer = document.createElement('div');
+        footer.className = 'action-row';
+        footer.style.justifyContent = 'flex-end';
+
+        actions.forEach(act => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = act.variant === 'gold' ? 'btn-gold btn-sm' : 'btn-teal btn-sm';
+            if (act.borderColor) btn.style.borderColor = act.borderColor;
+            btn.textContent = act.label;
+            btn.addEventListener('click', () => finish(act.value !== undefined ? act.value : act.id));
+            footer.appendChild(btn);
+        });
+
+        body.appendChild(footer);
+        box.appendChild(body);
+        overlay.appendChild(box);
+
+        overlay.addEventListener('click', ev => {
+            if (ev.target === overlay) finish('close');
+        });
+
+        const onKeyDown = ev => {
+            if (ev.key === 'Escape') finish('close');
+        };
+        document.addEventListener('keydown', onKeyDown);
+
+        document.body.appendChild(overlay);
     });
 }
 

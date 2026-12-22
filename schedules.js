@@ -1598,10 +1598,72 @@ function getScheduleNextBatchEstimate(sch = {}, prog = {}) {
     return Number.isFinite(allowed) ? Math.max(0, allowed) : pending;
 }
 
+function getSchedulePaginationState() {
+    if (!APP_STATE.schedulePagination || typeof APP_STATE.schedulePagination !== 'object') {
+        APP_STATE.schedulePagination = {
+            allPage: 1,
+            allPageSize: 8,
+            weeklyPageSize: 4,
+            weeklyDayPages: {}
+        };
+    }
+    return APP_STATE.schedulePagination;
+}
+
+function buildSchedulePagerElement({ id, page, totalPages, onPageChange, compact = false }) {
+    const pager = document.createElement('div');
+    pager.id = id;
+    pager.className = compact ? 'timeline-day-pager' : 'all-schedules-pager';
+    pager.style.cssText = compact
+        ? 'display:flex;align-items:center;justify-content:center;gap:0.35rem;margin-top:auto;padding-top:0.35rem;border-top:1px dashed var(--border);'
+        : 'display:flex;align-items:center;justify-content:flex-end;gap:0.4rem;margin-top:0.65rem;flex-wrap:wrap;';
+
+    const makeBtn = (label, title, targetPage, disabled) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-teal btn-sm';
+        btn.textContent = label;
+        btn.title = title;
+        btn.disabled = disabled;
+        if (compact) {
+            btn.style.padding = '0.22rem 0.5rem';
+            btn.style.fontSize = '0.72rem';
+            btn.style.lineHeight = '1';
+        }
+        if (disabled) {
+            btn.style.opacity = '0.4';
+            btn.style.cursor = 'not-allowed';
+        } else {
+            btn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                onPageChange(targetPage);
+            });
+        }
+        return btn;
+    };
+
+    const prevLabel = compact ? '<' : 'Anterior';
+    const nextLabel = compact ? '>' : 'Siguiente';
+    const prevBtn = makeBtn(prevLabel, 'Página anterior', page - 1, page <= 1);
+    const info = document.createElement('span');
+    info.className = 'mono-tag';
+    info.style.fontSize = compact ? '0.68rem' : '0.72rem';
+    info.textContent = `${page} / ${totalPages}`;
+    const nextBtn = makeBtn(nextLabel, 'Página siguiente', page + 1, page >= totalPages);
+
+    pager.appendChild(prevBtn);
+    pager.appendChild(info);
+    pager.appendChild(nextBtn);
+    return pager;
+}
+
 function renderAllSchedulesList() {
     const container = document.getElementById('allSchedulesListContainer');
     const badge = document.getElementById('allSchedulesCountBadge');
     if (!container) return;
+
+    const pagerState = getSchedulePaginationState();
+    const pageSize = Number(pagerState.allPageSize || 8);
 
     const activeSchedules = (APP_STATE.records.schedules || []).map(sch => ({
         ...sch,
@@ -1679,6 +1741,13 @@ function renderAllSchedulesList() {
         })
         .sort((a, b) => getScheduleCreationTime(b) - getScheduleCreationTime(a));
 
+    const totalPages = Math.max(1, Math.ceil(schedules.length / pageSize));
+    const currentPage = Math.min(totalPages, Math.max(1, Number(pagerState.allPage || 1)));
+    pagerState.allPage = currentPage;
+
+    const startIdx = (currentPage - 1) * pageSize;
+    const pageSchedules = schedules.slice(startIdx, startIdx + pageSize);
+
     if (badge) badge.textContent = String(schedules.length);
 
     let toolbar = document.getElementById('schedulesSingleRowToolbar');
@@ -1688,6 +1757,28 @@ function renderAllSchedulesList() {
         toolbar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:0.4rem;margin-bottom:0.7rem;';
         container.parentNode.insertBefore(toolbar, container);
     }
+
+    let bottomToolbar = document.getElementById('allSchedulesBottomToolbar');
+    if (!bottomToolbar) {
+        bottomToolbar = document.createElement('div');
+        bottomToolbar.id = 'allSchedulesBottomToolbar';
+        bottomToolbar.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;margin-top:0.55rem;';
+        container.parentNode.insertBefore(bottomToolbar, container.nextSibling);
+    }
+
+    const rowHeightPx = 128;
+    const rowGapPx = 10;
+    const rowsCount = 2;
+    const fixedListHeight = rowsCount * rowHeightPx + (rowsCount - 1) * rowGapPx;
+    container.style.display = 'grid';
+    container.style.gridTemplateColumns = 'repeat(4, minmax(0, 1fr))';
+    container.style.gridTemplateRows = `repeat(${rowsCount}, ${rowHeightPx}px)`;
+    container.style.gridAutoRows = `${rowHeightPx}px`;
+    container.style.gap = `${rowGapPx}px`;
+    container.style.height = `${fixedListHeight}px`;
+    container.style.minHeight = `${fixedListHeight}px`;
+    container.style.maxHeight = `${fixedListHeight}px`;
+    container.style.overflow = 'hidden';
 
     const statusBtns = [
         { val: 'all', label: 'Todos' },
@@ -1725,6 +1816,7 @@ function renderAllSchedulesList() {
                 else next.add(v);
                 APP_STATE.scheduleStatusFilters = next.size ? Array.from(next) : ['all'];
             }
+            pagerState.allPage = 1;
             container.dataset.renderedSig = '';
             renderAllSchedulesList();
         });
@@ -1732,24 +1824,27 @@ function renderAllSchedulesList() {
 
     toolbar.querySelector('#schedulesCompanySel')?.addEventListener('change', ev => {
         APP_STATE.scheduleCompanyFilter = ev.target.value;
+        pagerState.allPage = 1;
         container.dataset.renderedSig = '';
         renderAllSchedulesList();
     });
 
     toolbar.querySelector('#schedulesTypeSel')?.addEventListener('change', ev => {
         APP_STATE.scheduleTestFilter = ev.target.value;
+        pagerState.allPage = 1;
         container.dataset.renderedSig = '';
         renderAllSchedulesList();
     });
 
     toolbar.querySelector('#schedulesSingleSearch')?.addEventListener('input', ev => {
         APP_STATE.scheduleSearchQuery = ev.target.value || '';
+        pagerState.allPage = 1;
         container.dataset.renderedSig = '';
         renderAllSchedulesList();
     });
 
-    const filterSig = `${Array.from(activeFilters).join(',')}|${companyFilter}|${testFilter}|${q}`;
-    const sig = `${filterSig}|` + schedules.map(sch => {
+    const filterSig = `${Array.from(activeFilters).join(',')}|${companyFilter}|${testFilter}|${q}|p:${currentPage}/${totalPages}`;
+    const sig = `${filterSig}|` + pageSchedules.map(sch => {
         const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const prog = getScheduleAudienceProgress(sch);
         const nextBatch = getScheduleNextBatchEstimate(sch, prog);
@@ -1757,19 +1852,20 @@ function renderAllSchedulesList() {
         return `${sch._id}:${sch.__isDeleted}:${sch.__wasSent}:${sch.name || ''}:${sch._createdDate || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${nextBatch}:${failedLen}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
 
-    if (container.dataset.renderedSig === sig && container.children.length === schedules.length) {
+    if (container.dataset.renderedSig === sig && container.querySelectorAll('.rich-tile').length === pageSchedules.length) {
         return;
     }
 
     container.dataset.renderedSig = sig;
     container.innerHTML = '';
+    bottomToolbar.innerHTML = '';
 
-    if (!schedules.length) {
+    if (!pageSchedules.length) {
         container.innerHTML = '<span class="mono-tag">Sin schedules que coincidan con los filtros</span>';
         return;
     }
 
-    schedules.forEach(sch => {
+    pageSchedules.forEach(sch => {
         const dt = new Date(sch.scheduledAt);
         const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const campColor = (camp && camp.color) || '#34d399';
@@ -1817,6 +1913,13 @@ function renderAllSchedulesList() {
         row.style.position = 'relative';
         row.style.overflow = 'hidden';
         row.style.cursor = 'pointer';
+        row.style.height = '100%';
+        row.style.margin = '0';
+        row.style.padding = '0.6rem 0.65rem';
+        row.style.display = 'flex';
+        row.style.flexDirection = 'column';
+        row.style.justifyContent = 'space-between';
+        row.style.gap = '0.35rem';
         if (isDeleted && wasSent) {
             row.style.background = 'rgba(234, 179, 8, 0.1)';
         } else if (isDeleted) {
@@ -1839,6 +1942,7 @@ function renderAllSchedulesList() {
         left.className = 'all-schedules-row-main';
         left.style.position = 'relative';
         left.style.zIndex = '1';
+        left.style.minWidth = '0';
 
         const top = document.createElement('div');
         top.className = 'rich-tile-top';
@@ -1849,6 +1953,9 @@ function renderAllSchedulesList() {
 
         const title = document.createElement('div');
         title.className = 'rich-tile-title';
+        title.style.whiteSpace = 'nowrap';
+        title.style.overflow = 'hidden';
+        title.style.textOverflow = 'ellipsis';
         title.textContent = `${isTest ? '[PRUEBA] ' : ''}${customName ? `${customName} · ${campTitle}` : campTitle}`;
 
         const statusBadge = document.createElement('span');
@@ -1863,20 +1970,23 @@ function renderAllSchedulesList() {
 
         const meta = document.createElement('div');
         meta.className = 'rich-tile-meta';
+        meta.style.whiteSpace = 'nowrap';
+        meta.style.overflow = 'hidden';
+        meta.style.textOverflow = 'ellipsis';
         const dateStr = dt.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
         const timeStr = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const batchTag = batchCfg.batchLimit > 0 ? `lote:${batchCfg.batchLimit}` : 'sin límite';
         meta.textContent = `${dateStr} · ${timeStr} · ${catNames || 'Todas'} · ${batchTag}`;
 
         const progressWrap = document.createElement('div');
-        progressWrap.style.marginTop = '0.45rem';
+        progressWrap.style.marginTop = '0.28rem';
         progressWrap.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.22rem;">
-                <span class="mono-tag">Avance: ${prog.sent}/${prog.total} (${prog.pct}%)</span>
-                <span class="mono-tag">Pendientes: ${prog.pending}</span>
-                <span class="mono-tag">Siguiente lote: ${nextBatch}</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.25rem;flex-wrap:wrap;margin-bottom:0.18rem;">
+                <span class="mono-tag">${prog.sent}/${prog.total} (${prog.pct}%)</span>
+                <span class="mono-tag">Pend: ${prog.pending}</span>
+                <span class="mono-tag">Lot: ${nextBatch}</span>
             </div>
-            <div style="width:100%;height:6px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
+            <div style="width:100%;height:5px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
                 <div style="width:${prog.pct}%;height:100%;background:${accentColor};transition:width 0.25s ease;"></div>
             </div>
         `;
@@ -1889,6 +1999,7 @@ function renderAllSchedulesList() {
         actions.className = 'rich-tile-actions';
         actions.style.position = 'relative';
         actions.style.zIndex = '1';
+        actions.style.justifyContent = 'flex-end';
 
         if (!isDeleted) {
             const runBtn = document.createElement('button');
@@ -1965,11 +2076,28 @@ function renderAllSchedulesList() {
         row.appendChild(actions);
         container.appendChild(row);
     });
+
+    if (totalPages > 1) {
+        bottomToolbar.appendChild(buildSchedulePagerElement({
+            id: 'allSchedulesPager',
+            page: currentPage,
+            totalPages,
+            compact: false,
+            onPageChange: targetPage => {
+                pagerState.allPage = targetPage;
+                container.dataset.renderedSig = '';
+                renderAllSchedulesList();
+            }
+        }));
+    }
 }
 
 function renderWeeklyTimeline() {
     const container = document.getElementById('weeklyTimelineContainer');
     if (!container) return;
+
+    const pagerState = getSchedulePaginationState();
+    const weeklyPageSize = Number(pagerState.weeklyPageSize || 4);
 
     const weekOffset = Number(APP_STATE.weekOffset || 0);
     const monday = getWeekMonday(weekOffset);
@@ -1978,7 +2106,12 @@ function renderWeeklyTimeline() {
         new Date(b.scheduledAt) - new Date(a.scheduledAt)
     );
 
-    const sig = `${weekOffset}|` + schedules.map(sch => {
+    const weekPagesSig = Array.from({ length: 7 }, (_, i) => {
+        const dayKey = `${weekOffset}:${i}`;
+        return `${dayKey}=${Number(pagerState.weeklyDayPages[dayKey] || 1)}`;
+    }).join(',');
+
+    const sig = `${weekOffset}|${weekPagesSig}|` + schedules.map(sch => {
         const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const prog = getScheduleAudienceProgress(sch);
         return `${sch._id}:${sch.name || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
@@ -2148,6 +2281,12 @@ function renderWeeklyTimeline() {
 
     const gridWrap = document.createElement('div');
     gridWrap.className = 'timeline-week-grid';
+    gridWrap.style.alignItems = 'stretch';
+
+    const dayCardHeightPx = 104;
+    const dayCardGapPx = 8;
+    const pagerReservePx = 38;
+    const fixedDayEventsHeight = weeklyPageSize * dayCardHeightPx + Math.max(0, weeklyPageSize - 1) * dayCardGapPx + pagerReservePx;
 
     for (let i = 0; i < 7; i++) {
         const dayStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i, 0, 0, 0, 0);
@@ -2155,6 +2294,9 @@ function renderWeeklyTimeline() {
 
         const col = document.createElement('div');
         col.className = 'timeline-day-col';
+        col.style.display = 'flex';
+        col.style.flexDirection = 'column';
+        col.style.height = '100%';
 
         const header = document.createElement('div');
         header.className = 'timeline-day-header';
@@ -2168,6 +2310,13 @@ function renderWeeklyTimeline() {
             return dt >= dayStart && dt <= dayEnd;
         });
 
+        const dayKey = `${weekOffset}:${i}`;
+        const totalDayPages = Math.max(1, Math.ceil(daySchedules.length / weeklyPageSize));
+        const dayPage = Math.min(totalDayPages, Math.max(1, Number(pagerState.weeklyDayPages[dayKey] || 1)));
+        pagerState.weeklyDayPages[dayKey] = dayPage;
+        const dayStartIdx = (dayPage - 1) * weeklyPageSize;
+        const dayPageSchedules = daySchedules.slice(dayStartIdx, dayStartIdx + weeklyPageSize);
+
         const countPill = document.createElement('span');
         countPill.className = 'timeline-day-count';
         countPill.textContent = String(daySchedules.length);
@@ -2177,6 +2326,13 @@ function renderWeeklyTimeline() {
 
         const eventsWrap = document.createElement('div');
         eventsWrap.className = 'timeline-day-events';
+        eventsWrap.style.display = 'flex';
+        eventsWrap.style.flexDirection = 'column';
+        eventsWrap.style.gap = `${dayCardGapPx}px`;
+        eventsWrap.style.height = `${fixedDayEventsHeight}px`;
+        eventsWrap.style.minHeight = `${fixedDayEventsHeight}px`;
+        eventsWrap.style.maxHeight = `${fixedDayEventsHeight}px`;
+        eventsWrap.style.overflow = 'hidden';
 
         if (!daySchedules.length) {
             const emptySlot = document.createElement('div');
@@ -2185,7 +2341,7 @@ function renderWeeklyTimeline() {
             eventsWrap.appendChild(emptySlot);
         }
 
-        daySchedules.forEach(sch => {
+        dayPageSchedules.forEach(sch => {
             const dt = new Date(sch.scheduledAt);
             const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
             const campColor = (camp && camp.color) || '#34d399';
@@ -2213,6 +2369,8 @@ function renderWeeklyTimeline() {
             evCard.style.setProperty('--camp-color', campColor);
             evCard.style.position = 'relative';
             evCard.style.overflow = 'hidden';
+            evCard.style.height = `${dayCardHeightPx}px`;
+            evCard.style.flexShrink = '0';
 
             if (backdropHtml) {
                 evCard.insertAdjacentHTML('afterbegin', backdropHtml);
@@ -2341,6 +2499,28 @@ function renderWeeklyTimeline() {
 
             eventsWrap.appendChild(evCard);
         });
+
+        const pagerSlot = document.createElement('div');
+        pagerSlot.style.height = `${pagerReservePx}px`;
+        pagerSlot.style.display = 'flex';
+        pagerSlot.style.alignItems = 'center';
+        pagerSlot.style.justifyContent = 'center';
+        pagerSlot.style.marginTop = 'auto';
+
+        if (totalDayPages > 1) {
+            pagerSlot.appendChild(buildSchedulePagerElement({
+                id: `weeklyDayPager-${weekOffset}-${i}`,
+                page: dayPage,
+                totalPages: totalDayPages,
+                compact: true,
+                onPageChange: targetPage => {
+                    pagerState.weeklyDayPages[dayKey] = targetPage;
+                    container.dataset.renderedSig = '';
+                    renderWeeklyTimeline();
+                }
+            }));
+        }
+        eventsWrap.appendChild(pagerSlot);
 
         const footer = document.createElement('div');
         footer.className = 'timeline-day-footer';

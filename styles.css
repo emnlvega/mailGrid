@@ -4527,3 +4527,144 @@ form#authGateForm.gate-auth-pane {
   mix-blend-mode: color;
   pointer-events: none;
 }
+
+.top-rail {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 256px;
+  max-width: 256px;
+  height: 100vh;
+  overflow-y: auto;
+  overflow-x: clip;
+  border-radius: 0;
+  border-top: none;
+  border-bottom: none;
+  border-left: none;
+  border-right: 1px solid var(--border);
+}
+
+.canvas-split-header {
+  display: grid;
+  grid-template-columns: minmax(190px, 260px) minmax(0, 1fr);
+  grid-template-rows: minmax(82px, auto);
+  gap: 0.65rem;
+  align-items: stretch;
+  width: 100%;
+  margin-bottom: 0.75rem;
+}
+
+.canvas-top-save-zone {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.canvas-top-save-zone > button {
+  width: 100%;
+  height: 100%;
+  min-height: 82px;
+}
+
+.canvas-top-actions-zone {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.canvas-top-row-1,
+.canvas-top-row-2 {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 0.45rem;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.canvas-top-row-1 > button,
+.canvas-top-row-2 > button {
+  flex: 1 1 0;
+  height: 100%;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+@media (max-width: 780px) {
+  .canvas-split-header {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+  }
+
+  .canvas-top-save-zone,
+  .canvas-top-actions-zone {
+    grid-column: 1;
+  }
+
+  .canvas-top-save-zone {
+    grid-row: 1;
+  }
+
+  .canvas-top-actions-zone {
+    grid-row: 2;
+  }
+
+  .canvas-top-row-1,
+  .canvas-top-row-2 {
+    flex-wrap: wrap;
+  }
+}
+
+.saved-campaigns-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.saved-campaigns-trash-icon-btn {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.action-row.builder-save-row.builder-save-split-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1fr) minmax(170px, 1fr);
+  gap: 0.55rem;
+  align-items: stretch;
+  width: 100%;
+}
+
+.builder-save-left-zone,
+.builder-save-right-zone {
+  display: flex;
+  min-width: 0;
+}
+
+.builder-save-left-zone > button {
+  width: 100%;
+  height: 100%;
+  min-height: 76px;
+}
+
+.builder-save-right-zone {
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.builder-save-right-zone > button {
+  flex: 1 1 0;
+  width: 100%;
+}

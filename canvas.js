@@ -341,6 +341,7 @@ function openTemplatesModalButtonClick() {
                 useBtn.className = 'btn-gold btn-sm';
                 useBtn.textContent = 'Cargar';
                 useBtn.addEventListener('click', () => {
+                    pushUndoSnapshot();
                     const cloned = cloneBlocksWithFreshIds(tpl.blocks || []);
                     APP_STATE.builder.blocks = cloned;
                     APP_STATE.builder.selectedBlockId = cloned[0] ? cloned[0].id : null;
@@ -483,6 +484,7 @@ function openDeletedCampaignsModalButtonClick() {
                 previewBtn.className = 'btn-teal btn-sm';
                 previewBtn.innerHTML = '<i class="fa-solid fa-eye"></i><span>Cargar en canvas</span>';
                 previewBtn.addEventListener('click', () => {
+                    pushUndoSnapshot();
                     const idEl = document.getElementById('campaignIdInput');
                     const titleEl = document.getElementById('campaignTitleInput');
                     const colorEl = document.getElementById('campaignColorInput');
@@ -521,60 +523,441 @@ function openDeletedCampaignsModalButtonClick() {
     });
 }
 
-function ensureSavedCampaignsTrashButton() {
-    const savedSection = document.getElementById('campaignsListContainer')?.closest('.grid-panel')
-        || document.getElementById('campaignsCountBadge')?.closest('.panel-bar')?.parentElement;
-    const bar = savedSection?.querySelector('.panel-bar');
-    if (!bar || document.getElementById('openDeletedCampaignsTrashBtn')) return;
+let CANVAS_UNDO_STACK = [];
+let CANVAS_REDO_STACK = [];
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'openDeletedCampaignsTrashBtn';
-    btn.className = 'btn-teal btn-sm';
-    btn.title = 'Ver campañas eliminadas (SAVED CAMPAIGNS)';
-    btn.setAttribute('aria-label', 'Ver campañas eliminadas');
-    btn.innerHTML = '<i class="fa-solid fa-trash"></i>';
-    btn.addEventListener('click', openDeletedCampaignsModalButtonClick);
+function captureCanvasSnapshot() {
+    return {
+        blocks: JSON.parse(JSON.stringify(APP_STATE.builder.blocks || [])),
+        selectedBlockId: APP_STATE.builder.selectedBlockId || null,
+        title: document.getElementById('campaignTitleInput')?.value || '',
+        color: document.getElementById('campaignColorInput')?.value || '#34d399',
+        company: document.getElementById('campaignCompanyInput')?.value || 'grupo6',
+        html: buildHtmlFromBlocks()
+    };
+}
 
-    const badge = document.getElementById('campaignsCountBadge');
-    if (badge && badge.parentElement === bar) {
-        badge.insertAdjacentElement('beforebegin', btn);
+function snapshotsEqual(a, b) {
+    if (!a || !b) return false;
+    return (
+        a.title === b.title &&
+        a.color === b.color &&
+        a.company === b.company &&
+        (a.html || JSON.stringify(a.blocks)) === (b.html || JSON.stringify(b.blocks))
+    );
+}
+
+function pushUndoSnapshot() {
+    const snap = captureCanvasSnapshot();
+    const top = CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 1];
+
+    if (CANVAS_UNDO_TOGGLED) {
+        if (snapshotsEqual(CANVAS_UNDO_BASE, snap) || snapshotsEqual(CANVAS_UNDO_CURRENT, snap)) {
+            syncUndoButtonState();
+            return;
+        }
+        CANVAS_UNDO_TOGGLED = false;
+    }
+
+    if (!top) {
+        CANVAS_UNDO_STACK.push(snap);
+        CANVAS_UNDO_BASE = snap;
+        CANVAS_UNDO_CURRENT = snap;
+        syncUndoButtonState();
+        return;
+    }
+
+    if (!snapshotsEqual(top, snap)) {
+        CANVAS_UNDO_BASE = top;
+        CANVAS_UNDO_CURRENT = snap;
+        CANVAS_UNDO_STACK.push(snap);
+        if (CANVAS_UNDO_STACK.length > 50) {
+            CANVAS_UNDO_STACK.shift();
+        }
+        CANVAS_REDO_STACK = [];
+    }
+
+    syncUndoButtonState();
+}
+
+function syncUndoButtonState() {
+    const hasPair = Boolean(CANVAS_UNDO_BASE && CANVAS_UNDO_CURRENT && !snapshotsEqual(CANVAS_UNDO_BASE, CANVAS_UNDO_CURRENT));
+    const isDisabled = CANVAS_UNDO_STACK.length < 2 && !hasPair;
+    ['undoCanvasButton', 'paletteUndoCanvasButton'].forEach(id => {
+        const btn = document.getElementById(id);
+        if (btn) btn.disabled = isDisabled;
+    });
+}
+
+function ensurePaletteUndoButton() {
+    const resetBtn = document.getElementById('resetCampaignButton');
+    const saveBtn = document.getElementById('saveCampaignButton');
+    const saveRow = resetBtn?.closest('.action-row.builder-save-row')
+        || saveBtn?.closest('.action-row.builder-save-row')
+        || document.querySelector('.action-row.builder-save-row');
+    if (!saveRow) return;
+
+    saveRow.classList.add('builder-save-split-row');
+
+    let leftZone = saveRow.querySelector('.builder-save-left-zone');
+    if (!leftZone) {
+        leftZone = document.createElement('div');
+        leftZone.className = 'builder-save-left-zone';
+        saveRow.appendChild(leftZone);
+    }
+
+    let rightZone = saveRow.querySelector('.builder-save-right-zone');
+    if (!rightZone) {
+        rightZone = document.createElement('div');
+        rightZone.className = 'builder-save-right-zone';
+        saveRow.appendChild(rightZone);
+    }
+
+    if (saveBtn && saveBtn.parentElement !== leftZone) {
+        leftZone.appendChild(saveBtn);
+    }
+
+    let undoBtn = document.getElementById('paletteUndoCanvasButton');
+    if (!undoBtn) {
+        undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.id = 'paletteUndoCanvasButton';
+        undoBtn.className = 'btn-teal btn-sm';
+        undoBtn.disabled = true;
+        undoBtn.title = 'Deshacer (Ctrl+Z)';
+        undoBtn.innerHTML = '<i class="fa-solid fa-rotate-left"></i><span>Undo</span>';
+        undoBtn.addEventListener('click', undoCanvasButtonClick);
+    }
+
+    if (resetBtn) {
+        resetBtn.classList.remove('btn-gold');
+        resetBtn.classList.add('btn-teal', 'btn-sm');
+        resetBtn.innerHTML = '<i class="fa-solid fa-file-circle-plus"></i><span>Nueva</span>';
+    }
+
+    if (undoBtn.parentElement !== rightZone) rightZone.appendChild(undoBtn);
+    if (resetBtn && resetBtn.parentElement !== rightZone) rightZone.appendChild(resetBtn);
+}
+
+function applyCanvasSnapshot(snap) {
+    if (!snap) return;
+    const titleEl = document.getElementById('campaignTitleInput');
+    const colorEl = document.getElementById('campaignColorInput');
+    if (titleEl) titleEl.value = snap.title;
+    if (colorEl) colorEl.value = snap.color;
+    setSelectedCompany(snap.company);
+    if (typeof refreshAllColorPresets === 'function') {
+        refreshAllColorPresets();
+    }
+
+    const prevUndoStack = CANVAS_UNDO_STACK;
+    const prevRedoStack = CANVAS_REDO_STACK;
+    const prevBase = CANVAS_UNDO_BASE;
+    const prevCurrent = CANVAS_UNDO_CURRENT;
+    const prevToggled = CANVAS_UNDO_TOGGLED;
+
+    if (snap.html) {
+        loadBlocksFromHtml(snap.html);
+        APP_STATE.builder.selectedBlockId = snap.selectedBlockId || (APP_STATE.builder.blocks[0]?.id || null);
+        renderBuilderCanvas();
+        renderInspector();
     } else {
-        bar.appendChild(btn);
+        APP_STATE.builder.blocks = JSON.parse(JSON.stringify(snap.blocks || []));
+        APP_STATE.builder.selectedBlockId = snap.selectedBlockId || null;
+        renderBuilderCanvas();
+        renderInspector();
+    }
+
+    CANVAS_UNDO_STACK = prevUndoStack;
+    CANVAS_REDO_STACK = prevRedoStack;
+    CANVAS_UNDO_BASE = prevBase;
+    CANVAS_UNDO_CURRENT = prevCurrent;
+    CANVAS_UNDO_TOGGLED = prevToggled;
+
+    syncUndoButtonState();
+}
+
+let CANVAS_UNDO_BASE = null;
+let CANVAS_UNDO_CURRENT = null;
+let CANVAS_UNDO_TOGGLED = false;
+
+function undoCanvasAction() {
+    const snapNow = captureCanvasSnapshot();
+
+    if (!CANVAS_UNDO_BASE || !CANVAS_UNDO_CURRENT || snapshotsEqual(CANVAS_UNDO_BASE, CANVAS_UNDO_CURRENT)) {
+        if (CANVAS_UNDO_STACK.length >= 2) {
+            CANVAS_UNDO_BASE = CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 2];
+            CANVAS_UNDO_CURRENT = CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 1];
+        } else {
+            notifyStatus('Nada que deshacer');
+            syncUndoButtonState();
+            return;
+        }
+    }
+
+    if (!CANVAS_UNDO_TOGGLED) {
+        if (!snapshotsEqual(snapNow, CANVAS_UNDO_BASE)) {
+            CANVAS_UNDO_CURRENT = snapNow;
+        }
+        CANVAS_UNDO_TOGGLED = true;
+        applyCanvasSnapshot(CANVAS_UNDO_BASE);
+        notifyStatus('Alternado a versión anterior');
+    } else {
+        CANVAS_UNDO_TOGGLED = false;
+        applyCanvasSnapshot(CANVAS_UNDO_CURRENT);
+        notifyStatus('Alternado a versión nueva');
+    }
+}
+
+function redoCanvasAction() {
+    const currentSnap = captureCanvasSnapshot();
+    const nextSnap = CANVAS_REDO_STACK.pop();
+    if (!nextSnap) {
+        notifyStatus('Nada que rehacer');
+        syncUndoButtonState();
+        return;
+    }
+    CANVAS_UNDO_STACK.push(currentSnap);
+    applyCanvasSnapshot(nextSnap);
+    notifyStatus('Alternado a versión nueva');
+}
+
+function undoCanvasButtonClick() {
+    undoCanvasAction();
+}
+
+function registerUndoShortcut() {
+    if (window.__mgUndoShortcutBound) return;
+    window.__mgUndoShortcutBound = true;
+    document.addEventListener('keydown', ev => {
+        if (!(ev.ctrlKey || ev.metaKey) || ev.key.toLowerCase() !== 'z') return;
+        const active = document.activeElement;
+        const isEditable = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+        if (isEditable) return;
+        ev.preventDefault();
+        if (ev.shiftKey) {
+            redoCanvasAction();
+        } else {
+            undoCanvasAction();
+        }
+    });
+}
+
+function ensureCanvasTitleRow() {
+    const bar = document.querySelector('.panel-bar.canvas-top-bar') || document.querySelector('.canvas-top-bar');
+    if (!bar) return;
+
+    const panel = bar.closest('.grid-panel');
+    if (!panel) return;
+
+    let titleRow = panel.querySelector('.canvas-title-row');
+    if (!titleRow) {
+        titleRow = document.createElement('div');
+        titleRow.className = 'canvas-title-row';
+        titleRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;width:100%;margin-bottom:0.5rem;';
+        panel.insertBefore(titleRow, bar);
+    }
+
+    const badge = bar.querySelector('.badge-gold, .panel-title, h2, h3');
+    if (badge && badge.parentElement !== titleRow) {
+        titleRow.appendChild(badge);
+    }
+}
+
+function findSavedCampaignsHeaderBar() {
+    const candidates = [
+        document.getElementById('campaignsListContainer')?.closest('.grid-panel'),
+        document.getElementById('campaignsCountBadge')?.closest('.grid-panel'),
+        ...Array.from(document.querySelectorAll('.grid-panel'))
+    ].filter(Boolean);
+
+    for (const panel of candidates) {
+        const txt = (panel.textContent || '').toLowerCase();
+        if (txt.includes('saved campaigns') || txt.includes('campañas guardadas') || panel.querySelector('#campaignsListContainer')) {
+            const bar = panel.querySelector('.panel-bar') || panel.firstElementChild;
+            if (bar) return bar;
+        }
+    }
+    return null;
+}
+
+function findSavedCampaignsDividerBar() {
+    const dividerBlock = document.querySelector('.divider-block .panel-bar')
+        || document.querySelector('[class*="divider-block"] .panel-bar');
+    if (dividerBlock) return dividerBlock;
+
+    const listContainer = document.getElementById('campaignsListContainer') || document.getElementById('campaignsCountBadge');
+    const panel = listContainer ? listContainer.closest('.grid-panel, .divider-block, section, div') : null;
+    if (panel) {
+        const bar = panel.querySelector('.panel-bar');
+        if (bar) return bar;
+    }
+
+    for (const bar of document.querySelectorAll('.panel-bar')) {
+        const txt = (bar.textContent || '').toLowerCase();
+        if (txt.includes('saved campaigns') || txt.includes('campañas guardadas')) {
+            return bar;
+        }
+    }
+    return null;
+}
+
+function layoutCanvasTopBarSplit() {
+    ensureCanvasTitleRow();
+    ensureSavedCampaignsTrashButton();
+
+    const saveBtn = document.getElementById('saveCampaignTopButton') || document.querySelector('[id*="saveCampaign"]');
+    const editBtn = document.getElementById('previewViewportEditBtn');
+    if (!saveBtn || !editBtn) return;
+
+    const panel = saveBtn.closest('.grid-panel') || saveBtn.parentElement;
+    if (!panel) return;
+
+    const strayCanvasDelBtn = document.getElementById('openCanvasDeletedCampaignsBtn');
+    if (strayCanvasDelBtn) strayCanvasDelBtn.remove();
+
+    const desktopBtn = document.getElementById('previewViewportDesktopBtn');
+    const mobileBtn = document.getElementById('previewViewportMobileBtn');
+    const undoBtn = document.getElementById('undoCanvasButton');
+    const prevBtn = document.getElementById('openVarsPreviewModalBtn');
+    const tplBtn = document.getElementById('openTemplatesModalBtn');
+
+    const actionButtons = [editBtn, desktopBtn, mobileBtn, undoBtn, prevBtn, tplBtn].filter(Boolean);
+    const oldContainers = new Set(actionButtons.map(b => b.parentElement).filter(Boolean));
+
+    let splitWrap = panel.querySelector('.canvas-split-header');
+    if (!splitWrap) {
+        splitWrap = document.createElement('div');
+        splitWrap.className = 'canvas-split-header';
+        const titleRow = panel.querySelector('.canvas-title-row');
+        if (titleRow) {
+            titleRow.insertAdjacentElement('afterend', splitWrap);
+        } else {
+            panel.prepend(splitWrap);
+        }
+    }
+
+    let leftZone = splitWrap.querySelector('.canvas-top-save-zone');
+    if (!leftZone) {
+        leftZone = document.createElement('div');
+        leftZone.className = 'canvas-top-save-zone';
+        splitWrap.appendChild(leftZone);
+    }
+
+    let rightZone = splitWrap.querySelector('.canvas-top-actions-zone');
+    if (!rightZone) {
+        rightZone = document.createElement('div');
+        rightZone.className = 'canvas-top-actions-zone';
+        splitWrap.appendChild(rightZone);
+    }
+
+    let row1 = rightZone.querySelector('.canvas-top-row-1');
+    let row2 = rightZone.querySelector('.canvas-top-row-2');
+    if (!row1) {
+        row1 = document.createElement('div');
+        row1.className = 'canvas-top-row-1';
+        rightZone.appendChild(row1);
+    }
+    if (!row2) {
+        row2 = document.createElement('div');
+        row2.className = 'canvas-top-row-2';
+        rightZone.appendChild(row2);
+    }
+
+    if (saveBtn.parentElement !== leftZone) leftZone.appendChild(saveBtn);
+
+    [editBtn, desktopBtn, mobileBtn].forEach(el => {
+        if (el && el.parentElement !== row1) row1.appendChild(el);
+    });
+    [undoBtn, prevBtn, tplBtn].forEach(el => {
+        if (el && el.parentElement !== row2) row2.appendChild(el);
+    });
+
+    oldContainers.forEach(c => {
+        if (c && c !== row1 && c !== row2 && c !== leftZone && c !== rightZone && c !== splitWrap && c !== panel) {
+            if (c.children.length === 0 || (c.classList && c.classList.contains('panel-bar'))) {
+                c.style.display = 'none';
+            }
+        }
+    });
+}
+
+function ensureSavedCampaignsTrashButton() {
+    const heading = Array.from(document.querySelectorAll('h1, h2, h3, h4, .panel-bar, .section-heading, label, span, div'))
+        .find(el => el.children.length === 0 && /^saved campaigns$/i.test((el.textContent || '').trim()));
+
+    const headerRow = heading?.closest('.panel-bar, .panel-head, .toolbar-strip, .section-header') || heading?.parentElement;
+    if (!headerRow) return;
+
+    headerRow.classList.add('saved-campaigns-header-row');
+
+    let btn = document.getElementById('openDeletedCampaignsTrashBtn');
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'openDeletedCampaignsTrashBtn';
+        btn.className = 'btn-teal btn-sm saved-campaigns-trash-icon-btn';
+        btn.setAttribute('aria-label', 'Campañas eliminadas');
+        btn.title = 'Campañas eliminadas';
+        btn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+        btn.addEventListener('click', openDeletedCampaignsModalButtonClick);
+    } else {
+        btn.classList.add('saved-campaigns-trash-icon-btn');
+        btn.setAttribute('aria-label', 'Campañas eliminadas');
+        btn.title = 'Campañas eliminadas';
+        btn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+    }
+
+    if (btn.parentElement !== headerRow) {
+        headerRow.appendChild(btn);
     }
 }
 
 function injectToolbarAndPaletteExtensions() {
+    const strayCanvasDelBtn = document.getElementById('openCanvasDeletedCampaignsBtn');
+    if (strayCanvasDelBtn) strayCanvasDelBtn.remove();
+
     const topBar = document.querySelector('.canvas-top-bar .action-row');
-    if (topBar && !document.getElementById('openTemplatesModalBtn')) {
-        const tplBtn = document.createElement('button');
-        tplBtn.type = 'button';
-        tplBtn.id = 'openTemplatesModalBtn';
-        tplBtn.className = 'btn-teal btn-sm';
-        tplBtn.innerHTML = '<i class="fa-solid fa-layer-group"></i><span>Plantillas</span>';
-        tplBtn.addEventListener('click', openTemplatesModalButtonClick);
+    if (topBar) {
+        if (!document.getElementById('undoCanvasButton')) {
+            const undoBtn = document.createElement('button');
+            undoBtn.type = 'button';
+            undoBtn.id = 'undoCanvasButton';
+            undoBtn.className = 'btn-teal btn-sm';
+            undoBtn.disabled = true;
+            undoBtn.title = 'Deshacer (Ctrl+Z)';
+            undoBtn.innerHTML = '<i class="fa-solid fa-rotate-left"></i><span>Undo</span>';
+            undoBtn.addEventListener('click', undoCanvasButtonClick);
+            topBar.appendChild(undoBtn);
+        }
 
-        const prevBtn = document.createElement('button');
-        prevBtn.type = 'button';
-        prevBtn.id = 'openVarsPreviewModalBtn';
-        prevBtn.className = 'btn-teal btn-sm';
-        prevBtn.innerHTML = '<i class="fa-solid fa-eye"></i><span>Vista previa</span>';
-        prevBtn.addEventListener('click', openVariablesPreviewModalButtonClick);
+        if (!document.getElementById('openVarsPreviewModalBtn')) {
+            const prevBtn = document.createElement('button');
+            prevBtn.type = 'button';
+            prevBtn.id = 'openVarsPreviewModalBtn';
+            prevBtn.className = 'btn-teal btn-sm';
+            prevBtn.innerHTML = '<i class="fa-solid fa-eye"></i><span>Vista previa</span>';
+            prevBtn.addEventListener('click', openVariablesPreviewModalButtonClick);
+            topBar.appendChild(prevBtn);
+        }
 
-        const trashBtn = document.createElement('button');
-        trashBtn.type = 'button';
-        trashBtn.id = 'openCanvasDeletedCampaignsBtn';
-        trashBtn.className = 'btn-teal btn-sm';
-        trashBtn.title = 'Campañas eliminadas';
-        trashBtn.innerHTML = '<i class="fa-solid fa-trash"></i><span>Eliminadas</span>';
-        trashBtn.addEventListener('click', openDeletedCampaignsModalButtonClick);
+        if (!document.getElementById('openTemplatesModalBtn')) {
+            const tplBtn = document.createElement('button');
+            tplBtn.type = 'button';
+            tplBtn.id = 'openTemplatesModalBtn';
+            tplBtn.className = 'btn-teal btn-sm';
+            tplBtn.innerHTML = '<i class="fa-solid fa-layer-group"></i><span>Plantillas</span>';
+            tplBtn.addEventListener('click', openTemplatesModalButtonClick);
+            topBar.appendChild(tplBtn);
+        }
 
-        topBar.prepend(trashBtn);
-        topBar.prepend(prevBtn);
-        topBar.prepend(tplBtn);
+        ensureSavedCampaignsTrashButton();
+        layoutCanvasTopBarSplit();
+    } else {
+        ensureSavedCampaignsTrashButton();
     }
 
-    ensureSavedCampaignsTrashButton();
+    ensurePaletteUndoButton();
 
     const palette = document.querySelector('.palette-list');
     if (palette) {
@@ -588,6 +971,8 @@ function injectToolbarAndPaletteExtensions() {
             palette.appendChild(div);
         });
     }
+
+    syncUndoButtonState();
 }
 
 function loadButtonPresets() {
@@ -1141,6 +1526,18 @@ function attachSectionDividers(containerEl, sectionBlock, onCommit) {
     }
 }
 
+function findParentSectionBlock(blocks, targetId, parent = null) {
+    for (let i = 0; i < (blocks || []).length; i++) {
+        const b = blocks[i];
+        if (b.id === targetId) return parent;
+        if (b.type === 'section' && Array.isArray(b.children)) {
+            const found = findParentSectionBlock(b.children, targetId, b);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
 function renderBlockHtml(block) {
     if (block.type === 'heading') {
         return `<h2 style="margin:0;color:${block.color};text-align:${block.align};font-size:${block.size}px;${buildTextStyle(block, '700')}">${block.text}</h2>`;
@@ -1276,6 +1673,7 @@ function renderBlockHtml(block) {
         const count = children.length;
         const totalGap = Math.max(0, count - 1) * gap;
         const dividerSize = count >= 2 ? (count - 1) * 8 : 0;
+        const ratiosAttr = block.childRatios.map(r => Number(r).toFixed(4)).join(',');
 
         const childrenHtml = children.map((child, idx) => {
             const pos = getGrid3x3Placement(child.selfAlign);
@@ -1286,16 +1684,16 @@ function renderBlockHtml(block) {
                 const expr = count > 1
                     ? `calc((100% - ${totalGap + dividerSize}px) * ${ratio})`
                     : '100%';
-                return `<div data-section-slot="1" style="flex:0 0 ${expr};width:${expr};max-width:${expr};min-width:0;box-sizing:border-box;display:flex;justify-content:${pos.flexX};align-items:${pos.flexY};">${innerHtml}</div>`;
+                return `<div data-section-slot="1" data-ratio="${ratio.toFixed(4)}" style="flex:0 0 ${expr};width:${expr};max-width:${expr};min-width:0;box-sizing:border-box;display:flex;justify-content:${pos.flexX};align-items:${pos.flexY};">${innerHtml}</div>`;
             }
             if (layout === 'column') {
                 const expr = count > 1
                     ? `calc((100% - ${totalGap + dividerSize}px) * ${ratio})`
                     : 'auto';
                 const hStyle = count > 1 ? `flex:0 0 ${expr};height:${expr};` : 'width:100%;';
-                return `<div data-section-slot="1" style="width:100%;min-height:0;box-sizing:border-box;display:flex;justify-content:${pos.flexX};align-items:${pos.flexY};${hStyle}">${innerHtml}</div>`;
+                return `<div data-section-slot="1" data-ratio="${ratio.toFixed(4)}" style="width:100%;min-height:0;box-sizing:border-box;display:flex;justify-content:${pos.flexX};align-items:${pos.flexY};${hStyle}">${innerHtml}</div>`;
             }
-            return `<div data-section-slot="1" style="min-width:0;box-sizing:border-box;display:grid;justify-items:${pos.justifySelf};align-items:${pos.alignSelf};">${innerHtml}</div>`;
+            return `<div data-section-slot="1" data-ratio="${ratio.toFixed(4)}" style="min-width:0;box-sizing:border-box;display:grid;justify-items:${pos.justifySelf};align-items:${pos.alignSelf};">${innerHtml}</div>`;
         }).join('\n');
 
         let displayStyle = `display:flex;flex-direction:column;gap:${gap}px;`;
@@ -1304,7 +1702,7 @@ function renderBlockHtml(block) {
         } else if (layout === 'grid') {
             displayStyle = `display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:${gap}px;`;
         }
-        return `<div class="gmail-section" data-layout="${layout}" data-gap="${gap}" data-width="${w}" style="width:${w}%;box-sizing:border-box;${displayStyle}">${childrenHtml}</div>`;
+        return `<div class="gmail-section" data-layout="${layout}" data-gap="${gap}" data-width="${w}" data-ratios="${ratiosAttr}" style="width:${w}%;box-sizing:border-box;${displayStyle}">${childrenHtml}</div>`;
     }
     return `<hr style="border:none;border-top:1px solid ${block.color};margin:8px 0;">`;
 }
@@ -1418,17 +1816,17 @@ function loadBlocksFromHtml(html) {
         APP_STATE.builder.blocks = [];
         APP_STATE.builder.selectedBlockId = null;
         document.getElementById('campaignHtmlInput').value = '';
+        CANVAS_UNDO_STACK = [];
+        CANVAS_REDO_STACK = [];
         renderBuilderCanvas();
         renderInspector();
         return;
     }
-
     const parseElementNodes = nodes => {
         const result = [];
         nodes.forEach((node, i) => {
             const id = `blk_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
             const tag = node.tagName.toLowerCase();
-
             if (node.classList && node.classList.contains('gmail-section')) {
                 const layout = node.dataset.layout || 'column';
                 const gap = parsePxNumber(node.dataset.gap || node.style.gap, 12);
@@ -1444,7 +1842,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (node.classList && node.classList.contains('gmail-product-card')) {
                 const imgEl = node.querySelector('.gpc-img');
                 const btnEl = node.querySelector('.gpc-btn');
@@ -1461,7 +1858,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (node.classList && node.classList.contains('gmail-comparison')) {
                 const colA = node.querySelector('.gc-col-a')?.textContent || 'Opción A';
                 const colB = node.querySelector('.gc-col-b')?.textContent || 'Opción B';
@@ -1482,7 +1878,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (node.classList && node.classList.contains('gmail-testimonial')) {
                 const rawQuote = node.querySelector('.gt-quote')?.textContent || '';
                 const avEl = node.querySelector('.gt-avatar');
@@ -1497,7 +1892,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (node.classList && node.classList.contains('gmail-footer-brand')) {
                 const links = Array.from(node.querySelectorAll('.gfb-links a')).map(a => ({
                     label: a.textContent || '',
@@ -1513,7 +1907,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
                 result.push({
                     id,
@@ -1529,7 +1922,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (tag === 'hr') {
                 result.push({
                     id,
@@ -1538,7 +1930,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (tag === 'ul' || tag === 'ol') {
                 const lines = Array.from(node.querySelectorAll('li')).map(li => li.textContent.trim()).filter(Boolean);
                 const lstType = String(node.style.listStyleType || '').toLowerCase();
@@ -1563,7 +1954,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (node.classList && node.classList.contains('gmail-callout-preview')) {
                 result.push({
                     id,
@@ -1576,7 +1966,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             const badgeEl = node.querySelector ? node.querySelector('.gmail-badge-preview') : null;
             if (badgeEl) {
                 result.push({
@@ -1590,7 +1979,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if ((node.textContent || '').trim() === '' && !node.querySelector('img,a') && parsePxNumber(node.style.height, 0) > 0) {
                 result.push({
                     id,
@@ -1599,11 +1987,9 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             const anchor = tag === 'a' ? node : node.querySelector('a');
             const img = node.querySelector('img');
             const firstPreset = APP_STATE.buttonPresets[0] || DEFAULT_BUTTON_PRESETS[0];
-
             if (anchor && img && img.classList && img.classList.contains('gbtn-img')) {
                 let cropTop = 0;
                 let cropRight = 0;
@@ -1623,6 +2009,11 @@ function loadBlocksFromHtml(html) {
                         cropLeft = parts[3];
                     }
                 }
+                const bgImg = String(anchor.style.backgroundImage || '').trim();
+                const bgRaw = String(anchor.style.background || '').trim();
+                const gradientCss = bgImg && bgImg !== 'none'
+                    ? bgImg
+                    : (/gradient\(/i.test(bgRaw) ? bgRaw : 'none');
                 result.push({
                     id,
                     type: 'button',
@@ -1636,20 +2027,19 @@ function loadBlocksFromHtml(html) {
                     imageCropLeft: cropLeft,
                     label: img.getAttribute('alt') || 'Ver más',
                     url: anchor.getAttribute('href') || 'https://solark.mx',
-                    bgColor: firstPreset.bgColor,
-                    gradientCss: 'none',
-                    textColor: firstPreset.textColor,
-                    radius: firstPreset.radius,
-                    borderWidth: firstPreset.borderWidth,
-                    borderColor: firstPreset.borderColor,
-                    widthPx: 0,
-                    heightPx: 0,
-                    fontSize: 15,
+                    bgColor: parseColorToHex(anchor.style.backgroundColor || anchor.style.background, firstPreset.bgColor),
+                    gradientCss,
+                    textColor: parseColorToHex(anchor.style.color, firstPreset.textColor),
+                    radius: parsePxNumber(anchor.style.borderRadius, firstPreset.radius),
+                    borderWidth: parsePxNumber(anchor.style.borderWidth, firstPreset.borderWidth),
+                    borderColor: parseColorToHex(anchor.style.borderColor, firstPreset.borderColor),
+                    widthPx: parsePxNumber(anchor.style.width, 0),
+                    heightPx: parsePxNumber(anchor.style.height, 0),
+                    fontSize: parsePxNumber(anchor.style.fontSize, 15),
                     align: node.style.textAlign || 'center'
                 });
                 return;
             }
-
             if (img) {
                 let cropTop = 0;
                 let cropRight = 0;
@@ -1685,8 +2075,12 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             if (anchor && !img) {
+                const bgImg = String(anchor.style.backgroundImage || '').trim();
+                const bgRaw = String(anchor.style.background || '').trim();
+                const gradientCss = bgImg && bgImg !== 'none'
+                    ? bgImg
+                    : (/gradient\(/i.test(bgRaw) ? bgRaw : 'none');
                 result.push({
                     id,
                     type: 'button',
@@ -1701,6 +2095,7 @@ function loadBlocksFromHtml(html) {
                     label: anchor.textContent || 'Ver más',
                     url: anchor.getAttribute('href') || 'https://solark.mx',
                     bgColor: parseColorToHex(anchor.style.backgroundColor || anchor.style.background, firstPreset.bgColor),
+                    gradientCss,
                     textColor: parseColorToHex(anchor.style.color, firstPreset.textColor),
                     radius: parsePxNumber(anchor.style.borderRadius, firstPreset.radius),
                     borderWidth: parsePxNumber(anchor.style.borderWidth, firstPreset.borderWidth),
@@ -1712,7 +2107,6 @@ function loadBlocksFromHtml(html) {
                 });
                 return;
             }
-
             result.push({
                 id,
                 type: 'text',
@@ -1728,11 +2122,9 @@ function loadBlocksFromHtml(html) {
         });
         return result;
     };
-
     const tempDiv = document.createElement('div');
     tempDiv.innerHTML = cleanHtml;
     const parsedBlocks = parseElementNodes(Array.from(tempDiv.children));
-
     if (!parsedBlocks.length) {
         parsedBlocks.push({
             id: `blk_${Date.now()}`,
@@ -1747,24 +2139,29 @@ function loadBlocksFromHtml(html) {
             underline: false
         });
     }
-
     APP_STATE.builder.blocks = parsedBlocks;
     APP_STATE.builder.selectedBlockId = parsedBlocks[0] ? parsedBlocks[0].id : null;
     document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+    CANVAS_UNDO_STACK = [];
+    CANVAS_REDO_STACK = [];
     renderBuilderCanvas();
     renderInspector();
+    pushUndoSnapshot();
 }
 
 function removeBlockById(blockId) {
+    pushUndoSnapshot();
     APP_STATE.builder.blocks = removeBlockRecursive(APP_STATE.builder.blocks, blockId);
     if (APP_STATE.builder.selectedBlockId === blockId) {
         APP_STATE.builder.selectedBlockId = null;
     }
     renderBuilderCanvas();
     renderInspector();
+    pushUndoSnapshot();
 }
 
 function insertBlockAtIndex(type, index, targetList = null) {
+    pushUndoSnapshot();
     const list = targetList || APP_STATE.builder.blocks;
     const blk = createDefaultBlock(type);
     const safeIdx = Math.max(0, Math.min(list.length, index));
@@ -1772,6 +2169,7 @@ function insertBlockAtIndex(type, index, targetList = null) {
     APP_STATE.builder.selectedBlockId = blk.id;
     renderBuilderCanvas();
     renderInspector();
+    pushUndoSnapshot();
 }
 
 function appendBlockToCanvas(type) {
@@ -1930,6 +2328,7 @@ function createDropSlot(insertIndex, targetList = null, parentSectionId = null) 
                     APP_STATE.builder.reorderingId = null;
                     return;
                 }
+                pushUndoSnapshot();
                 const sameList = sourceInfo.list === destList;
                 const [moved] = sourceInfo.list.splice(sourceInfo.index, 1);
                 const adjIdx = sameList && sourceInfo.index < insertIndex ? insertIndex - 1 : insertIndex;
@@ -1937,6 +2336,7 @@ function createDropSlot(insertIndex, targetList = null, parentSectionId = null) 
             }
             APP_STATE.builder.reorderingId = null;
             renderBuilderCanvas();
+            renderInspector();
         }
     });
 
@@ -2142,12 +2542,28 @@ function renderInspector() {
     panel.classList.remove('hidden-view');
     body.innerHTML = '';
 
+    const parentSection = findParentSectionBlock(APP_STATE.builder.blocks, block.id);
+    if (parentSection) {
+        const parentBtn = document.createElement('button');
+        parentBtn.type = 'button';
+        parentBtn.className = 'btn-teal btn-sm btn-full';
+        parentBtn.style.marginBottom = '0.6rem';
+        parentBtn.innerHTML = '<i class="fa-solid fa-up-right-from-square"></i><span>Seleccionar sección padre</span>';
+        parentBtn.addEventListener('click', () => {
+            APP_STATE.builder.selectedBlockId = parentSection.id;
+            renderBuilderCanvas();
+            renderInspector();
+        });
+        body.appendChild(parentBtn);
+    }
+
     const stage = document.createElement('div');
     stage.className = 'inspector-live-stage';
 
     const syncCanvasOnly = () => {
         renderBuilderCanvas();
         document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+        pushUndoSnapshot();
     };
 
     const makeLabeledField = (labelText, controlEl) => {
@@ -3372,30 +3788,6 @@ function renderInspector() {
     }
 }
 
-function ensureLockedCanvasFooterElement(canvasEl) {
-    if (!canvasEl) return null;
-    let footerEl = document.getElementById('lockedCanvasUnsubscribeFooter');
-    if (!footerEl) {
-        footerEl = document.createElement('div');
-        footerEl.id = 'lockedCanvasUnsubscribeFooter';
-        footerEl.contentEditable = 'false';
-        footerEl.draggable = false;
-        footerEl.setAttribute('aria-hidden', 'true');
-        footerEl.style.cssText = 'order:999999;width:100%;margin-top:16px;pointer-events:none;user-select:none;-webkit-user-select:none;position:relative;z-index:0;';
-        ['dragstart', 'mousedown', 'pointerdown', 'click', 'contextmenu', 'selectstart'].forEach(evName => {
-            footerEl.addEventListener(evName, ev => {
-                ev.preventDefault();
-                ev.stopPropagation();
-            });
-        });
-    }
-    footerEl.innerHTML = buildUnsubscribeFooterHtml('{{contactId}}');
-    if (footerEl.parentElement !== canvasEl || canvasEl.lastElementChild !== footerEl) {
-        canvasEl.appendChild(footerEl);
-    }
-    return footerEl;
-}
-
 function renderBuilderCanvas() {
     syncCanvasPreviewFrame();
     const canvas = document.getElementById('emailBuilderCanvas');
@@ -3404,7 +3796,10 @@ function renderBuilderCanvas() {
     const isEditMode = (APP_STATE.previewViewport || 'edit') === 'edit';
 
     const renderBlockTree = (blocksList, containerEl, parentSection = null) => {
-        if (isEditMode) {
+        const parentLayout = parentSection ? (parentSection.layout || 'column') : 'column';
+        const isParentRow = Boolean(parentSection && parentLayout === 'row');
+
+        if (isEditMode && !isParentRow) {
             containerEl.appendChild(createDropSlot(0, blocksList, parentSection ? parentSection.id : null));
         }
 
@@ -3414,14 +3809,28 @@ function renderBuilderCanvas() {
             wrapper.draggable = true;
             wrapper.style.position = 'relative';
             wrapper.style.zIndex = '1';
+            wrapper.style.minWidth = '0';
             const isSelected = block.id === APP_STATE.builder.selectedBlockId;
             if (isSelected) {
                 wrapper.classList.add('is-selected');
             }
 
+            if (isParentRow && parentSection) {
+                normalizeSectionRatios(parentSection);
+                const ratio = parentSection.childRatios[idx] || (1 / Math.max(1, blocksList.length));
+                const gap = Math.max(0, Number(parentSection.gap) || 12);
+                const totalGap = Math.max(0, blocksList.length - 1) * gap;
+                const expr = blocksList.length > 1
+                    ? `calc((100% - ${totalGap}px) * ${ratio})`
+                    : '100%';
+                wrapper.style.flex = `0 0 ${expr}`;
+                wrapper.style.width = expr;
+                wrapper.style.maxWidth = expr;
+            }
+
             if (block.type === 'section') {
                 const wPct = Math.max(10, Math.min(100, Number(block.widthPercent) || 100));
-                wrapper.style.width = `${wPct}%`;
+                wrapper.style.width = isParentRow ? '100%' : `${wPct}%`;
                 wrapper.style.boxSizing = 'border-box';
                 wrapper.style.border = isEditMode ? '2px dashed rgba(52, 211, 153, 1)' : 'none';
                 wrapper.style.borderRadius = '6px';
@@ -3476,11 +3885,13 @@ function renderBuilderCanvas() {
                     wRange.value = String(wPct);
                     wRange.className = 'styled-range';
                     wRange.style.flex = '1';
+                    wRange.addEventListener('pointerdown', () => pushUndoSnapshot());
                     wRange.addEventListener('input', () => {
                         block.widthPercent = Number(wRange.value);
                         wLabel.textContent = `${block.widthPercent}%`;
-                        wrapper.style.width = `${block.widthPercent}%`;
+                        if (!isParentRow) wrapper.style.width = `${block.widthPercent}%`;
                         document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+                        pushUndoSnapshot();
                     });
 
                     const layoutSel = document.createElement('select');
@@ -3498,9 +3909,13 @@ function renderBuilderCanvas() {
                         layoutSel.appendChild(o);
                     });
                     layoutSel.addEventListener('change', () => {
+                        pushUndoSnapshot();
                         block.layout = layoutSel.value;
+                        block.childRatios = [];
+                        normalizeSectionRatios(block);
                         renderBuilderCanvas();
                         renderInspector();
+                        pushUndoSnapshot();
                     });
 
                     dividerBar.appendChild(wLabel);
@@ -3529,11 +3944,13 @@ function renderBuilderCanvas() {
                             const proxy = {
                                 get src() { return block.imageSrc || ''; },
                                 set src(val) {
+                                    pushUndoSnapshot();
                                     block.imageSrc = val;
                                     block.src = val;
                                     renderBuilderCanvas();
                                     document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
                                     renderInspector();
+                                    pushUndoSnapshot();
                                 }
                             };
                             triggerImagePickerForBlock(proxy);
@@ -3576,6 +3993,7 @@ function renderBuilderCanvas() {
                                 handle.addEventListener('mousedown', ev => {
                                     ev.stopPropagation();
                                     ev.preventDefault();
+                                    pushUndoSnapshot();
                                     APP_STATE.cornerDrag = {
                                         block,
                                         corner,
@@ -3633,8 +4051,10 @@ function renderBuilderCanvas() {
             upBtn.addEventListener('click', ev => {
                 ev.stopPropagation();
                 if (idx > 0) {
+                    pushUndoSnapshot();
                     [blocksList[idx - 1], blocksList[idx]] = [blocksList[idx], blocksList[idx - 1]];
                     renderBuilderCanvas();
+                    pushUndoSnapshot();
                 }
             });
 
@@ -3645,8 +4065,10 @@ function renderBuilderCanvas() {
             downBtn.addEventListener('click', ev => {
                 ev.stopPropagation();
                 if (idx < blocksList.length - 1) {
+                    pushUndoSnapshot();
                     [blocksList[idx + 1], blocksList[idx]] = [blocksList[idx], blocksList[idx + 1]];
                     renderBuilderCanvas();
+                    pushUndoSnapshot();
                 }
             });
 
@@ -3677,7 +4099,7 @@ function renderBuilderCanvas() {
 
             wrapper.appendChild(controls);
             containerEl.appendChild(wrapper);
-            if (isEditMode) {
+            if (isEditMode && !isParentRow) {
                 containerEl.appendChild(createDropSlot(idx + 1, blocksList, parentSection ? parentSection.id : null));
             }
         });
@@ -3694,57 +4116,67 @@ function renderBuilderCanvas() {
         canvas.appendChild(emptySlot);
         ensureLockedCanvasFooterElement(canvas);
         document.getElementById('campaignHtmlInput').value = '';
+        syncUndoButtonState();
         return;
     }
 
     renderBlockTree(APP_STATE.builder.blocks, canvas, null);
     ensureLockedCanvasFooterElement(canvas);
     document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
-}
-
-async function duplicateCampaignItem(item) {
-    const copyTitle = `${item.title || 'Campaña'} (Copia)`;
-    await syncRecord('campaigns', 'save', {
-        title: copyTitle,
-        color: item.color || '#34d399',
-        company: item.company || 'grupo6',
-        htmlContent: item.htmlContent || ''
-    });
-    notifyStatus('Campaña duplicada');
-}
-
-function copyCanvasHtmlButtonClick() {
-    const html = buildHtmlFromBlocks();
-    navigator.clipboard.writeText(html).then(() => {
-        notifyStatus('HTML copiado al portapapeles');
-    }).catch(() => {
-        notifyStatus('ERROR');
-    });
-}
-
-function toggleRawHtmlButtonClick() {
-    document.getElementById('rawHtmlDrawer').classList.toggle('hidden-view');
-}
-
-function applyRawHtmlButtonClick() {
-    loadBlocksFromHtml(document.getElementById('campaignHtmlInput').value);
-}
-
-function removeBlockButtonClick() {
-    if (APP_STATE.builder.selectedBlockId) {
-        removeBlockById(APP_STATE.builder.selectedBlockId);
-    }
+    syncUndoButtonState();
 }
 
 function initCampaignCanvasEvents() {
     injectToolbarAndPaletteExtensions();
+    registerUndoShortcut();
+    pushUndoSnapshot();
+    syncUndoButtonState();
+
+    const syncBars = () => {
+        ensureCanvasTitleRow();
+        layoutCanvasTopBarSplit();
+        ensureSavedCampaignsTrashButton();
+    };
+    setTimeout(syncBars, 0);
+    setTimeout(syncBars, 300);
 
     document.getElementById('saveCampaignButton').addEventListener('click', () => saveRecordClick('campaigns'));
     document.getElementById('saveCampaignTopButton').addEventListener('click', () => saveRecordClick('campaigns'));
-    document.getElementById('resetCampaignButton').addEventListener('click', () => resetRecordClick('campaigns'));
+    document.getElementById('resetCampaignButton').addEventListener('click', async () => {
+        const result = typeof showAppDialog === 'function'
+            ? await showAppDialog({
+                variant: 'warning',
+                title: 'Nueva campaña',
+                message: '¿Deseas borrar todo el contenido actual y empezar una campaña nueva?',
+                confirmLabel: 'Sí',
+                cancelLabel: 'Cancelar'
+            })
+            : 'ok';
+
+        if (result !== 'ok') return;
+
+        resetRecordClick('campaigns');
+        APP_STATE.builder.blocks = [];
+        APP_STATE.builder.selectedBlockId = null;
+        CANVAS_UNDO_STACK = [];
+        CANVAS_REDO_STACK = [];
+        const idEl = document.getElementById('campaignIdInput');
+        const titleEl = document.getElementById('campaignTitleInput');
+        const htmlEl = document.getElementById('campaignHtmlInput');
+        if (idEl) idEl.value = '';
+        if (titleEl) titleEl.value = '';
+        if (htmlEl) htmlEl.value = '';
+        renderBuilderCanvas();
+        renderInspector();
+        pushUndoSnapshot();
+    });
     document.getElementById('copyCanvasHtmlButton').addEventListener('click', copyCanvasHtmlButtonClick);
     document.getElementById('toggleRawHtmlButton').addEventListener('click', toggleRawHtmlButtonClick);
-    document.getElementById('applyRawHtmlButton').addEventListener('click', applyRawHtmlButtonClick);
+    document.getElementById('applyRawHtmlButton').addEventListener('click', () => {
+        pushUndoSnapshot();
+        applyRawHtmlButtonClick();
+        pushUndoSnapshot();
+    });
     document.getElementById('removeBlockButton').addEventListener('click', removeBlockButtonClick);
 
     document.getElementById('previewViewportDesktopBtn').addEventListener('click', () => {
@@ -3782,4 +4214,63 @@ function initCampaignCanvasEvents() {
     attachDropperToColorInputs();
     syncCanvasPreviewFrame();
     renderBuilderCanvas();
+}
+
+function ensureLockedCanvasFooterElement(canvasEl) {
+    if (!canvasEl) return null;
+    let footerEl = document.getElementById('lockedCanvasUnsubscribeFooter');
+    if (!footerEl) {
+        footerEl = document.createElement('div');
+        footerEl.id = 'lockedCanvasUnsubscribeFooter';
+        footerEl.contentEditable = 'false';
+        footerEl.draggable = false;
+        footerEl.setAttribute('aria-hidden', 'true');
+        footerEl.style.cssText = 'order:999999;width:100%;margin-top:16px;pointer-events:none;user-select:none;-webkit-user-select:none;position:relative;z-index:0;';
+        ['dragstart', 'mousedown', 'pointerdown', 'click', 'contextmenu', 'selectstart'].forEach(evName => {
+            footerEl.addEventListener(evName, ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+            });
+        });
+    }
+    footerEl.innerHTML = buildUnsubscribeFooterHtml('{{contactId}}');
+    if (footerEl.parentElement !== canvasEl || canvasEl.lastElementChild !== footerEl) {
+        canvasEl.appendChild(footerEl);
+    }
+    return footerEl;
+}
+
+
+async function duplicateCampaignItem(item) {
+    const copyTitle = `${item.title || 'Campaña'} (Copia)`;
+    await syncRecord('campaigns', 'save', {
+        title: copyTitle,
+        color: item.color || '#34d399',
+        company: item.company || 'grupo6',
+        htmlContent: item.htmlContent || ''
+    });
+    notifyStatus('Campaña duplicada');
+}
+
+function copyCanvasHtmlButtonClick() {
+    const html = buildHtmlFromBlocks();
+    navigator.clipboard.writeText(html).then(() => {
+        notifyStatus('HTML copiado al portapapeles');
+    }).catch(() => {
+        notifyStatus('ERROR');
+    });
+}
+
+function toggleRawHtmlButtonClick() {
+    document.getElementById('rawHtmlDrawer').classList.toggle('hidden-view');
+}
+
+function applyRawHtmlButtonClick() {
+    loadBlocksFromHtml(document.getElementById('campaignHtmlInput').value);
+}
+
+function removeBlockButtonClick() {
+    if (APP_STATE.builder.selectedBlockId) {
+        removeBlockById(APP_STATE.builder.selectedBlockId);
+    }
 }
