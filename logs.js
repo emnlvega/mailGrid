@@ -1558,8 +1558,11 @@ function buildDerivedSentCampaignLogs(
             const schName = String(sch.name || sch.Name || sch.scheduleName || '').trim();
             const rawTitle = (camp && camp.title) || (enrichedLogs[0] && enrichedLogs[0].subject) || 'Campaña sin título';
             const campTitle = schName ? `${schName} · ${rawTitle}` : rawTitle;
+            const schId = String(sch._id || sch.originalScheduleId || '');
 
             const matchedWebhooks = events.filter(ev => {
+                const evSchId = String((ev && ev.scheduleId) || '').trim();
+                if (schId && evSchId && evSchId === schId) return true;
                 const em = String((ev && ev.email) || '').trim().toLowerCase();
                 if (!em || !sentEmails.has(em)) return false;
                 if (ev.subject && rawTitle) {
@@ -1575,7 +1578,6 @@ function buildDerivedSentCampaignLogs(
                     : 'ok';
 
             const lastLogDate = enrichedLogs.length ? enrichedLogs[enrichedLogs.length - 1].date : '';
-            const schId = String(sch._id || sch.originalScheduleId || '');
             return {
                 _id: `sch_${schId}`,
                 scheduleId: schId,
@@ -1598,23 +1600,7 @@ function buildDerivedSentCampaignLogs(
         .filter(Boolean);
 }
 
-function isNoisyAutoHiddenWixLog(entry = {}, rawMsg = '') {
-    const text = String(rawMsg || entry.message || entry.msg || entry.text || entry.log || '').toLowerCase();
-    return text.includes('recibió la campaña.') || text.includes('registró el evento "request".');
-}
-
-function getCampaignBatchGroupKey(entry = {}) {
-    const campId = String(entry.campaignId || '').trim();
-    const campTitle = String(entry.campaignName || entry.campaignTitle || '').replace(/^[^·]+·\s*/, '').trim().toLowerCase();
-    const schName = String(entry.scheduleName || '').replace(/\s*(?:\(|\[)?(?:lote|batch)\s*\d+.*$/i, '').trim().toLowerCase();
-    const isTest = Boolean(entry.isTest) ? 'test' : 'real';
-    if (campId) return `camp_${campId}_${isTest}`;
-    if (campTitle) return `title_${campTitle}_${isTest}`;
-    if (schName) return `sch_${schName}_${isTest}`;
-    return String(entry.scheduleId || entry._id || '');
-}
-
-function mergeSentCampaignLogs(backendLogs = [], schedules = [], campaigns = [], webhookEvents = []) {
+function mergeSentCampaignLogs(backendLogs = [], schedules = [], campaigns = [], webhookEvents = APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []) {
     const derived = buildDerivedSentCampaignLogs(schedules, campaigns, webhookEvents);
     const rawMerged = [];
     const seenKeys = new Set();
@@ -1700,6 +1686,129 @@ function mergeSentCampaignLogs(backendLogs = [], schedules = [], campaigns = [],
 
     return Array.from(groupedMap.values());
 }
+
+async function fetchWixLogs(showToast = true) {
+    ensureWixCampaignLogsSection();
+    ensureWixLogsAutoRefresh();
+    loadSavedWixLogPage();
+
+    const container = document.getElementById('wixLogsContainer');
+    const badge = document.getElementById('wixLogsCountBadge');
+    const campContainer = document.getElementById('wixCampaignLogsContainer');
+    const campBadge = document.getElementById('wixCampaignLogsCountBadge');
+    if (!container || !badge) return;
+
+    try {
+        const res = await callBackend('api', {
+            entity: 'schedules',
+            action: 'getWixLogs',
+            payload: { limit: 10000, all: true }
+        });
+        const payload = res && res.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : res;
+        const rawLogs = Array.isArray(payload && payload.logs)
+            ? payload.logs
+            : Array.isArray(payload && payload.items)
+                ? payload.items
+                : Array.isArray(payload && payload.results)
+                    ? payload.results
+                    : Array.isArray(payload && payload.entries)
+                        ? payload.entries
+                        : Array.isArray(payload && payload.records)
+                            ? payload.records
+                            : Array.isArray(res && res.logs)
+                                ? res.logs
+                                : Array.isArray(res && res.items)
+                                    ? res.items
+                                    : Array.isArray(res && res.results)
+                                        ? res.results
+                                        : Array.isArray(res && res.entries)
+                                            ? res.entries
+                                            : Array.isArray(res && res.records)
+                                                ? res.records
+                                                : Array.isArray(res && res.data)
+                                                    ? res.data
+                                                    : [];
+        const rawCampLogs = Array.isArray(payload && payload.campaignLogs)
+            ? payload.campaignLogs
+            : Array.isArray(res && res.campaignLogs)
+                ? res.campaignLogs
+                : [];
+        const rawDeletedSchedules = Array.isArray(payload && payload.deletedSchedules)
+            ? payload.deletedSchedules
+            : Array.isArray(res && res.deletedSchedules)
+                ? res.deletedSchedules
+                : [];
+        const rawDeletedCampaigns = Array.isArray(payload && payload.deletedCampaigns)
+            ? payload.deletedCampaigns
+            : Array.isArray(res && res.deletedCampaigns)
+                ? res.deletedCampaigns
+                : [];
+        const rawWebhookEvents = Array.isArray(payload && payload.webhookEvents)
+            ? payload.webhookEvents
+            : Array.isArray(res && res.webhookEvents)
+                ? res.webhookEvents
+                : [];
+
+        APP_STATE.wixLogs = rawLogs;
+        APP_STATE.DeletedSchedules = rawDeletedSchedules;
+        APP_STATE.deletedSchedules = rawDeletedSchedules;
+        APP_STATE.deletedCampaigns = rawDeletedCampaigns;
+        if (rawWebhookEvents.length) {
+            APP_STATE.webhookEvents = rawWebhookEvents;
+            if (APP_STATE.records) {
+                APP_STATE.records.webhookEvents = rawWebhookEvents;
+            }
+        }
+        const effectiveWebhooks = rawWebhookEvents.length
+            ? rawWebhookEvents
+            : (APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []);
+        APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
+            rawCampLogs,
+            APP_STATE.records.schedules || [],
+            APP_STATE.records.campaigns || [],
+            effectiveWebhooks
+        );
+        renderSentCampaignLogs();
+        renderFilteredWixLogs();
+        if (typeof renderAllSchedulesList === 'function') {
+            renderAllSchedulesList();
+        }
+        if (showToast) notifyStatus('Wix logs actualizados');
+    } catch (err) {
+        const fallbackWebhooks = APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || [];
+        APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
+            [],
+            APP_STATE.records.schedules || [],
+            APP_STATE.records.campaigns || [],
+            fallbackWebhooks
+        );
+        badge.textContent = '0';
+        container.innerHTML = '<span class="mono-tag">No se pudieron cargar logs de Wix</span>';
+        renderSentCampaignLogs();
+        if (campBadge && !APP_STATE.wixCampaignLogs.length) campBadge.textContent = '0';
+        if (campContainer && !APP_STATE.wixCampaignLogs.length) {
+            campContainer.innerHTML = '<span class="mono-tag">No se pudieron cargar envíos de campaña</span>';
+        }
+        if (showToast) notifyStatus('No se pudieron cargar logs de Wix');
+    }
+}
+
+function isNoisyAutoHiddenWixLog(entry = {}, rawMsg = '') {
+    const text = String(rawMsg || entry.message || entry.msg || entry.text || entry.log || '').toLowerCase();
+    return text.includes('recibió la campaña.') || text.includes('registró el evento "request".');
+}
+
+function getCampaignBatchGroupKey(entry = {}) {
+    const campId = String(entry.campaignId || '').trim();
+    const campTitle = String(entry.campaignName || entry.campaignTitle || '').replace(/^[^·]+·\s*/, '').trim().toLowerCase();
+    const schName = String(entry.scheduleName || '').replace(/\s*(?:\(|\[)?(?:lote|batch)\s*\d+.*$/i, '').trim().toLowerCase();
+    const isTest = Boolean(entry.isTest) ? 'test' : 'real';
+    if (campId) return `camp_${campId}_${isTest}`;
+    if (campTitle) return `title_${campTitle}_${isTest}`;
+    if (schName) return `sch_${schName}_${isTest}`;
+    return String(entry.scheduleId || entry._id || '');
+}
+
 
 function openCampaignInStatsFromLogs(entry = {}) {
     closeSentCampaignDetailModal();
@@ -2089,7 +2198,11 @@ function renderFilteredWixLogs({
         })
     }));
 
-    const combinedLogs = [...(logsList || []), ...deletedLogEntries];
+    const combinedLogs = [...(logsList || []), ...deletedLogEntries].sort((a, b) => {
+        const tA = new Date((a && (a.timestamp || a.dateIso || a.date || a._createdDate)) || 0).getTime() || 0;
+        const tB = new Date((b && (b.timestamp || b.dateIso || b.date || b._createdDate)) || 0).getTime() || 0;
+        return tB - tA;
+    });
     const lvlFilter = String(levelFilter || 'all').toLowerCase();
     const srcFilter = String(APP_STATE.wixLogSourceFilter || 'all').toLowerCase();
     const typeFilter = String(APP_STATE.wixLogTypeFilter || 'all').toLowerCase();
@@ -2443,88 +2556,7 @@ function ensureWixCampaignLogsSection() {
     }
 }
 
-async function fetchWixLogs(showToast = true) {
-    ensureWixCampaignLogsSection();
-    ensureWixLogsAutoRefresh();
-    loadSavedWixLogPage();
 
-    const container = document.getElementById('wixLogsContainer');
-    const badge = document.getElementById('wixLogsCountBadge');
-    const campContainer = document.getElementById('wixCampaignLogsContainer');
-    const campBadge = document.getElementById('wixCampaignLogsCountBadge');
-    if (!container || !badge) return;
-
-    try {
-        const res = await callBackend('api', {
-            entity: 'schedules',
-            action: 'getWixLogs',
-            payload: { limit: 10000, all: true }
-        });
-        const payload = res && res.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : res;
-        const rawLogs = Array.isArray(payload && payload.logs)
-            ? payload.logs
-            : Array.isArray(payload && payload.items)
-                ? payload.items
-                : Array.isArray(payload && payload.results)
-                    ? payload.results
-                    : Array.isArray(payload && payload.entries)
-                        ? payload.entries
-                        : Array.isArray(payload && payload.records)
-                            ? payload.records
-                            : Array.isArray(res && res.logs)
-                                ? res.logs
-                                : Array.isArray(res && res.items)
-                                    ? res.items
-                                    : Array.isArray(res && res.results)
-                                        ? res.results
-                                        : Array.isArray(res && res.entries)
-                                            ? res.entries
-                                            : Array.isArray(res && res.records)
-                                                ? res.records
-                                                : Array.isArray(res && res.data)
-                                                    ? res.data
-                                                    : [];
-        const rawCampLogs = Array.isArray(payload && payload.campaignLogs)
-            ? payload.campaignLogs
-            : Array.isArray(res && res.campaignLogs)
-                ? res.campaignLogs
-                : [];
-        const rawDeletedSchedules = Array.isArray(payload && payload.deletedSchedules)
-            ? payload.deletedSchedules
-            : Array.isArray(res && res.deletedSchedules)
-                ? res.deletedSchedules
-                : [];
-        APP_STATE.wixLogs = rawLogs;
-        APP_STATE.DeletedSchedules = rawDeletedSchedules;
-        APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
-            rawCampLogs,
-            APP_STATE.records.schedules || [],
-            APP_STATE.records.campaigns || [],
-            APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []
-        );
-        renderSentCampaignLogs();
-        renderFilteredWixLogs();
-        if (typeof renderAllSchedulesList === 'function') {
-            renderAllSchedulesList();
-        }
-        if (showToast) notifyStatus('Wix logs actualizados');
-    } catch (err) {
-        APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
-            [],
-            APP_STATE.records.schedules || [],
-            APP_STATE.records.campaigns || [],
-            APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []
-        );
-        badge.textContent = '0';
-        container.innerHTML = '<span class="mono-tag">No se pudieron cargar logs de Wix</span>';
-        renderSentCampaignLogs();
-        if (campBadge && !APP_STATE.wixCampaignLogs.length) campBadge.textContent = '0';
-        if (campContainer && !APP_STATE.wixCampaignLogs.length) {
-            campContainer.innerHTML = '<span class="mono-tag">No se pudieron cargar envíos de campaña</span>';
-        }
-        if (showToast) notifyStatus('No se pudieron cargar logs de Wix');
-    }
-}
 
 const refreshBtnEl = document.getElementById('refreshWixLogsButton');
 if (refreshBtnEl) {

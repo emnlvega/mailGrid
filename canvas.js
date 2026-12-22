@@ -2527,6 +2527,173 @@ function attachDropperToColorInputs() {
     });
 }
 
+function createGradientEditorControl(block, onChange) {
+    const parseGrad = raw => {
+        const str = String(raw || '');
+        const angleMatch = str.match(/linear-gradient\(\s*(-?\d+(?:\.\d+)?)deg/i);
+        const colors = str.match(/#[0-9a-fA-F]{6}|rgba?\([^)]+\)/g) || [];
+        const stopMatch = str.match(/(\d{1,3})%/);
+        const c1 = colors[0] ? parseColorToHex(colors[0], '#34d399') : parseColorToHex(block.bgColor, '#34d399');
+        const c2 = colors[1] ? parseColorToHex(colors[1], '#047857') : '#047857';
+        const angle = angleMatch ? ((Number(angleMatch[1]) % 360) + 360) % 360 : 135;
+        const stop = stopMatch ? Math.max(5, Math.min(95, Number(stopMatch[1]))) : 100;
+        return { c1, c2, angle, stop };
+    };
+
+    const initial = parseGrad(block.gradientCss);
+    let c1 = initial.c1;
+    let c2 = initial.c2;
+    let angle = initial.angle;
+    let stop = initial.stop;
+
+    const root = document.createElement('div');
+    root.className = 'inspector-crop-cell';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'btn-teal btn-sm btn-full';
+    toggleBtn.style.cssText = 'display:flex;align-items:center;justify-content:space-between;';
+    toggleBtn.innerHTML = '<span>Editor de gradiente</span><i class="fa-solid fa-chevron-down"></i>';
+
+    const bodyBox = document.createElement('div');
+    bodyBox.style.cssText = 'display:none;margin-top:0.55rem;';
+
+    let expanded = false;
+    toggleBtn.addEventListener('click', () => {
+        expanded = !expanded;
+        bodyBox.style.display = expanded ? 'block' : 'none';
+        const icon = toggleBtn.querySelector('i');
+        if (icon) icon.className = expanded ? 'fa-solid fa-chevron-up' : 'fa-solid fa-chevron-down';
+    });
+
+    const applyGradient = () => {
+        block.gradientCss = `linear-gradient(${Math.round(angle)}deg, ${c1} 0%, ${c2} ${Math.round(stop)}%)`;
+        if (!block.bgColor) block.bgColor = c1;
+        onChange(block.gradientCss);
+    };
+
+    const colorsRow = document.createElement('div');
+    colorsRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:0.55rem;';
+
+    const makeColorBox = (title, initialHex, setter) => {
+        const box = document.createElement('div');
+        box.style.cssText = 'display:flex;align-items:center;gap:4px;flex:1;';
+        const inp = document.createElement('input');
+        inp.type = 'color';
+        inp.value = initialHex;
+        inp.title = title;
+        inp.style.cssText = 'width:34px;height:30px;padding:0;border:none;cursor:pointer;background:transparent;';
+        inp.addEventListener('input', () => {
+            setter(parseColorToHex(inp.value, initialHex));
+            applyGradient();
+        });
+        const txt = document.createElement('span');
+        txt.className = 'inspector-mini-label';
+        txt.textContent = title;
+        box.appendChild(inp);
+        box.appendChild(txt);
+        return { box, inp };
+    };
+
+    const c1Control = makeColorBox('Color 1', c1, v => { c1 = v; });
+    const c2Control = makeColorBox('Color 2', c2, v => { c2 = v; });
+
+    const swapBtn = document.createElement('button');
+    swapBtn.type = 'button';
+    swapBtn.className = 'btn-teal btn-sm';
+    swapBtn.title = 'Invertir colores';
+    swapBtn.innerHTML = '<i class="fa-solid fa-right-left"></i>';
+    swapBtn.addEventListener('click', () => {
+        const tmp = c1;
+        c1 = c2;
+        c2 = tmp;
+        c1Control.inp.value = c1;
+        c2Control.inp.value = c2;
+        applyGradient();
+    });
+
+    colorsRow.appendChild(c1Control.box);
+    colorsRow.appendChild(swapBtn);
+    colorsRow.appendChild(c2Control.box);
+    bodyBox.appendChild(colorsRow);
+
+    const dialWrap = document.createElement('div');
+    dialWrap.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:0.55rem;';
+
+    const dial = document.createElement('div');
+    dial.style.cssText = 'position:relative;width:64px;height:64px;border-radius:50%;border:2px solid rgba(148,163,184,0.45);background:rgba(15,23,42,0.85);cursor:pointer;touch-action:none;flex-shrink:0;';
+
+    const hand = document.createElement('div');
+    hand.style.cssText = 'position:absolute;left:50%;top:50%;width:2px;height:26px;background:#34d399;transform-origin:50% 100%;margin-left:-1px;margin-top:-26px;pointer-events:none;';
+
+    const dot = document.createElement('div');
+    dot.style.cssText = 'position:absolute;left:50%;top:50%;width:8px;height:8px;border-radius:50%;background:#f8fafc;transform:translate(-50%,-50%);pointer-events:none;';
+
+    dial.appendChild(hand);
+    dial.appendChild(dot);
+
+    const angleLabel = document.createElement('div');
+    angleLabel.className = 'inspector-crop-val';
+
+    const syncDial = () => {
+        hand.style.transform = `rotate(${angle}deg)`;
+        angleLabel.textContent = `Dirección: ${Math.round(angle)}°`;
+    };
+
+    const updateAngleFromPointer = ev => {
+        const rect = dial.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const rad = Math.atan2(ev.clientY - cy, ev.clientX - cx);
+        angle = ((rad * 180) / Math.PI + 90 + 360) % 360;
+        syncDial();
+        applyGradient();
+    };
+
+    dial.addEventListener('pointerdown', ev => {
+        ev.preventDefault();
+        dial.setPointerCapture(ev.pointerId);
+        updateAngleFromPointer(ev);
+    });
+    dial.addEventListener('pointermove', ev => {
+        if (dial.hasPointerCapture(ev.pointerId)) updateAngleFromPointer(ev);
+    });
+
+    syncDial();
+    dialWrap.appendChild(dial);
+    dialWrap.appendChild(angleLabel);
+    bodyBox.appendChild(dialWrap);
+
+    const distHead = document.createElement('div');
+    distHead.className = 'inspector-crop-head';
+    const distLbl = document.createElement('span');
+    distLbl.textContent = 'Distribución';
+    const distVal = document.createElement('span');
+    distVal.className = 'inspector-crop-val';
+    distVal.textContent = `${Math.round(stop)}% / ${100 - Math.round(stop)}%`;
+    distHead.appendChild(distLbl);
+    distHead.appendChild(distVal);
+
+    const distRange = document.createElement('input');
+    distRange.type = 'range';
+    distRange.min = '10';
+    distRange.max = '95';
+    distRange.value = String(Math.round(stop));
+    distRange.className = 'styled-range';
+    distRange.addEventListener('input', () => {
+        stop = Number(distRange.value);
+        distVal.textContent = `${Math.round(stop)}% / ${100 - Math.round(stop)}%`;
+        applyGradient();
+    });
+
+    bodyBox.appendChild(distHead);
+    bodyBox.appendChild(distRange);
+
+    root.appendChild(toggleBtn);
+    root.appendChild(bodyBox);
+    return root;
+}
+
 function renderInspector() {
     const panel = document.getElementById('blockInspectorPanel');
     const body = document.getElementById('inspectorControls');
@@ -3129,16 +3296,11 @@ function renderInspector() {
                     });
                     paletteSlot.appendChild(makeLabeledField('Gradiente', gradGrid));
 
-                    const customGradInp = document.createElement('input');
-                    customGradInp.type = 'text';
-                    customGradInp.className = 'grid-input';
-                    customGradInp.placeholder = 'linear-gradient(135deg, #34d399 0%, #059669 100%)';
-                    customGradInp.value = block.gradientCss || 'none';
-                    customGradInp.addEventListener('input', () => {
-                        block.gradientCss = customGradInp.value.trim() || 'none';
-                        refreshStage();
-                    });
-                    paletteSlot.appendChild(makeLabeledField('Gradiente CSS personalizado', customGradInp));
+                    paletteSlot.appendChild(
+                        createGradientEditorControl(block, () => {
+                            refreshStage();
+                        })
+                    );
                 };
 
                 renderColorPicker();

@@ -223,6 +223,7 @@ async function loadDailyEmailLimitSetting() {
         if (batchInput && document.activeElement !== batchInput) {
             batchInput.value = String(APP_STATE.dailyEmailLimit);
         }
+        updateDailyQuotaFrontendUI();
         return;
     }
 
@@ -246,6 +247,7 @@ async function loadDailyEmailLimitSetting() {
     if (batchInput && document.activeElement !== batchInput) {
         batchInput.value = String(APP_STATE.dailyEmailLimit);
     }
+    updateDailyQuotaFrontendUI();
 }
 
 async function saveDailyEmailLimitSetting() {
@@ -263,9 +265,48 @@ async function saveDailyEmailLimitSetting() {
         if (input) input.value = String(savedLimit);
         const batchInput = document.getElementById('scheduleBatchLimitInput');
         if (batchInput) batchInput.value = String(savedLimit);
+        updateDailyQuotaFrontendUI();
         notifyStatus(`Límite diario guardado: ${savedLimit === 0 ? 'Ilimitado' : savedLimit}`);
     } catch (err) {
         notifyStatus('ERROR');
+    }
+}
+
+function getDailyQuotaFrontendSummary() {
+    const rawLimit = Number(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
+    const dailyLimit = Number.isFinite(rawLimit) && rawLimit >= 0 ? Math.floor(rawLimit) : 300;
+    const sentToday = getLocalSentTodayCount();
+    const remaining = dailyLimit > 0 ? Math.max(0, dailyLimit - sentToday) : Infinity;
+    return { dailyLimit, sentToday, remaining };
+}
+
+function updateDailyQuotaFrontendUI() {
+    const { dailyLimit, sentToday, remaining } = getDailyQuotaFrontendSummary();
+    const remEl = document.getElementById('dailyLimitRemainingLabel');
+    if (remEl) {
+        remEl.textContent = dailyLimit > 0 ? `${remaining}/` : '∞/';
+        remEl.title = `Enviados hoy: ${sentToday} · Restantes: ${dailyLimit > 0 ? remaining : 'ilimitado'}`;
+    }
+
+    const batchInput = document.getElementById('scheduleBatchLimitInput');
+    const warnEl = document.getElementById('scheduleBatchQuotaWarning');
+    if (!batchInput || !warnEl) return;
+
+    const batchVal = Number(batchInput.value);
+    if (!Number.isFinite(batchVal) || batchVal <= 0 || dailyLimit <= 0) {
+        warnEl.textContent = '';
+        warnEl.classList.add('hidden-view');
+        return;
+    }
+
+    const cleanBatch = Math.floor(batchVal);
+    if (cleanBatch > remaining) {
+        const overflow = cleanBatch - remaining;
+        warnEl.textContent = `Solo se enviarán ${remaining} hoy; ${overflow} pasarán al siguiente momento disponible.`;
+        warnEl.classList.remove('hidden-view');
+    } else {
+        warnEl.textContent = '';
+        warnEl.classList.add('hidden-view');
     }
 }
 
@@ -276,9 +317,10 @@ function ensureScheduleBatchControls() {
     document.getElementById('scheduleRecurringTotalBox')?.remove();
 
     const dailyBoxHtml = `
-        <div id="scheduleTopDailyLimitBox" style="display:inline-flex;align-items:center;gap:0.3rem;max-width:155px;margin-left:auto;">
-            <span class="mono-tag" style="white-space:nowrap;font-size:0.65rem;">Limite diario</span>
-            <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${defaultLimit}" style="width:64px;padding:0.2rem 0.34rem;font-size:0.74rem;">
+        <div id="scheduleTopDailyLimitBox" style="display:inline-flex;align-items:center;gap:0.12rem;max-width:170px;margin-left:auto;">
+            <span class="mono-tag" style="white-space:nowrap;font-size:0.65rem;margin-right:0.25rem;">Limite diario</span>
+            <span id="dailyLimitRemainingLabel" class="mono-tag" style="font-size:0.74rem;color:var(--text-muted);line-height:1;">300/</span>
+            <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${defaultLimit}" style="width:54px;padding:0.15rem 0.1rem;font-size:0.74rem;background:transparent;border:none;box-shadow:none;color:var(--text-muted);">
         </div>
     `;
 
@@ -300,6 +342,7 @@ function ensureScheduleBatchControls() {
         if (topDailyInput) {
             topDailyInput.addEventListener('change', saveDailyEmailLimitSetting);
             topDailyInput.addEventListener('blur', saveDailyEmailLimitSetting);
+            topDailyInput.addEventListener('input', updateDailyQuotaFrontendUI);
         }
     }
 
@@ -312,12 +355,13 @@ function ensureScheduleBatchControls() {
         const row = document.createElement('div');
         row.id = 'scheduleBatchControlsRow';
         row.className = 'compact-field';
-        row.style.cssText = 'display:grid;grid-template-columns:max-content;gap:0.5rem;align-items:end;margin:0.55rem 0;';
+        row.style.cssText = 'display:grid;grid-template-columns:max-content;gap:0.35rem;align-items:end;margin:0.55rem 0;';
         row.innerHTML = `
             <div style="width:120px;">
                 <label for="scheduleBatchLimitInput">Límite por lote</label>
                 <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="${defaultLimit}" placeholder="300" style="width:100%;">
             </div>
+            <div id="scheduleBatchQuotaWarning" class="mono-tag hidden-view" style="grid-column:1 / -1;color:#fde68a;font-size:0.7rem;"></div>
         `;
         const hourWrap = document.getElementById('scheduleHourGrid')?.closest('.hours-ampm-row') || document.getElementById('scheduleHourGrid');
         if (hourWrap && hourWrap.parentElement === sideTarget) {
@@ -325,7 +369,15 @@ function ensureScheduleBatchControls() {
         } else {
             sideTarget.appendChild(row);
         }
+
+        const batchInput = document.getElementById('scheduleBatchLimitInput');
+        if (batchInput) {
+            batchInput.addEventListener('input', updateDailyQuotaFrontendUI);
+            batchInput.addEventListener('change', updateDailyQuotaFrontendUI);
+        }
     }
+
+    updateDailyQuotaFrontendUI();
 
     if (String(
         APP_STATE.token ||
@@ -1379,6 +1431,12 @@ async function createSchedulesFromSelection() {
         return;
     }
 
+    const quota = getDailyQuotaFrontendSummary();
+    if (cleanDaily > 0 && batchLimit > quota.remaining) {
+        const overflow = batchLimit - quota.remaining;
+        notifyStatus(`Solo se enviarán ${quota.remaining} hoy; ${overflow} pasarán al siguiente momento disponible.`);
+    }
+
     const camp = (APP_STATE.records.campaigns || []).find(c => String(c._id) === campaignId);
     const activeCount = countActiveContactsForCategories(catArray);
     if (!String(camp?.title || '').trim() || !String(camp?.htmlContent || '').trim()) {
@@ -1552,33 +1610,64 @@ async function clearEntireWeekSchedules() {
 
 function getLocalSentTodayCount() {
     const now = new Date();
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Tijuana',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    });
-    const parts = fmt.format(now).split('-').map(Number);
-    const tijuanaMidnightUtcMs = Date.UTC(parts[0], parts[1] - 1, parts[2], 8, 0, 0, 0);
-    const startOfDayIso = new Date(tijuanaMidnightUtcMs).toISOString();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+    const seenKeys = new Set();
     let total = 0;
 
-    (APP_STATE.records.schedules || []).forEach(sch => {
-        let logs = [];
-        try {
-            logs = typeof sch.sentLogs === 'string' ? JSON.parse(sch.sentLogs || '[]') : (sch.sentLogs || []);
-        } catch (e) {
-            logs = [];
-        }
-        if (!Array.isArray(logs)) return;
-
-        logs.forEach(entry => {
-            if (!entry || !entry.date || String(entry.date) < startOfDayIso) return;
-            const st = String(entry.status || '').toLowerCase();
-            if (!st || ['sent', 'delivered'].includes(st)) {
-                total++;
-            }
+    const addFromLogs = (logs, sourceId, batchIsTest = false) => {
+        if (batchIsTest) return;
+        const list = Array.isArray(logs) ? logs : [];
+        list.forEach((entry, idx) => {
+            if (!entry || entry.isTest === true) return;
+            const ts = Date.parse(entry.sentAt || entry.date || entry.timestamp || entry.createdAt || '');
+            if (!Number.isFinite(ts) || ts < startOfDay) return;
+            const count = Number(entry.count ?? entry.sentCount ?? entry.totalSent ?? 1);
+            const cleanCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
+            const key = String(entry.batchId || entry.logId || entry._id || `${sourceId}:${ts}:${idx}`);
+            if (seenKeys.has(key)) return;
+            seenKeys.add(key);
+            total += cleanCount;
         });
+    };
+
+    const parseLogs = raw => {
+        if (typeof raw === 'string') {
+            try {
+                return JSON.parse(raw || '[]');
+            } catch (_) {
+                return [];
+            }
+        }
+        return Array.isArray(raw) ? raw : [];
+    };
+
+    const schedules = Array.isArray(APP_STATE.records?.schedules) ? APP_STATE.records.schedules : [];
+    schedules.forEach((sch, i) => {
+        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || `sch_${i}`, Boolean(sch?.isTest));
+    });
+
+    const deletedSchedules = Array.isArray(APP_STATE.records?.deletedSchedules)
+        ? APP_STATE.records.deletedSchedules
+        : (Array.isArray(APP_STATE.records?.DeletedSchedules) ? APP_STATE.records.DeletedSchedules : []);
+    deletedSchedules.forEach((sch, i) => {
+        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || sch?.originalScheduleId || `del_${i}`, Boolean(sch?.isTest));
+    });
+
+    const sentCampaignLogs = Array.isArray(APP_STATE.records?.sentCampaignLogs)
+        ? APP_STATE.records.sentCampaignLogs
+        : (Array.isArray(APP_STATE.records?.SentCampaignLogs) ? APP_STATE.records.SentCampaignLogs : []);
+    sentCampaignLogs.forEach((batch, i) => {
+        if (!batch || batch.isTest) return;
+        const recipients = parseLogs(batch.recipientLogs);
+        if (recipients.length) {
+            addFromLogs(recipients, batch?._id || `batch_${i}`, false);
+        } else {
+            addFromLogs([{
+                sentAt: batch.sentAt,
+                count: batch.sentCount,
+                isTest: false
+            }], batch?._id || `batch_sum_${i}`, false);
+        }
     });
 
     return total;
