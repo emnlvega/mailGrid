@@ -839,6 +839,14 @@ function createDefaultBlock(type) {
         return {
             id,
             type,
+            mode: 'text',
+            imageSrc: '',
+            imageAlt: 'Botón',
+            imageWidthPercent: 60,
+            imageCropTop: 0,
+            imageCropRight: 0,
+            imageCropBottom: 0,
+            imageCropLeft: 0,
             label: 'Ver más',
             url: 'https://solark.mx',
             bgColor: firstPreset.bgColor,
@@ -1153,6 +1161,8 @@ function renderBlockHtml(block) {
         return `<div style="text-align:${block.align};">${wrappedImg}</div>`;
     }
     if (block.type === 'button') {
+        const align = block.align || 'center';
+        const href = block.url || '#';
         const r = block.radius !== undefined ? block.radius : 4;
         const bw = block.borderWidth !== undefined ? block.borderWidth : 0;
         const bc = block.borderColor || block.bgColor;
@@ -1164,7 +1174,25 @@ function renderBlockHtml(block) {
         const hStyle = Number(block.heightPx) > 0
             ? `height:${Number(block.heightPx)}px;line-height:${Number(block.heightPx)}px;padding-top:0;padding-bottom:0;`
             : 'padding:10px 22px;';
-        return `<div style="text-align:${block.align || 'center'};"><a href="${block.url}" target="_blank" rel="noopener noreferrer" style="display:inline-block;${hStyle}${wStyle}${bgStyle}color:${block.textColor};border:${bw}px solid ${bc};border-radius:${r}px;text-decoration:none;font-weight:700;font-size:${fs}px;font-family:Arial,Helvetica,sans-serif;">${block.label}</a></div>`;
+
+        let innerContent = block.label;
+        if (block.mode === 'image') {
+            const widthPct = Math.max(10, Math.min(100, Number(block.imageWidthPercent ?? block.widthPercent) || 100));
+            const top = Number(block.imageCropTop ?? block.cropTop) || 0;
+            const right = Number(block.imageCropRight ?? block.cropRight) || 0;
+            const bottom = Number(block.imageCropBottom ?? block.cropBottom) || 0;
+            const left = Number(block.imageCropLeft ?? block.cropLeft) || 0;
+            const clip = `inset(${top}% ${right}% ${bottom}% ${left}%)`;
+            const src = sanitizeImageSrc(block.imageSrc || block.src);
+            if (!src) {
+                innerContent = `<span class="image-empty-slot button-image-empty-slot" style="display:inline-block;padding:4px 8px;color:${block.textColor};">Subir imagen</span>`;
+            } else {
+                const maxH = Number(block.heightPx) > 0 ? `max-height:${Math.max(16, Number(block.heightPx) - bw * 2 - 8)}px;` : 'max-height:48px;';
+                innerContent = `<img class="gbtn-img" src="${src}" alt="${escapeHtmlBasic(block.imageAlt || block.label || 'Botón')}" draggable="false" style="width:${widthPct}%;max-width:100%;${maxH}height:auto;object-fit:contain;clip-path:${clip};display:inline-block;vertical-align:middle;">`;
+            }
+        }
+
+        return `<div style="text-align:${align};"><a href="${href}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;justify-content:center;overflow:hidden;${hStyle}${wStyle}${bgStyle}color:${block.textColor};border:${bw}px solid ${bc};border-radius:${r}px;text-decoration:none;font-weight:700;font-size:${fs}px;font-family:Arial,Helvetica,sans-serif;">${innerContent}</a></div>`;
     }
     if (block.type === 'spacer') {
         const h = block.height || 24;
@@ -1289,7 +1317,7 @@ const UNSUBSCRIBE_FOOTER_CONFIG = {
 
 function stripUnsubscribeFooterHtml(html) {
     return String(html || '')
-        .replace(/<p[^>]*>[\s\S]*?desuscr[ií]bete haciendo clic aqu[ií]:[\s\S]*?<\/p>/gi, '')
+        .replace(/<p[^>]*>[\s\S]*?(?:desuscr[ií]bete haciendo clic aqu[ií]|haz clic aqu[ií] para darte de baja):[\s\S]*?<\/p>/gi, '')
         .trim();
 }
 
@@ -1304,7 +1332,7 @@ function ensureUnsubscribeFooterInHtml(htmlContent, contactIdToken = '{{contactI
 function buildUnsubscribeFooterHtml(contactIdToken = '{{contactId}}') {
     const cleanToken = String(contactIdToken || '{{contactId}}').trim() || '{{contactId}}';
     const href = `${UNSUBSCRIBE_FOOTER_CONFIG.baseUrl}${encodeURIComponent(cleanToken)}`;
-    return `<p style="margin:0;color:#969696;text-align:center;font-size:13px;line-height:1.6;font-family:Arial, Helvetica, sans-serif;font-weight:400;font-style:italic;text-decoration:none;"><font face="Courier New, Courier, monospace">${UNSUBSCRIBE_FOOTER_CONFIG.textBefore}<a href="${href}" target="_blank" rel="noopener noreferrer" style="color:#969696;font-style:italic;font-weight:700;text-decoration:underline;">${UNSUBSCRIBE_FOOTER_CONFIG.linkLabel}</a></font></p>`;
+    return `<p style="margin:0;color:#969696;text-align:center;font-size:13px;line-height:1.6;font-family:Arial, Helvetica, sans-serif;font-weight:400;font-style:italic;text-decoration:none;"><font face="Courier New, Courier, monospace">Este es un correo automatizado, por favor no respondas a este mensaje. Si no deseas recibir más correos, haz clic aquí para darte de baja: <a href="${href}" target="_blank" rel="noopener noreferrer" style="color:#969696;font-style:italic;font-weight:700;text-decoration:underline;">Dar de baja</a></font></p>`;
 }
 
 function buildCampaignHtmlForSave(contactIdToken = '{{contactId}}') {
@@ -1340,7 +1368,7 @@ function renderUnsubscribeViewIfNeeded() {
 
     const msgEl = document.getElementById('unsubscribeStatusMessage');
     if (!contactId) {
-        if (msgEl) msgEl.textContent = 'Te has desuscrito correctamente de nuestro boletin de correos';
+        if (msgEl) msgEl.textContent = 'Te has dado de baja correctamente de nuestro boletin de correos';
         return true;
     }
 
@@ -1354,10 +1382,10 @@ function renderUnsubscribeViewIfNeeded() {
         body: JSON.stringify({ contactId })
     })
         .then(() => {
-            if (msgEl) msgEl.textContent = 'Te has desuscrito correctamente de nuestro boletin de correos';
+            if (msgEl) msgEl.textContent = 'Te has dado de baja correctamente de nuestro boletin de correos';
         })
         .catch(() => {
-            if (msgEl) msgEl.textContent = 'Te has desuscrito correctamente de nuestro boletin de correos';
+            if (msgEl) msgEl.textContent = 'Te has dado de baja correctamente de nuestro boletin de correos';
         });
 
     return true;
@@ -1574,6 +1602,53 @@ function loadBlocksFromHtml(html) {
 
             const anchor = tag === 'a' ? node : node.querySelector('a');
             const img = node.querySelector('img');
+            const firstPreset = APP_STATE.buttonPresets[0] || DEFAULT_BUTTON_PRESETS[0];
+
+            if (anchor && img && img.classList && img.classList.contains('gbtn-img')) {
+                let cropTop = 0;
+                let cropRight = 0;
+                let cropBottom = 0;
+                let cropLeft = 0;
+                const insetMatch = String(img.style.clipPath || '').match(/inset\(([^)]+)\)/);
+                if (insetMatch) {
+                    const parts = insetMatch[1].trim().split(/\s+/).map(p => parsePxNumber(p, 0));
+                    if (parts.length === 1) cropTop = cropRight = cropBottom = cropLeft = parts[0];
+                    else if (parts.length === 2) {
+                        cropTop = cropBottom = parts[0];
+                        cropLeft = cropRight = parts[1];
+                    } else if (parts.length >= 4) {
+                        cropTop = parts[0];
+                        cropRight = parts[1];
+                        cropBottom = parts[2];
+                        cropLeft = parts[3];
+                    }
+                }
+                result.push({
+                    id,
+                    type: 'button',
+                    mode: 'image',
+                    imageSrc: img.getAttribute('src') || '',
+                    imageAlt: img.getAttribute('alt') || 'Botón',
+                    imageWidthPercent: parsePxNumber(img.style.width, 60),
+                    imageCropTop: cropTop,
+                    imageCropRight: cropRight,
+                    imageCropBottom: cropBottom,
+                    imageCropLeft: cropLeft,
+                    label: img.getAttribute('alt') || 'Ver más',
+                    url: anchor.getAttribute('href') || 'https://solark.mx',
+                    bgColor: firstPreset.bgColor,
+                    gradientCss: 'none',
+                    textColor: firstPreset.textColor,
+                    radius: firstPreset.radius,
+                    borderWidth: firstPreset.borderWidth,
+                    borderColor: firstPreset.borderColor,
+                    widthPx: 0,
+                    heightPx: 0,
+                    fontSize: 15,
+                    align: node.style.textAlign || 'center'
+                });
+                return;
+            }
 
             if (img) {
                 let cropTop = 0;
@@ -1612,10 +1687,17 @@ function loadBlocksFromHtml(html) {
             }
 
             if (anchor && !img) {
-                const firstPreset = APP_STATE.buttonPresets[0] || DEFAULT_BUTTON_PRESETS[0];
                 result.push({
                     id,
                     type: 'button',
+                    mode: 'text',
+                    imageSrc: '',
+                    imageAlt: 'Botón',
+                    imageWidthPercent: 60,
+                    imageCropTop: 0,
+                    imageCropRight: 0,
+                    imageCropBottom: 0,
+                    imageCropLeft: 0,
                     label: anchor.textContent || 'Ver más',
                     url: anchor.getAttribute('href') || 'https://solark.mx',
                     bgColor: parseColorToHex(anchor.style.backgroundColor || anchor.style.background, firstPreset.bgColor),
@@ -2408,11 +2490,32 @@ function renderInspector() {
         cropGrid.appendChild(makeSliderCard('Recorte derecha', 0, 40, block.cropRight, '%', v => { block.cropRight = v; syncCanvasOnly(); }));
         body.appendChild(cropGrid);
     } else if (block.type === 'button') {
+        const isImageMode = block.mode === 'image';
         stage.innerHTML = renderBlockHtml(block);
         stage.querySelectorAll('a').forEach(a => a.addEventListener('click', ev => ev.preventDefault()));
         body.appendChild(stage);
 
-        let activeTab = 'style';
+        const modeGrid = document.createElement('div');
+        modeGrid.className = 'inspector-mini-grid-2';
+        [
+            { key: 'text', label: 'Contenido texto' },
+            { key: 'image', label: 'Contenido imagen' }
+        ].forEach(m => {
+            const mBtn = document.createElement('button');
+            mBtn.type = 'button';
+            mBtn.className = 'inspector-mini-choice';
+            if ((block.mode || 'text') === m.key) mBtn.classList.add('is-active');
+            mBtn.textContent = m.label;
+            mBtn.addEventListener('click', () => {
+                block.mode = m.key;
+                syncCanvasOnly();
+                renderInspector();
+            });
+            modeGrid.appendChild(mBtn);
+        });
+        body.appendChild(makeLabeledField('Interior del botón', modeGrid));
+
+        let activeTab = isImageMode ? 'image' : 'style';
         const tabsBar = document.createElement('div');
         tabsBar.className = 'inspector-mini-grid-3';
         tabsBar.style.marginBottom = '0.65rem';
@@ -2428,7 +2531,67 @@ function renderInspector() {
         const renderButtonTab = () => {
             tabContent.innerHTML = '';
 
-            if (activeTab === 'style') {
+            if (activeTab === 'image') {
+                const uploadBtn = document.createElement('button');
+                uploadBtn.type = 'button';
+                uploadBtn.className = 'btn-teal btn-sm btn-full';
+                uploadBtn.style.marginBottom = '0.55rem';
+                uploadBtn.textContent = block.imageSrc ? 'Reemplazar imagen del botón' : 'Subir imagen o GIF a Wix';
+                uploadBtn.addEventListener('click', () => {
+                    const proxy = {
+                        get src() { return block.imageSrc || ''; },
+                        set src(val) {
+                            block.imageSrc = val;
+                            block.src = val;
+                            refreshStage();
+                            renderInspector();
+                        }
+                    };
+                    triggerImagePickerForBlock(proxy);
+                });
+                tabContent.appendChild(uploadBtn);
+
+                const altInp = document.createElement('input');
+                altInp.type = 'text';
+                altInp.value = block.imageAlt || block.label || '';
+                altInp.className = 'grid-input';
+                altInp.placeholder = 'Texto alternativo';
+                altInp.addEventListener('input', () => {
+                    block.imageAlt = altInp.value;
+                    refreshStage();
+                });
+                tabContent.appendChild(makeLabeledField('Alt', altInp));
+
+                tabContent.appendChild(makeSliderCard('Escala', 15, 100, block.imageWidthPercent ?? block.widthPercent ?? 100, '%', v => {
+                    block.imageWidthPercent = v;
+                    block.widthPercent = v;
+                    refreshStage();
+                }));
+
+                const cropGrid = document.createElement('div');
+                cropGrid.className = 'inspector-crop-pad';
+                cropGrid.appendChild(makeSliderCard('Recorte arriba', 0, 40, block.imageCropTop ?? block.cropTop ?? 0, '%', v => {
+                    block.imageCropTop = v;
+                    block.cropTop = v;
+                    refreshStage();
+                }));
+                cropGrid.appendChild(makeSliderCard('Recorte abajo', 0, 40, block.imageCropBottom ?? block.cropBottom ?? 0, '%', v => {
+                    block.imageCropBottom = v;
+                    block.cropBottom = v;
+                    refreshStage();
+                }));
+                cropGrid.appendChild(makeSliderCard('Recorte izquierda', 0, 40, block.imageCropLeft ?? block.cropLeft ?? 0, '%', v => {
+                    block.imageCropLeft = v;
+                    block.cropLeft = v;
+                    refreshStage();
+                }));
+                cropGrid.appendChild(makeSliderCard('Recorte derecha', 0, 40, block.imageCropRight ?? block.cropRight ?? 0, '%', v => {
+                    block.imageCropRight = v;
+                    block.cropRight = v;
+                    refreshStage();
+                }));
+                tabContent.appendChild(cropGrid);
+            } else if (activeTab === 'style') {
                 const presetsGrid = document.createElement('div');
                 presetsGrid.className = 'preset-square-grid';
                 APP_STATE.buttonPresets.forEach(pr => {
@@ -2458,15 +2621,17 @@ function renderInspector() {
                 });
                 tabContent.appendChild(makeLabeledField('Presets', presetsGrid));
 
-                const lblInp = document.createElement('input');
-                lblInp.type = 'text';
-                lblInp.value = block.label;
-                lblInp.className = 'grid-input';
-                lblInp.addEventListener('input', () => {
-                    block.label = lblInp.value;
-                    refreshStage();
-                });
-                tabContent.appendChild(makeLabeledField('Texto', lblInp));
+                if (!isImageMode) {
+                    const lblInp = document.createElement('input');
+                    lblInp.type = 'text';
+                    lblInp.value = block.label;
+                    lblInp.className = 'grid-input';
+                    lblInp.addEventListener('input', () => {
+                        block.label = lblInp.value;
+                        refreshStage();
+                    });
+                    tabContent.appendChild(makeLabeledField('Texto', lblInp));
+                }
 
                 const urlInp = document.createElement('input');
                 urlInp.type = 'text';
@@ -2570,10 +2735,12 @@ function renderInspector() {
                     block.borderWidth = v;
                     refreshStage();
                 }));
-                tabContent.appendChild(makeSliderCard('Letra', 11, 28, block.fontSize || 15, 'px', v => {
-                    block.fontSize = v;
-                    refreshStage();
-                }));
+                if (!isImageMode) {
+                    tabContent.appendChild(makeSliderCard('Letra', 11, 28, block.fontSize || 15, 'px', v => {
+                        block.fontSize = v;
+                        refreshStage();
+                    }));
+                }
                 tabContent.appendChild(makeSliderCard('Ancho', 0, 420, block.widthPx || 0, 'px', v => {
                     block.widthPx = v;
                     refreshStage();
@@ -2585,11 +2752,19 @@ function renderInspector() {
             }
         };
 
-        [
-            { key: 'style', label: 'Estilo' },
-            { key: 'color', label: 'Color' },
-            { key: 'size', label: 'Medidas' }
-        ].forEach(t => {
+        const tabs = isImageMode
+            ? [
+                { key: 'image', label: 'Imagen' },
+                { key: 'color', label: 'Color' },
+                { key: 'size', label: 'Medidas' }
+            ]
+            : [
+                { key: 'style', label: 'Estilo' },
+                { key: 'color', label: 'Color' },
+                { key: 'size', label: 'Medidas' }
+            ];
+
+        tabs.forEach(t => {
             const tBtn = document.createElement('button');
             tBtn.type = 'button';
             tBtn.className = 'inspector-mini-choice';
@@ -3197,6 +3372,30 @@ function renderInspector() {
     }
 }
 
+function ensureLockedCanvasFooterElement(canvasEl) {
+    if (!canvasEl) return null;
+    let footerEl = document.getElementById('lockedCanvasUnsubscribeFooter');
+    if (!footerEl) {
+        footerEl = document.createElement('div');
+        footerEl.id = 'lockedCanvasUnsubscribeFooter';
+        footerEl.contentEditable = 'false';
+        footerEl.draggable = false;
+        footerEl.setAttribute('aria-hidden', 'true');
+        footerEl.style.cssText = 'order:999999;width:100%;margin-top:16px;pointer-events:none;user-select:none;-webkit-user-select:none;position:relative;z-index:0;';
+        ['dragstart', 'mousedown', 'pointerdown', 'click', 'contextmenu', 'selectstart'].forEach(evName => {
+            footerEl.addEventListener(evName, ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+            });
+        });
+    }
+    footerEl.innerHTML = buildUnsubscribeFooterHtml('{{contactId}}');
+    if (footerEl.parentElement !== canvasEl || canvasEl.lastElementChild !== footerEl) {
+        canvasEl.appendChild(footerEl);
+    }
+    return footerEl;
+}
+
 function renderBuilderCanvas() {
     syncCanvasPreviewFrame();
     const canvas = document.getElementById('emailBuilderCanvas');
@@ -3213,6 +3412,8 @@ function renderBuilderCanvas() {
             const wrapper = document.createElement('div');
             wrapper.className = 'canvas-block';
             wrapper.draggable = true;
+            wrapper.style.position = 'relative';
+            wrapper.style.zIndex = '1';
             const isSelected = block.id === APP_STATE.builder.selectedBlockId;
             if (isSelected) {
                 wrapper.classList.add('is-selected');
@@ -3316,6 +3517,29 @@ function renderBuilderCanvas() {
                         ev.preventDefault();
                     });
                 });
+
+                if (block.type === 'button' && block.mode === 'image') {
+                    const emptyBtnSlot = content.querySelector('.button-image-empty-slot');
+                    if (emptyBtnSlot) {
+                        emptyBtnSlot.style.cursor = 'pointer';
+                        emptyBtnSlot.addEventListener('click', ev => {
+                            ev.stopPropagation();
+                            APP_STATE.builder.selectedBlockId = block.id;
+                            renderInspector();
+                            const proxy = {
+                                get src() { return block.imageSrc || ''; },
+                                set src(val) {
+                                    block.imageSrc = val;
+                                    block.src = val;
+                                    renderBuilderCanvas();
+                                    document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+                                    renderInspector();
+                                }
+                            };
+                            triggerImagePickerForBlock(proxy);
+                        });
+                    }
+                }
 
                 if (block.type === 'image') {
                     const hasImage = Boolean(sanitizeImageSrc(block.src));
@@ -3468,11 +3692,13 @@ function renderBuilderCanvas() {
         emptySlot.style.color = '#6b7280';
         emptySlot.textContent = 'Haz clic o arrastra bloques aquí para armar tu correo';
         canvas.appendChild(emptySlot);
+        ensureLockedCanvasFooterElement(canvas);
         document.getElementById('campaignHtmlInput').value = '';
         return;
     }
 
     renderBlockTree(APP_STATE.builder.blocks, canvas, null);
+    ensureLockedCanvasFooterElement(canvas);
     document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
 }
 
