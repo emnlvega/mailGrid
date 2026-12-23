@@ -2694,19 +2694,66 @@ function createGradientEditorControl(block, onChange) {
     return root;
 }
 
+function findSelectedCanvasBlock(blocks, selectedId) {
+    if (!Array.isArray(blocks) || !selectedId) return null;
+    for (const block of blocks) {
+        if (!block) continue;
+        if (block.id === selectedId) return block;
+        const children = block.children || block.blocks || block.items;
+        const found = findSelectedCanvasBlock(children, selectedId);
+        if (found) return found;
+    }
+    return null;
+}
+
+function getBuilderSelectedBlock() {
+    const builder = APP_STATE?.builder;
+    const selectedId = builder?.selectedBlockId;
+    if (!selectedId) return null;
+    const blocks = builder?.blocks || builder?.canvasBlocks || builder?.document?.blocks || [];
+    return findSelectedCanvasBlock(blocks, selectedId) || { id: selectedId };
+}
+
+function ensureRawHtmlDrawerVisible(drawer, input, applyBtn, parent) {
+    const target = drawer || input?.parentElement;
+    if (!target) return;
+    target.classList.remove('hidden-view');
+    target.hidden = false;
+    target.style.display = 'block';
+    target.style.visibility = 'visible';
+    target.style.marginTop = '0.65rem';
+    if (drawer && parent && drawer.parentElement !== parent) {
+        parent.appendChild(drawer);
+    }
+    if (input) {
+        input.hidden = false;
+        input.style.display = 'block';
+        input.style.width = '100%';
+    }
+    if (applyBtn) {
+        applyBtn.hidden = false;
+        applyBtn.style.display = 'inline-flex';
+    }
+}
+
 function renderInspector() {
+    const inspector = document.getElementById('mgInspectorPinned');
     const panel = document.getElementById('blockInspectorPanel');
-    const body = document.getElementById('inspectorControls');
+    const body = panel ? (panel.querySelector('.grid-panel.panel-pad') || panel) : null;
     const found = findBlockNode(APP_STATE.builder.blocks, APP_STATE.builder.selectedBlockId);
     const block = found ? found.block : null;
 
+    if (!panel || !body) return;
+
     if (!block || block.type === 'spacer') {
         panel.classList.add('hidden-view');
+        if (inspector) inspector.style.display = 'none';
         body.innerHTML = '';
         return;
     }
 
     panel.classList.remove('hidden-view');
+    if (inspector) inspector.style.display = '';
     body.innerHTML = '';
 
     const parentSection = findParentSectionBlock(APP_STATE.builder.blocks, block.id);
@@ -4288,6 +4335,294 @@ function renderBuilderCanvas() {
     syncUndoButtonState();
 }
 
+function toggleCampaignMetaCollapse() {
+    const body = document.getElementById('mgCampaignMetaBody');
+    const icon = document.getElementById('mgCampaignMetaToggleIcon');
+    const box = document.getElementById('mgCampaignMetaPinned');
+    if (!body) return;
+    const isCollapsed = body.classList.toggle('is-collapsed');
+    body.style.display = isCollapsed ? 'none' : '';
+    if (box) box.classList.toggle('is-collapsed', isCollapsed);
+    if (icon) {
+        icon.className = isCollapsed ? 'fa-solid fa-chevron-down' : 'fa-solid fa-chevron-up';
+    }
+}
+
+function setupPinnedBuilderLayout() {
+    const paletteList = document.querySelector('.palette-list');
+    let inspectorPanel = document.getElementById('blockInspectorPanel');
+    const inspectorControls = document.getElementById('inspectorControls');
+    const removeBlockBtn = document.getElementById('removeBlockButton');
+    const palettePanel = paletteList?.closest('.grid-panel') || inspectorPanel?.parentElement;
+    if (!paletteList || !palettePanel) return;
+
+    let ancestor = palettePanel.parentElement;
+    while (ancestor && ancestor !== document.body) {
+        ancestor.style.setProperty('overflow', 'visible', 'important');
+        ancestor = ancestor.parentElement;
+    }
+    palettePanel.style.setProperty('overflow', 'visible', 'important');
+    palettePanel.style.alignSelf = 'flex-start';
+
+    const mainPanel = document.querySelector('main .grid-panel.panel-pad') || palettePanel.parentElement?.querySelector('.grid-panel.panel-pad');
+    if (mainPanel && mainPanel !== palettePanel) {
+        mainPanel.style.alignSelf = 'flex-start';
+        mainPanel.style.height = 'auto';
+    }
+
+    let dock = document.getElementById('mgPinnedEditorDock');
+    if (!dock) {
+        dock = document.createElement('div');
+        dock.id = 'mgPinnedEditorDock';
+        palettePanel.prepend(dock);
+    }
+    dock.style.cssText = 'position:sticky;top:0.75rem;align-self:flex-start;z-index:20;display:flex;flex-direction:column;gap:0.65rem;width:100%;';
+
+    const buildCollapsiblePanel = (id, badgeText, bodyId, storageKey, defaultCollapsed = false, forceExpandedOnInit = false) => {
+        let panel = document.getElementById(id);
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.id = id;
+            panel.className = 'grid-panel panel-pad';
+
+            const header = document.createElement('div');
+            header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.5rem;';
+
+            const badge = document.createElement('span');
+            badge.className = 'badge-gold';
+            badge.textContent = badgeText;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-teal btn-sm';
+            btn.setAttribute('aria-expanded', String(!defaultCollapsed));
+            btn.innerHTML = `<i class="fa-solid ${defaultCollapsed ? 'fa-chevron-down' : 'fa-chevron-up'}"></i>`;
+
+            const body = document.createElement('div');
+            body.id = bodyId;
+            body.style.marginTop = '0.5rem';
+
+            const applyState = collapsed => {
+                body.style.display = collapsed ? 'none' : '';
+                btn.setAttribute('aria-expanded', String(!collapsed));
+                const icon = btn.querySelector('i');
+                if (icon) icon.className = `fa-solid ${collapsed ? 'fa-chevron-down' : 'fa-chevron-up'}`;
+                if (storageKey) localStorage.setItem(storageKey, collapsed ? '1' : '0');
+            };
+
+            btn.addEventListener('click', () => {
+                applyState(body.style.display !== 'none');
+            });
+
+            header.appendChild(badge);
+            header.appendChild(btn);
+            panel.appendChild(header);
+            panel.appendChild(body);
+
+            if (forceExpandedOnInit) {
+                if (storageKey) localStorage.setItem(storageKey, '0');
+                applyState(false);
+            } else {
+                const saved = storageKey ? localStorage.getItem(storageKey) : null;
+                applyState(saved !== null ? saved === '1' : defaultCollapsed);
+            }
+        }
+        return { panel, body: document.getElementById(bodyId) };
+    };
+
+    const meta = buildCollapsiblePanel('mgCampaignMetaPinned', 'Datos de campaña', 'mgCampaignMetaBody', 'mg_meta_collapsed', false, true);
+    if (meta.body) {
+        meta.body.style.display = '';
+        const metaBtn = meta.panel.querySelector('button[aria-expanded]');
+        if (metaBtn) {
+            metaBtn.setAttribute('aria-expanded', 'true');
+            const icon = metaBtn.querySelector('i');
+            if (icon) icon.className = 'fa-solid fa-chevron-up';
+        }
+    }
+    const titleInput = document.getElementById('campaignTitleInput');
+    const colorInput = document.getElementById('campaignColorInput');
+    const companyInput = document.getElementById('campaignCompanyInput');
+    const companyBtns = Array.from(document.querySelectorAll('.company-choice-btn'));
+
+    [titleInput, colorInput, companyInput].forEach(el => {
+        const grp = el?.closest('.field-group, .inspector-field-group, .form-group');
+        if (grp && meta.body && !meta.body.contains(grp)) meta.body.appendChild(grp);
+    });
+    companyBtns.forEach(btn => {
+        const grp = btn.closest('.field-group, .action-row, .company-choices') || btn.parentElement;
+        if (grp && meta.body && !meta.body.contains(grp)) meta.body.appendChild(grp);
+    });
+    if (meta.panel.parentElement !== dock) dock.appendChild(meta.panel);
+
+    const palette = buildCollapsiblePanel('mgPalettePinned', 'Bloques', 'mgPaletteBody', 'mg_palette_collapsed', false);
+    palettePanel.querySelectorAll('.panel-bar, hr, .divider, .section-divider').forEach(el => {
+        if (el.closest('#mgPinnedEditorDock')) return;
+        el.remove();
+    });
+    palettePanel.querySelectorAll('h1, h2, h3, h4, h5, h6, p, span, small, label, div').forEach(el => {
+        if (el.closest('#mgPinnedEditorDock') || el === palettePanel || el.contains(dock)) return;
+        const txt = (el.textContent || '').trim().toUpperCase();
+        if (txt === 'ELEMENTS PALETTE' || txt === 'DRAG & DROP') {
+            el.remove();
+        }
+    });
+    if (palette.body && paletteList.parentElement !== palette.body) palette.body.appendChild(paletteList);
+    if (palette.panel.parentElement !== dock) dock.appendChild(palette.panel);
+
+    const inspector = buildCollapsiblePanel('mgInspectorPinned', 'Block Inspector', 'mgInspectorBody', 'mg_inspector_collapsed', false);
+    inspector.panel.style.padding = '0.75rem';
+    if (inspector.body) {
+        inspector.body.style.padding = '0.25rem 0 0 0';
+        inspector.body.style.marginTop = '0.35rem';
+        if (!inspectorPanel) {
+            inspectorPanel = document.createElement('div');
+            inspectorPanel.id = 'blockInspectorPanel';
+            inspector.body.appendChild(inspectorPanel);
+        }
+        inspectorPanel.hidden = false;
+        inspectorPanel.style.cssText = 'display:block;padding:0;margin:0;';
+        if (inspectorPanel.parentElement !== inspector.body) {
+            inspector.body.appendChild(inspectorPanel);
+        }
+        let inspectorPad = inspectorPanel.querySelector('.grid-panel.panel-pad');
+        if (!inspectorPad) {
+            inspectorPad = document.createElement('div');
+            inspectorPad.className = 'grid-panel panel-pad';
+            inspectorPanel.appendChild(inspectorPad);
+        }
+        inspectorPad.style.padding = '0.5rem';
+        inspectorPad.style.margin = '0';
+        if (inspectorControls && inspectorControls.parentElement !== inspectorPad) {
+            inspectorControls.style.maxHeight = '38vh';
+            inspectorControls.style.overflowY = 'auto';
+            inspectorControls.style.padding = '0.25rem';
+            inspectorPad.appendChild(inspectorControls);
+        }
+        if (removeBlockBtn && removeBlockBtn.parentElement !== inspectorPad) {
+            removeBlockBtn.style.marginTop = '0.75rem';
+            inspectorPad.appendChild(removeBlockBtn);
+        }
+    }
+
+    const hasSelectedBlock = Boolean(getBuilderSelectedBlock());
+    inspector.panel.style.display = hasSelectedBlock ? '' : 'none';
+
+    document.querySelectorAll('#blockInspectorPanel').forEach(el => {
+        if (el !== inspectorPanel) el.remove();
+    });
+    if (inspector.panel.parentElement !== dock) dock.appendChild(inspector.panel);
+
+    const actions = buildCollapsiblePanel('mgActionsPinned', 'Acciones de campaña', 'mgActionsBody', 'mg_actions_collapsed', false);
+    const rawDrawer = document.getElementById('rawHtmlDrawer');
+    const htmlInput = document.getElementById('campaignHtmlInput');
+    const applyBtn = document.getElementById('applyRawHtmlButton');
+    const htmlOutput =
+        rawDrawer ||
+        htmlInput?.closest('.divider-block, .grid-panel, .panel-pad, .field-group, section, article, div') ||
+        document.querySelector('.divider-block');
+
+    document.querySelectorAll('.divider-block').forEach(el => {
+        if (el.closest('#mgActionsPinned') || el === htmlOutput || el.contains(htmlInput)) return;
+        const hasContent = el.querySelector('textarea, input, select, button') || (el.textContent || '').trim().length > 0;
+        if (!hasContent) el.remove();
+    });
+
+    if (actions.body) {
+        let row = actions.body.querySelector('.mg-actions-row');
+        if (!row) {
+            row = document.createElement('div');
+            row.className = 'action-row mg-actions-row';
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;';
+            actions.body.prepend(row);
+        }
+
+        const copyBtn = document.getElementById('copyCanvasHtmlButton');
+        const codeBtn = document.getElementById('toggleRawHtmlButton');
+        const saveBtn = document.getElementById('saveCampaignButton');
+        const undoBtn = document.getElementById('paletteUndoCanvasButton') || document.getElementById('undoCanvasButton');
+        const resetBtn = document.getElementById('resetCampaignButton');
+
+        [saveBtn, undoBtn, resetBtn].forEach(btn => {
+            if (!btn) return;
+            btn.classList.remove('hidden-view');
+            btn.hidden = false;
+            btn.style.display = 'inline-flex';
+            btn.style.visibility = 'visible';
+            if (btn === resetBtn) {
+                btn.setAttribute('aria-label', 'Nueva campaña');
+                btn.title = 'Nueva campaña';
+                btn.innerHTML = '<i class="fa-solid fa-file-circle-plus"></i>';
+            }
+            if (btn.parentElement !== row) row.appendChild(btn);
+        });
+
+        let htmlActionsRow = actions.body.querySelector('.mg-html-actions-row');
+        if (!htmlActionsRow) {
+            htmlActionsRow = document.createElement('div');
+            htmlActionsRow.className = 'action-row mg-html-actions-row';
+            htmlActionsRow.style.cssText = 'display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-top:0.55rem;';
+            actions.body.appendChild(htmlActionsRow);
+        }
+
+        [codeBtn, copyBtn].forEach(btn => {
+            if (!btn) return;
+            btn.classList.remove('hidden-view');
+            btn.hidden = false;
+            btn.style.display = 'inline-flex';
+            btn.style.visibility = 'visible';
+            if (btn.parentElement !== htmlActionsRow) htmlActionsRow.appendChild(btn);
+        });
+
+        if (htmlOutput && htmlOutput !== actions.body && !actions.body.contains(htmlOutput)) {
+            htmlOutput.classList.remove('grid-panel', 'panel-pad');
+            htmlOutput.style.marginTop = '0.65rem';
+            htmlOutput.querySelectorAll('.panel-bar').forEach(bar => {
+                bar.remove();
+            });
+            actions.body.appendChild(htmlOutput);
+        } else if (htmlInput && !actions.body.contains(htmlInput)) {
+            const wrap = document.createElement('div');
+            wrap.style.marginTop = '0.65rem';
+            wrap.appendChild(htmlInput);
+            if (applyBtn) wrap.appendChild(applyBtn);
+            actions.body.appendChild(wrap);
+        }
+
+        const rawTarget = rawDrawer || htmlInput?.parentElement;
+        if (rawTarget) {
+            if (!rawTarget.dataset.mgDefaultClosed) {
+                rawTarget.dataset.mgDefaultClosed = '1';
+                rawTarget.classList.add('hidden-view');
+                rawTarget.style.display = 'none';
+            }
+            if (codeBtn && !codeBtn.dataset.mgRawBound) {
+                codeBtn.dataset.mgRawBound = '1';
+                codeBtn.addEventListener('click', () => {
+                    requestAnimationFrame(() => {
+                        const isHidden = rawTarget.classList.contains('hidden-view');
+                        if (isHidden) {
+                            rawTarget.style.display = 'none';
+                        } else {
+                            ensureRawHtmlDrawerVisible(rawDrawer, htmlInput, applyBtn, actions.body);
+                        }
+                    });
+                });
+            }
+        }
+    }
+    actions.panel.style.position = '';
+    actions.panel.style.bottom = '';
+    actions.panel.style.zIndex = '';
+    if (actions.panel.parentElement !== dock) dock.appendChild(actions.panel);
+
+    Array.from(palettePanel.children).forEach(child => {
+        if (child === dock) return;
+        const hasVisibleContent = child.querySelector('input, select, textarea, button, .palette-item') || (child.textContent || '').trim().length > 0;
+        if (!hasVisibleContent) child.remove();
+    });
+}
+
 function initCampaignCanvasEvents() {
     injectToolbarAndPaletteExtensions();
     registerUndoShortcut();
@@ -4298,6 +4633,7 @@ function initCampaignCanvasEvents() {
         ensureCanvasTitleRow();
         layoutCanvasTopBarSplit();
         ensureSavedCampaignsTrashButton();
+        setupPinnedBuilderLayout();
     };
     setTimeout(syncBars, 0);
     setTimeout(syncBars, 300);

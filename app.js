@@ -400,15 +400,16 @@ function enhanceSidebarNavTiles() {
         const style = document.createElement('style');
         style.id = 'mgSidebarTilesStyle';
         style.textContent = `
-            .top-rail .rail-inner { display:flex; flex-direction:column; height:100%; gap:0.85rem; }
-            .top-rail .brand-mark { flex:0 0 auto; position:relative; z-index:2; width:100%; min-height:54px; padding-bottom:0.25rem; }
-            .top-rail .brand-logo-wide { display:block; width:100%; height:auto; max-height:52px; object-fit:contain; }
-            .top-rail .nav-strip { display:grid; grid-template-rows:repeat(6, minmax(0, 1fr)); gap:0.55rem; flex:1 1 auto; min-height:0; margin-top:0; padding-top:0; }
-            .top-rail .nav-pill { position:relative; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:0.55rem; height:100%; width:100%; padding:0.85rem 1rem; border-radius:var(--radius-md); border:1px solid var(--border-strong); background:radial-gradient(circle at 86% 18%, var(--pill-glow), transparent 62%), linear-gradient(155deg, var(--pill-fill) 0%, rgba(12, 20, 31, 0.96) 58%, rgba(5, 8, 12, 0.99) 100%); box-shadow:inset 0 1px 0 rgba(255,255,255,0.07), var(--shadow-elevation); text-align:left; overflow:hidden; }
+            .top-rail .rail-inner { display:flex; flex-direction:column; height:100%; min-height:0; gap:clamp(0.45rem, 1.1vh, 0.85rem); }
+            .top-rail .brand-mark { flex:0 0 auto; position:relative; z-index:2; width:100%; min-height:clamp(36px, 5.5vh, 54px); padding-bottom:0.2rem; }
+            .top-rail .brand-logo-wide { display:block; width:100%; height:auto; max-height:clamp(34px, 5.2vh, 52px); object-fit:contain; }
+            .top-rail .nav-strip { display:grid; grid-template-rows:repeat(6, minmax(0, 1fr)); gap:clamp(0.32rem, 0.75vh, 0.55rem); flex:1 1 auto; min-height:0; margin-top:0; padding-top:0; }
+            .top-rail .nav-pill { position:relative; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:clamp(0.35rem, 0.9vh, 0.65rem); height:100%; min-height:0; width:100%; padding:clamp(0.55rem, 1.2vh, 0.95rem) clamp(0.7rem, 1.2vw, 1.05rem); border-radius:var(--radius-md); border:1px solid var(--border-strong); background:radial-gradient(circle at 86% 18%, var(--pill-glow), transparent 62%), linear-gradient(155deg, var(--pill-fill) 0%, rgba(12, 20, 31, 0.96) 58%, rgba(5, 8, 12, 0.99) 100%); box-shadow:inset 0 1px 0 rgba(255,255,255,0.07), var(--shadow-elevation); text-align:left; overflow:hidden; }
             .top-rail .nav-pill::after { content:""; position:absolute; inset:0; border-radius:inherit; background:linear-gradient(135deg, rgba(255,255,255,0.04) 0%, transparent 45%); pointer-events:none; }
-            .top-rail .nav-pill i { font-size:1.85rem; color:var(--pill-icon); filter:drop-shadow(0 0 6px var(--pill-glow)); }
-            .top-rail .nav-pill .mg-pill-title { font-family:var(--font-display); font-size:1.02rem; font-weight:700; color:var(--text-main); line-height:1.15; }
-            .top-rail .nav-pill .mg-pill-sub { font-family:var(--font-mono); font-size:0.7rem; color:var(--text-muted); margin-top:0.15rem; }
+            .top-rail .nav-pill i { font-size:clamp(1.45rem, 2.9vh, 2.05rem); color:var(--pill-icon); filter:drop-shadow(0 0 6px var(--pill-glow)); flex-shrink:0; }
+            .top-rail .nav-pill .mg-pill-copy { min-width:0; width:100%; }
+            .top-rail .nav-pill .mg-pill-title { font-family:var(--font-display); font-size:clamp(0.92rem, 1.65vh, 1.12rem); font-weight:700; color:var(--text-main); line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            .top-rail .nav-pill .mg-pill-sub { font-family:var(--font-mono); font-size:clamp(0.64rem, 1.12vh, 0.76rem); color:var(--text-muted); margin-top:0.14rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
             .top-rail .nav-pill:hover { border-color:var(--pill-ring); transform:translateY(-2px); box-shadow:inset 0 0 0 1px var(--pill-ring), 0 10px 22px -12px var(--pill-glow); }
             .top-rail .nav-pill.active { border-color:var(--pill-ring); background:radial-gradient(circle at 80% 20%, var(--pill-glow), transparent 70%), linear-gradient(155deg, var(--pill-fill) 0%, rgba(17, 29, 44, 0.96) 100%); box-shadow:inset 0 0 0 1px var(--pill-ring), var(--shadow-elevation); }
         `;
