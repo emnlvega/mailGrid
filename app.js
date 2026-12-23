@@ -1583,6 +1583,19 @@ function switchSectionView(sectionName, updateUrl = true) {
     document.querySelectorAll('.view-panel').forEach(panel => {
         panel.classList.toggle('active-panel', panel.id === `section-${sectionName}`);
     });
+
+    const dock = document.getElementById('mgPinnedEditorDock');
+    if (dock) {
+        dock.style.display = sectionName === 'campaigns' ? '' : 'none';
+    }
+    if (sectionName === 'campaigns' && typeof setupPinnedBuilderLayout === 'function') {
+        setupPinnedBuilderLayout();
+        requestAnimationFrame(() => {
+            setupPinnedBuilderLayout();
+            window.dispatchEvent(new Event('resize'));
+        });
+    }
+
     if (sectionName === 'contacts') {
         scheduleContactsRefresh(0);
     } else if (sectionName === 'stats') {

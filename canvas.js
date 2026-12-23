@@ -4481,6 +4481,12 @@ function toggleCampaignMetaCollapse() {
 }
 
 function setupPinnedBuilderLayout() {
+    const existingDock = document.getElementById('mgPinnedEditorDock');
+    if (APP_STATE.activeSection !== 'campaigns') {
+        if (existingDock) existingDock.style.display = 'none';
+        return;
+    }
+
     const paletteList = document.querySelector('.palette-list');
     let inspectorPanel = document.getElementById('blockInspectorPanel');
     const inspectorControls = document.getElementById('inspectorControls');
@@ -4494,7 +4500,7 @@ function setupPinnedBuilderLayout() {
         mainPanel.style.height = 'auto';
     }
 
-    let dock = document.getElementById('mgPinnedEditorDock');
+    let dock = existingDock;
     if (!dock) {
         dock = document.createElement('div');
         dock.id = 'mgPinnedEditorDock';
@@ -4502,24 +4508,29 @@ function setupPinnedBuilderLayout() {
     } else if (dock.parentElement !== document.body) {
         document.body.appendChild(dock);
     }
-    dock.style.cssText = 'position:fixed;top:12px;left:12px;bottom:12px;width:320px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:8px;overflow-y:auto;overflow-x:hidden;pointer-events:auto;z-index:1200;';
+    dock.style.cssText = 'position:fixed;top:12px;left:12px;bottom:12px;width:320px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;pointer-events:none;z-index:1200;';
 
     let stack = dock.querySelector('.mg-left-stack');
     if (!stack) {
         stack = document.createElement('div');
         stack.className = 'mg-left-stack';
-        stack.style.cssText = 'display:flex;flex-direction:column;gap:8px;width:100%;min-height:0;';
+        stack.style.cssText = 'display:flex;flex-direction:column;gap:8px;width:100%;max-height:calc(100vh - 24px);overflow-y:auto;overflow-x:hidden;pointer-events:auto;';
         dock.appendChild(stack);
     }
 
     const syncDockGeometry = () => {
+        const sectionEl = document.getElementById('section-campaigns');
         const rect = palettePanel.getBoundingClientRect();
+        const sectionRect = sectionEl ? sectionEl.getBoundingClientRect() : null;
         const mainRect = mainPanel?.getBoundingClientRect();
-        const fallbackLeft = mainRect ? Math.max(12, mainRect.left - 336) : 12;
         const width = rect.width > 40 ? rect.width : 320;
-        const left = rect.width > 40 ? rect.left : fallbackLeft;
-        dock.style.left = `${left}px`;
-        dock.style.width = `${width}px`;
+        const left = rect.width > 40
+            ? rect.left
+            : (sectionRect && sectionRect.left > 40
+                ? sectionRect.left
+                : (mainRect ? Math.max(12, mainRect.left - width - 16) : 12));
+        dock.style.left = `${Math.round(left)}px`;
+        dock.style.width = `${Math.round(width)}px`;
     };
 
     const buildCollapsiblePanel = (id, badgeText, bodyId, storageKey, defaultCollapsed = false, forceExpandedOnInit = false) => {
@@ -4609,66 +4620,37 @@ function setupPinnedBuilderLayout() {
     if (meta.panel.parentElement !== stack) stack.appendChild(meta.panel);
 
     const palette = buildCollapsiblePanel('mgPalettePinned', 'Bloques', 'mgPaletteBody', 'mg_palette_collapsed', false);
-    palettePanel.querySelectorAll('.panel-bar, hr, .divider, .section-divider').forEach(el => {
-        if (el.closest('#mgPinnedEditorDock')) return;
-        el.remove();
-    });
-    palettePanel.querySelectorAll('h1, h2, h3, h4, h5, h6, p, span, small, label, div').forEach(el => {
-        if (el.closest('#mgPinnedEditorDock') || el === palettePanel || el.contains(dock)) return;
-        const txt = (el.textContent || '').trim().toUpperCase();
-        if (txt === 'ELEMENTS PALETTE' || txt === 'DRAG & DROP') {
-            el.remove();
-        }
-    });
-    paletteList.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0.35rem;';
-    paletteList.querySelectorAll('button, .palette-item, [draggable="true"]').forEach(item => {
-        item.style.minWidth = '0';
-        item.style.width = '100%';
-        item.style.padding = '0.35rem 0.25rem';
-        item.style.fontSize = '0.7rem';
-        item.style.justifyContent = 'center';
-        item.style.textAlign = 'center';
-    });
-    if (palette.body && paletteList.parentElement !== palette.body) palette.body.appendChild(paletteList);
+    palette.panel.style.display = '';
+    if (palette.body) {
+        palette.body.style.display = '';
+        if (paletteList.parentElement !== palette.body) palette.body.appendChild(paletteList);
+    }
+    paletteList.style.display = '';
+    paletteList.style.visibility = 'visible';
+    paletteList.style.pointerEvents = 'auto';
     if (palette.panel.parentElement !== stack) stack.appendChild(palette.panel);
 
     const inspector = buildCollapsiblePanel('mgInspectorPinned', 'Block Inspector', 'mgInspectorBody', 'mg_inspector_collapsed', false);
-    inspector.panel.style.padding = '0.75rem';
     if (inspector.body) {
-        inspector.body.style.padding = '0.25rem 0 0 0';
-        inspector.body.style.marginTop = '0.35rem';
         if (!inspectorPanel) {
             inspectorPanel = document.createElement('div');
             inspectorPanel.id = 'blockInspectorPanel';
             inspector.body.appendChild(inspectorPanel);
         }
-        inspectorPanel.hidden = false;
-        inspectorPanel.classList.remove('hidden-view');
-        inspectorPanel.style.cssText = 'display:block;padding:0;margin:0;position:static;';
         if (inspectorPanel.parentElement !== inspector.body) {
             inspector.body.appendChild(inspectorPanel);
         }
-        let inspectorPad = inspectorPanel.querySelector('.grid-panel.panel-pad');
-        if (!inspectorPad) {
-            inspectorPad = document.createElement('div');
-            inspectorPad.className = 'grid-panel panel-pad';
-            inspectorPanel.appendChild(inspectorPad);
-        }
-        inspectorPad.style.cssText = 'padding:0.5rem;margin:0;position:static;box-shadow:none;border:none;background:transparent;';
-        if (inspectorControls && inspectorControls.parentElement !== inspectorPad) {
-            inspectorControls.style.maxHeight = '34vh';
+        if (inspectorControls && inspectorControls.parentElement !== inspectorPanel) {
+            inspectorControls.style.maxHeight = '38vh';
             inspectorControls.style.overflowY = 'auto';
             inspectorControls.style.padding = '0.25rem';
-            inspectorPad.appendChild(inspectorControls);
+            inspectorPanel.appendChild(inspectorControls);
         }
-        if (removeBlockBtn && removeBlockBtn.parentElement !== inspectorPad) {
+        if (removeBlockBtn && removeBlockBtn.parentElement !== inspectorPanel) {
             removeBlockBtn.style.marginTop = '0.75rem';
-            inspectorPad.appendChild(removeBlockBtn);
+            inspectorPanel.appendChild(removeBlockBtn);
         }
     }
-
-    const hasSelectedBlock = Boolean(getBuilderSelectedBlock());
-    inspector.panel.style.display = hasSelectedBlock ? '' : 'none';
 
     document.querySelectorAll('#blockInspectorPanel').forEach(el => {
         if (el !== inspectorPanel) el.remove();
@@ -4683,12 +4665,6 @@ function setupPinnedBuilderLayout() {
         rawDrawer ||
         htmlInput?.closest('.divider-block, .grid-panel, .panel-pad, .field-group, section, article, div') ||
         document.querySelector('.divider-block');
-
-    document.querySelectorAll('.divider-block').forEach(el => {
-        if (el.closest('#mgActionsPinned') || el === htmlOutput || el.contains(htmlInput)) return;
-        const hasContent = el.querySelector('textarea, input, select, button') || (el.textContent || '').trim().length > 0;
-        if (!hasContent) el.remove();
-    });
 
     if (actions.body) {
         let row = actions.body.querySelector('.mg-actions-row');
@@ -4802,19 +4778,6 @@ function setupPinnedBuilderLayout() {
     }
     if (actions.panel.parentElement !== stack) stack.appendChild(actions.panel);
 
-    const hideBackgroundHintNodes = root => {
-        if (!root) return;
-        root.querySelectorAll('p, small, span, label, div').forEach(el => {
-            if (el.closest('#mgPinnedEditorDock') || el === dock || el.contains(dock)) return;
-            const t = (el.textContent || '').toLowerCase();
-            if (t.includes('compatible con gmail') || t.includes('html final') || t.includes('gmail')) {
-                el.style.display = 'none';
-            }
-        });
-    };
-    hideBackgroundHintNodes(palettePanel);
-    hideBackgroundHintNodes(mainPanel);
-
     palettePanel.style.visibility = 'hidden';
     palettePanel.style.pointerEvents = 'none';
     palettePanel.style.minHeight = '0';
@@ -4824,75 +4787,6 @@ function setupPinnedBuilderLayout() {
     palettePanel.style.overflow = 'hidden';
 
     syncDockGeometry();
-
-    let lastInspectedId = '';
-    const expandAndScrollInspector = force => {
-        const selected = getBuilderSelectedBlock();
-        const selectedId = selected ? String(selected.id || selected.dataset?.blockId || 'selected') : '';
-        if (!selected) return;
-        if (!force && selectedId && selectedId === lastInspectedId && !inspector.panel.classList.contains('is-collapsed')) return;
-        lastInspectedId = selectedId;
-
-        inspector.panel.style.display = 'block';
-        inspector.panel.classList.remove('is-collapsed', 'hidden-view');
-        inspectorPanel.hidden = false;
-        inspectorPanel.classList.remove('hidden-view');
-        inspectorPanel.style.display = 'block';
-        if (inspector.body) {
-            inspector.body.hidden = false;
-            inspector.body.style.display = 'block';
-        }
-        const inspBtn = inspector.panel.querySelector('button[aria-expanded]');
-        if (inspBtn) {
-            inspBtn.setAttribute('aria-expanded', 'true');
-            const icon = inspBtn.querySelector('i');
-            if (icon) icon.className = 'fa-solid fa-chevron-up';
-        }
-        localStorage.setItem('mg_inspector_collapsed', '0');
-
-        const scrollToInspector = () => {
-            const top = Math.max(0, inspector.panel.offsetTop - 8);
-            dock.scrollTo({ top, behavior: 'smooth' });
-        };
-        requestAnimationFrame(() => {
-            scrollToInspector();
-            setTimeout(scrollToInspector, 120);
-        });
-    };
-
-    if (!dock.dataset.mgInspectorHooked) {
-        dock.dataset.mgInspectorHooked = '1';
-        const scheduleExpand = () => {
-            setTimeout(() => expandAndScrollInspector(true), 80);
-            setTimeout(() => expandAndScrollInspector(true), 220);
-        };
-        paletteList.addEventListener('click', scheduleExpand);
-        document.addEventListener('pointerup', e => {
-            if (e.target.closest('.builder-block, [data-block-id], .canvas-block, .palette-list')) {
-                scheduleExpand();
-            }
-        });
-        const canvasRoot = document.getElementById('campaignCanvas') || document.querySelector('.canvas-area, main');
-        if (canvasRoot && typeof MutationObserver !== 'undefined') {
-            const mo = new MutationObserver(() => {
-                if (getBuilderSelectedBlock()) {
-                    inspector.panel.style.display = 'block';
-                    inspector.panel.classList.remove('is-collapsed', 'hidden-view');
-                    if (inspector.body) {
-                        inspector.body.hidden = false;
-                        inspector.body.style.display = 'block';
-                    }
-                    const inspBtn = inspector.panel.querySelector('button[aria-expanded]');
-                    if (inspBtn) {
-                        inspBtn.setAttribute('aria-expanded', 'true');
-                        const icon = inspBtn.querySelector('i');
-                        if (icon) icon.className = 'fa-solid fa-chevron-up';
-                    }
-                }
-            });
-            mo.observe(canvasRoot, { childList: true, subtree: true, attributes: true });
-        }
-    }
 
     if (!dock.dataset.mgRailBound) {
         dock.dataset.mgRailBound = '1';
