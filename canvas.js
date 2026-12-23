@@ -4487,12 +4487,12 @@ function setupPinnedBuilderLayout() {
         return;
     }
 
-    const paletteList = document.querySelector('.palette-list');
+    const sourcePaletteList = document.querySelector('.palette-list');
     let inspectorPanel = document.getElementById('blockInspectorPanel');
     const inspectorControls = document.getElementById('inspectorControls');
     const removeBlockBtn = document.getElementById('removeBlockButton');
-    const palettePanel = paletteList?.closest('.grid-panel') || inspectorPanel?.parentElement;
-    if (!paletteList || !palettePanel) return;
+    const palettePanel = sourcePaletteList?.closest('.grid-panel') || inspectorPanel?.parentElement;
+    if (!palettePanel) return;
 
     const mainPanel = document.querySelector('main .grid-panel.panel-pad') || palettePanel.parentElement?.querySelector('.grid-panel.panel-pad');
     if (mainPanel && mainPanel !== palettePanel) {
@@ -4533,7 +4533,7 @@ function setupPinnedBuilderLayout() {
         dock.style.width = `${Math.round(width)}px`;
     };
 
-    const buildCollapsiblePanel = (id, badgeText, bodyId, storageKey, defaultCollapsed = false, forceExpandedOnInit = false) => {
+    const buildCollapsiblePanel = (id, badgeText, bodyId, storageKey, defaultCollapsed = false, forceExpandedOnInit = false, expandedDisplay = 'block') => {
         let panel = document.getElementById(id);
         if (!panel) {
             panel = document.createElement('div');
@@ -4560,7 +4560,7 @@ function setupPinnedBuilderLayout() {
 
             const applyState = collapsed => {
                 body.hidden = collapsed;
-                body.style.display = collapsed ? 'none' : 'block';
+                body.style.display = collapsed ? 'none' : expandedDisplay;
                 panel.classList.toggle('is-collapsed', collapsed);
                 btn.setAttribute('aria-expanded', String(!collapsed));
                 const icon = btn.querySelector('i');
@@ -4576,34 +4576,29 @@ function setupPinnedBuilderLayout() {
             header.appendChild(btn);
             panel.appendChild(header);
             panel.appendChild(body);
-
-            if (forceExpandedOnInit) {
-                if (storageKey) localStorage.setItem(storageKey, '0');
-                applyState(false);
-            } else {
-                const saved = storageKey ? localStorage.getItem(storageKey) : null;
-                applyState(saved !== null ? saved === '1' : defaultCollapsed);
-            }
         }
+
+        const body = document.getElementById(bodyId);
+        const btn = panel.querySelector('button[aria-expanded]');
+        if (forceExpandedOnInit && body && btn) {
+            if (storageKey) localStorage.setItem(storageKey, '0');
+            body.hidden = false;
+            body.style.display = expandedDisplay;
+            panel.classList.remove('is-collapsed', 'hidden-view');
+            btn.setAttribute('aria-expanded', 'true');
+            const icon = btn.querySelector('i');
+            if (icon) icon.className = 'fa-solid fa-chevron-up';
+        }
+
         panel.style.cssText = 'position:static;width:100%;max-width:100%;margin:0;flex-shrink:0;';
         return {
             panel,
             header: panel.querySelector('.mg-floating-header'),
-            body: document.getElementById(bodyId)
+            body
         };
     };
 
     const meta = buildCollapsiblePanel('mgCampaignMetaPinned', 'Datos de campaña', 'mgCampaignMetaBody', 'mg_meta_collapsed', false, true);
-    if (meta.body) {
-        meta.body.hidden = false;
-        meta.body.style.display = 'block';
-        const metaBtn = meta.panel.querySelector('button[aria-expanded]');
-        if (metaBtn) {
-            metaBtn.setAttribute('aria-expanded', 'true');
-            const icon = metaBtn.querySelector('i');
-            if (icon) icon.className = 'fa-solid fa-chevron-up';
-        }
-    }
     const titleInput = document.getElementById('campaignTitleInput');
     const colorInput = document.getElementById('campaignColorInput');
     const companyInput = document.getElementById('campaignCompanyInput');
@@ -4619,15 +4614,67 @@ function setupPinnedBuilderLayout() {
     });
     if (meta.panel.parentElement !== stack) stack.appendChild(meta.panel);
 
-    const palette = buildCollapsiblePanel('mgPalettePinned', 'Bloques', 'mgPaletteBody', 'mg_palette_collapsed', false);
-    palette.panel.style.display = '';
-    if (palette.body) {
-        palette.body.style.display = '';
-        if (paletteList.parentElement !== palette.body) palette.body.appendChild(paletteList);
+    const basePaletteItems = [
+        { type: 'heading', icon: 'fa-heading', label: 'Título' },
+        { type: 'text', icon: 'fa-align-left', label: 'Texto' },
+        { type: 'image', icon: 'fa-image', label: 'Imagen' },
+        { type: 'button', icon: 'fa-square-up-right', label: 'Botón' },
+        { type: 'divider', icon: 'fa-minus', label: 'Divisor' },
+        { type: 'spacer', icon: 'fa-arrows-up-down', label: 'Espacio' },
+        { type: 'badge', icon: 'fa-tag', label: 'Etiqueta' },
+        { type: 'callout', icon: 'fa-circle-info', label: 'Caja' },
+        { type: 'list', icon: 'fa-list-ul', label: 'Lista' }
+    ];
+
+    const seenTypes = new Set();
+    const paletteCatalog = [];
+    if (sourcePaletteList) {
+        sourcePaletteList.querySelectorAll('.palette-item[data-block-type]').forEach(el => {
+            const type = el.dataset.blockType;
+            if (!type || seenTypes.has(type)) return;
+            seenTypes.add(type);
+            const iconClass = el.querySelector('i')?.className || 'fa-solid fa-cube';
+            const label = (el.querySelector('span')?.textContent || el.textContent || type).trim();
+            paletteCatalog.push({ type, iconClass, label });
+        });
     }
-    paletteList.style.display = '';
-    paletteList.style.visibility = 'visible';
-    paletteList.style.pointerEvents = 'auto';
+    [...basePaletteItems, ...PALETTE_ITEMS_EXTRA].forEach(item => {
+        if (seenTypes.has(item.type)) return;
+        seenTypes.add(item.type);
+        paletteCatalog.push({
+            type: item.type,
+            iconClass: `fa-solid ${item.icon}`,
+            label: item.label
+        });
+    });
+
+    const palette = buildCollapsiblePanel('mgPalettePinned', 'Bloques', 'mgPaletteBody', 'mg_palette_collapsed', false, true, 'grid');
+    if (palette.body) {
+        palette.body.hidden = false;
+        palette.body.style.gridTemplateColumns = 'repeat(3,minmax(0,1fr))';
+        palette.body.style.gridTemplateRows = 'repeat(5,auto)';
+        palette.body.style.gap = '0.45rem';
+        palette.body.style.marginTop = '0.5rem';
+        palette.body.style.display = 'grid';
+        palette.body.innerHTML = '';
+        paletteCatalog.forEach(item => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'palette-item';
+            btn.draggable = true;
+            btn.dataset.blockType = item.type;
+            btn.style.cssText = 'display:flex;align-items:center;gap:0.45rem;width:100%;margin:0;';
+            btn.innerHTML = `<i class="${item.iconClass}"></i><span>${item.label}</span>`;
+            btn.addEventListener('dragstart', () => {
+                APP_STATE.builder.draggedBlockType = item.type;
+                APP_STATE.builder.reorderingId = null;
+            });
+            btn.addEventListener('click', () => {
+                appendBlockToCanvas(item.type);
+            });
+            palette.body.appendChild(btn);
+        });
+    }
     if (palette.panel.parentElement !== stack) stack.appendChild(palette.panel);
 
     const inspector = buildCollapsiblePanel('mgInspectorPinned', 'Block Inspector', 'mgInspectorBody', 'mg_inspector_collapsed', false);
