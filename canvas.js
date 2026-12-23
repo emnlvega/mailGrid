@@ -547,6 +547,124 @@ function snapshotsEqual(a, b) {
     );
 }
 
+let PASTE_DRAFT_SNAPSHOT = null;
+
+function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
+    let box = document.getElementById('mgPasteHtmlDraftBox');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'mgPasteHtmlDraftBox';
+        box.style.cssText = 'display:none;margin-top:0.5rem;width:100%;';
+
+        const ta = document.createElement('textarea');
+        ta.id = 'mgPasteHtmlDraftTextarea';
+        ta.className = 'grid-input code-area';
+        ta.rows = 5;
+        ta.placeholder = 'Pega aqui el HTML...';
+        ta.addEventListener('input', () => {
+            const raw = String(ta.value || '').trim();
+            if (!PASTE_DRAFT_SNAPSHOT) PASTE_DRAFT_SNAPSHOT = captureCanvasSnapshot();
+            if (!raw) {
+                applyCanvasSnapshot(PASTE_DRAFT_SNAPSHOT);
+                return;
+            }
+            loadBlocksFromHtml(raw);
+            renderBuilderCanvas();
+            renderInspector();
+        });
+
+        const btnRow = document.createElement('div');
+        btnRow.className = 'action-row';
+        btnRow.style.cssText = 'display:flex;align-items:center;gap:0.5rem;margin-top:0.4rem;';
+
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.id = 'mgApplyPasteHtmlDraftBtn';
+        applyBtn.className = 'btn-gold btn-sm';
+        applyBtn.textContent = 'Aplicar';
+        applyBtn.addEventListener('click', () => {
+            const raw = String(ta.value || '').trim();
+            if (!raw) {
+                notifyStatus('ERROR');
+                return;
+            }
+            const baseSnap = PASTE_DRAFT_SNAPSHOT || captureCanvasSnapshot();
+            loadBlocksFromHtml(raw);
+            const appliedSnap = captureCanvasSnapshot();
+            CANVAS_UNDO_BASE = baseSnap;
+            CANVAS_UNDO_CURRENT = appliedSnap;
+            CANVAS_UNDO_TOGGLED = false;
+            CANVAS_UNDO_STACK.push(appliedSnap);
+            if (CANVAS_UNDO_STACK.length > 50) CANVAS_UNDO_STACK.shift();
+            CANVAS_REDO_STACK = [];
+            syncUndoButtonState();
+            PASTE_DRAFT_SNAPSHOT = null;
+            box.style.display = 'none';
+            ta.value = '';
+            notifyStatus('HTML aplicado');
+        });
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.id = 'mgCancelPasteHtmlDraftBtn';
+        cancelBtn.className = 'btn-teal btn-sm';
+        cancelBtn.textContent = 'Cancelar';
+        cancelBtn.addEventListener('click', () => {
+            if (PASTE_DRAFT_SNAPSHOT) {
+                applyCanvasSnapshot(PASTE_DRAFT_SNAPSHOT);
+                PASTE_DRAFT_SNAPSHOT = null;
+            }
+            box.style.display = 'none';
+            ta.value = '';
+        });
+
+        btnRow.appendChild(applyBtn);
+        btnRow.appendChild(cancelBtn);
+        box.appendChild(ta);
+        box.appendChild(btnRow);
+    }
+
+    if (clipboardRow && clipboardRow.parentElement === actionsBody) {
+        clipboardRow.insertAdjacentElement('afterend', box);
+    } else if (box.parentElement !== actionsBody) {
+        actionsBody.appendChild(box);
+    }
+    return box;
+}
+
+async function pasteCanvasHtmlButtonClick() {
+    const actionsBody = document.getElementById('mgActionsBody');
+    const clipboardRow = actionsBody?.querySelector('.mg-clipboard-actions-row');
+    if (!actionsBody) return;
+
+    const box = ensurePasteHtmlDraftBox(actionsBody, clipboardRow);
+    const ta = document.getElementById('mgPasteHtmlDraftTextarea');
+    const isOpen = box.style.display !== 'none';
+
+    if (isOpen) {
+        if (PASTE_DRAFT_SNAPSHOT) {
+            applyCanvasSnapshot(PASTE_DRAFT_SNAPSHOT);
+            PASTE_DRAFT_SNAPSHOT = null;
+        }
+        box.style.display = 'none';
+        return;
+    }
+
+    PASTE_DRAFT_SNAPSHOT = captureCanvasSnapshot();
+    box.style.display = 'block';
+    if (ta) {
+        ta.value = '';
+        ta.focus();
+        try {
+            const clipText = await navigator.clipboard.readText();
+            if (clipText && clipText.trim()) {
+                ta.value = clipText;
+                ta.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        } catch (e) {}
+    }
+}
+
 function pushUndoSnapshot() {
     const snap = captureCanvasSnapshot();
     const top = CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 1];
@@ -2749,12 +2867,14 @@ function renderInspector() {
         panel.classList.add('hidden-view');
         if (inspector) inspector.style.display = 'none';
         body.innerHTML = '';
+        window.dispatchEvent(new Event('resize'));
         return;
     }
 
     panel.classList.remove('hidden-view');
     if (inspector) inspector.style.display = '';
     body.innerHTML = '';
+    window.dispatchEvent(new Event('resize'));
 
     const parentSection = findParentSectionBlock(APP_STATE.builder.blocks, block.id);
     if (parentSection) {
@@ -3181,6 +3301,17 @@ function renderInspector() {
                 });
                 tabContent.appendChild(uploadBtn);
 
+                const urlInp = document.createElement('input');
+                urlInp.type = 'text';
+                urlInp.value = block.url || '';
+                urlInp.className = 'grid-input';
+                urlInp.placeholder = 'https://...';
+                urlInp.addEventListener('input', () => {
+                    block.url = urlInp.value;
+                    refreshStage();
+                });
+                tabContent.appendChild(makeLabeledField('URL', urlInp));
+
                 const altInp = document.createElement('input');
                 altInp.type = 'text';
                 altInp.value = block.imageAlt || block.label || '';
@@ -3191,6 +3322,7 @@ function renderInspector() {
                     refreshStage();
                 });
                 tabContent.appendChild(makeLabeledField('Alt', altInp));
+                tabContent.appendChild(makeAlignBar());
 
                 tabContent.appendChild(makeSliderCard('Escala', 15, 100, block.imageWidthPercent ?? block.widthPercent ?? 100, '%', v => {
                     block.imageWidthPercent = v;
@@ -4356,14 +4488,6 @@ function setupPinnedBuilderLayout() {
     const palettePanel = paletteList?.closest('.grid-panel') || inspectorPanel?.parentElement;
     if (!paletteList || !palettePanel) return;
 
-    let ancestor = palettePanel.parentElement;
-    while (ancestor && ancestor !== document.body) {
-        ancestor.style.setProperty('overflow', 'visible', 'important');
-        ancestor = ancestor.parentElement;
-    }
-    palettePanel.style.setProperty('overflow', 'visible', 'important');
-    palettePanel.style.alignSelf = 'flex-start';
-
     const mainPanel = document.querySelector('main .grid-panel.panel-pad') || palettePanel.parentElement?.querySelector('.grid-panel.panel-pad');
     if (mainPanel && mainPanel !== palettePanel) {
         mainPanel.style.alignSelf = 'flex-start';
@@ -4374,9 +4498,29 @@ function setupPinnedBuilderLayout() {
     if (!dock) {
         dock = document.createElement('div');
         dock.id = 'mgPinnedEditorDock';
-        palettePanel.prepend(dock);
+        document.body.appendChild(dock);
+    } else if (dock.parentElement !== document.body) {
+        document.body.appendChild(dock);
     }
-    dock.style.cssText = 'position:sticky;top:0.75rem;align-self:flex-start;z-index:20;display:flex;flex-direction:column;gap:0.65rem;width:100%;';
+    dock.style.cssText = 'position:fixed;top:12px;left:12px;bottom:12px;width:320px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:8px;overflow-y:auto;overflow-x:hidden;pointer-events:auto;z-index:1200;';
+
+    let stack = dock.querySelector('.mg-left-stack');
+    if (!stack) {
+        stack = document.createElement('div');
+        stack.className = 'mg-left-stack';
+        stack.style.cssText = 'display:flex;flex-direction:column;gap:8px;width:100%;min-height:0;';
+        dock.appendChild(stack);
+    }
+
+    const syncDockGeometry = () => {
+        const rect = palettePanel.getBoundingClientRect();
+        const mainRect = mainPanel?.getBoundingClientRect();
+        const fallbackLeft = mainRect ? Math.max(12, mainRect.left - 336) : 12;
+        const width = rect.width > 40 ? rect.width : 320;
+        const left = rect.width > 40 ? rect.left : fallbackLeft;
+        dock.style.left = `${left}px`;
+        dock.style.width = `${width}px`;
+    };
 
     const buildCollapsiblePanel = (id, badgeText, bodyId, storageKey, defaultCollapsed = false, forceExpandedOnInit = false) => {
         let panel = document.getElementById(id);
@@ -4386,6 +4530,7 @@ function setupPinnedBuilderLayout() {
             panel.className = 'grid-panel panel-pad';
 
             const header = document.createElement('div');
+            header.className = 'mg-floating-header';
             header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.5rem;';
 
             const badge = document.createElement('span');
@@ -4403,7 +4548,9 @@ function setupPinnedBuilderLayout() {
             body.style.marginTop = '0.5rem';
 
             const applyState = collapsed => {
-                body.style.display = collapsed ? 'none' : '';
+                body.hidden = collapsed;
+                body.style.display = collapsed ? 'none' : 'block';
+                panel.classList.toggle('is-collapsed', collapsed);
                 btn.setAttribute('aria-expanded', String(!collapsed));
                 const icon = btn.querySelector('i');
                 if (icon) icon.className = `fa-solid ${collapsed ? 'fa-chevron-down' : 'fa-chevron-up'}`;
@@ -4411,7 +4558,7 @@ function setupPinnedBuilderLayout() {
             };
 
             btn.addEventListener('click', () => {
-                applyState(body.style.display !== 'none');
+                applyState(!body.hidden && body.style.display !== 'none');
             });
 
             header.appendChild(badge);
@@ -4427,12 +4574,18 @@ function setupPinnedBuilderLayout() {
                 applyState(saved !== null ? saved === '1' : defaultCollapsed);
             }
         }
-        return { panel, body: document.getElementById(bodyId) };
+        panel.style.cssText = 'position:static;width:100%;max-width:100%;margin:0;flex-shrink:0;';
+        return {
+            panel,
+            header: panel.querySelector('.mg-floating-header'),
+            body: document.getElementById(bodyId)
+        };
     };
 
     const meta = buildCollapsiblePanel('mgCampaignMetaPinned', 'Datos de campaña', 'mgCampaignMetaBody', 'mg_meta_collapsed', false, true);
     if (meta.body) {
-        meta.body.style.display = '';
+        meta.body.hidden = false;
+        meta.body.style.display = 'block';
         const metaBtn = meta.panel.querySelector('button[aria-expanded]');
         if (metaBtn) {
             metaBtn.setAttribute('aria-expanded', 'true');
@@ -4453,7 +4606,7 @@ function setupPinnedBuilderLayout() {
         const grp = btn.closest('.field-group, .action-row, .company-choices') || btn.parentElement;
         if (grp && meta.body && !meta.body.contains(grp)) meta.body.appendChild(grp);
     });
-    if (meta.panel.parentElement !== dock) dock.appendChild(meta.panel);
+    if (meta.panel.parentElement !== stack) stack.appendChild(meta.panel);
 
     const palette = buildCollapsiblePanel('mgPalettePinned', 'Bloques', 'mgPaletteBody', 'mg_palette_collapsed', false);
     palettePanel.querySelectorAll('.panel-bar, hr, .divider, .section-divider').forEach(el => {
@@ -4467,8 +4620,17 @@ function setupPinnedBuilderLayout() {
             el.remove();
         }
     });
+    paletteList.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0.35rem;';
+    paletteList.querySelectorAll('button, .palette-item, [draggable="true"]').forEach(item => {
+        item.style.minWidth = '0';
+        item.style.width = '100%';
+        item.style.padding = '0.35rem 0.25rem';
+        item.style.fontSize = '0.7rem';
+        item.style.justifyContent = 'center';
+        item.style.textAlign = 'center';
+    });
     if (palette.body && paletteList.parentElement !== palette.body) palette.body.appendChild(paletteList);
-    if (palette.panel.parentElement !== dock) dock.appendChild(palette.panel);
+    if (palette.panel.parentElement !== stack) stack.appendChild(palette.panel);
 
     const inspector = buildCollapsiblePanel('mgInspectorPinned', 'Block Inspector', 'mgInspectorBody', 'mg_inspector_collapsed', false);
     inspector.panel.style.padding = '0.75rem';
@@ -4481,7 +4643,8 @@ function setupPinnedBuilderLayout() {
             inspector.body.appendChild(inspectorPanel);
         }
         inspectorPanel.hidden = false;
-        inspectorPanel.style.cssText = 'display:block;padding:0;margin:0;';
+        inspectorPanel.classList.remove('hidden-view');
+        inspectorPanel.style.cssText = 'display:block;padding:0;margin:0;position:static;';
         if (inspectorPanel.parentElement !== inspector.body) {
             inspector.body.appendChild(inspectorPanel);
         }
@@ -4491,10 +4654,9 @@ function setupPinnedBuilderLayout() {
             inspectorPad.className = 'grid-panel panel-pad';
             inspectorPanel.appendChild(inspectorPad);
         }
-        inspectorPad.style.padding = '0.5rem';
-        inspectorPad.style.margin = '0';
+        inspectorPad.style.cssText = 'padding:0.5rem;margin:0;position:static;box-shadow:none;border:none;background:transparent;';
         if (inspectorControls && inspectorControls.parentElement !== inspectorPad) {
-            inspectorControls.style.maxHeight = '38vh';
+            inspectorControls.style.maxHeight = '34vh';
             inspectorControls.style.overflowY = 'auto';
             inspectorControls.style.padding = '0.25rem';
             inspectorPad.appendChild(inspectorControls);
@@ -4511,7 +4673,7 @@ function setupPinnedBuilderLayout() {
     document.querySelectorAll('#blockInspectorPanel').forEach(el => {
         if (el !== inspectorPanel) el.remove();
     });
-    if (inspector.panel.parentElement !== dock) dock.appendChild(inspector.panel);
+    if (inspector.panel.parentElement !== stack) stack.appendChild(inspector.panel);
 
     const actions = buildCollapsiblePanel('mgActionsPinned', 'Acciones de campaña', 'mgActionsBody', 'mg_actions_collapsed', false);
     const rawDrawer = document.getElementById('rawHtmlDrawer');
@@ -4574,6 +4736,33 @@ function setupPinnedBuilderLayout() {
             if (btn.parentElement !== htmlActionsRow) htmlActionsRow.appendChild(btn);
         });
 
+        let copyHtmlBtn = document.getElementById('mgCopyHtmlActionBtn');
+        if (!copyHtmlBtn) {
+            copyHtmlBtn = document.createElement('button');
+            copyHtmlBtn.type = 'button';
+            copyHtmlBtn.id = 'mgCopyHtmlActionBtn';
+            copyHtmlBtn.className = 'btn-teal btn-sm';
+            copyHtmlBtn.innerHTML = '<i class="fa-solid fa-copy"></i><span>Copiar HTML</span>';
+            copyHtmlBtn.addEventListener('click', copyCanvasHtmlButtonClick);
+        }
+        if (copyHtmlBtn.parentElement !== htmlActionsRow) htmlActionsRow.appendChild(copyHtmlBtn);
+
+        let pasteHtmlBtn = document.getElementById('mgPasteHtmlActionBtn');
+        if (!pasteHtmlBtn) {
+            pasteHtmlBtn = document.createElement('button');
+            pasteHtmlBtn.type = 'button';
+            pasteHtmlBtn.id = 'mgPasteHtmlActionBtn';
+            pasteHtmlBtn.className = 'btn-teal btn-sm';
+            pasteHtmlBtn.innerHTML = '<i class="fa-solid fa-paste"></i><span>Pegar HTML</span>';
+            pasteHtmlBtn.addEventListener('click', pasteCanvasHtmlButtonClick);
+        }
+        if (pasteHtmlBtn.parentElement !== htmlActionsRow) htmlActionsRow.appendChild(pasteHtmlBtn);
+
+        const oldClipboardRow = actions.body.querySelector('.mg-clipboard-actions-row');
+        if (oldClipboardRow) oldClipboardRow.remove();
+
+        ensurePasteHtmlDraftBox(actions.body, htmlActionsRow);
+
         if (htmlOutput && htmlOutput !== actions.body && !actions.body.contains(htmlOutput)) {
             htmlOutput.classList.remove('grid-panel', 'panel-pad');
             htmlOutput.style.marginTop = '0.65rem';
@@ -4611,16 +4800,108 @@ function setupPinnedBuilderLayout() {
             }
         }
     }
-    actions.panel.style.position = '';
-    actions.panel.style.bottom = '';
-    actions.panel.style.zIndex = '';
-    if (actions.panel.parentElement !== dock) dock.appendChild(actions.panel);
+    if (actions.panel.parentElement !== stack) stack.appendChild(actions.panel);
 
-    Array.from(palettePanel.children).forEach(child => {
-        if (child === dock) return;
-        const hasVisibleContent = child.querySelector('input, select, textarea, button, .palette-item') || (child.textContent || '').trim().length > 0;
-        if (!hasVisibleContent) child.remove();
-    });
+    const hideBackgroundHintNodes = root => {
+        if (!root) return;
+        root.querySelectorAll('p, small, span, label, div').forEach(el => {
+            if (el.closest('#mgPinnedEditorDock') || el === dock || el.contains(dock)) return;
+            const t = (el.textContent || '').toLowerCase();
+            if (t.includes('compatible con gmail') || t.includes('html final') || t.includes('gmail')) {
+                el.style.display = 'none';
+            }
+        });
+    };
+    hideBackgroundHintNodes(palettePanel);
+    hideBackgroundHintNodes(mainPanel);
+
+    palettePanel.style.visibility = 'hidden';
+    palettePanel.style.pointerEvents = 'none';
+    palettePanel.style.minHeight = '0';
+    palettePanel.style.height = '0';
+    palettePanel.style.padding = '0';
+    palettePanel.style.margin = '0';
+    palettePanel.style.overflow = 'hidden';
+
+    syncDockGeometry();
+
+    let lastInspectedId = '';
+    const expandAndScrollInspector = force => {
+        const selected = getBuilderSelectedBlock();
+        const selectedId = selected ? String(selected.id || selected.dataset?.blockId || 'selected') : '';
+        if (!selected) return;
+        if (!force && selectedId && selectedId === lastInspectedId && !inspector.panel.classList.contains('is-collapsed')) return;
+        lastInspectedId = selectedId;
+
+        inspector.panel.style.display = 'block';
+        inspector.panel.classList.remove('is-collapsed', 'hidden-view');
+        inspectorPanel.hidden = false;
+        inspectorPanel.classList.remove('hidden-view');
+        inspectorPanel.style.display = 'block';
+        if (inspector.body) {
+            inspector.body.hidden = false;
+            inspector.body.style.display = 'block';
+        }
+        const inspBtn = inspector.panel.querySelector('button[aria-expanded]');
+        if (inspBtn) {
+            inspBtn.setAttribute('aria-expanded', 'true');
+            const icon = inspBtn.querySelector('i');
+            if (icon) icon.className = 'fa-solid fa-chevron-up';
+        }
+        localStorage.setItem('mg_inspector_collapsed', '0');
+
+        const scrollToInspector = () => {
+            const top = Math.max(0, inspector.panel.offsetTop - 8);
+            dock.scrollTo({ top, behavior: 'smooth' });
+        };
+        requestAnimationFrame(() => {
+            scrollToInspector();
+            setTimeout(scrollToInspector, 120);
+        });
+    };
+
+    if (!dock.dataset.mgInspectorHooked) {
+        dock.dataset.mgInspectorHooked = '1';
+        const scheduleExpand = () => {
+            setTimeout(() => expandAndScrollInspector(true), 80);
+            setTimeout(() => expandAndScrollInspector(true), 220);
+        };
+        paletteList.addEventListener('click', scheduleExpand);
+        document.addEventListener('pointerup', e => {
+            if (e.target.closest('.builder-block, [data-block-id], .canvas-block, .palette-list')) {
+                scheduleExpand();
+            }
+        });
+        const canvasRoot = document.getElementById('campaignCanvas') || document.querySelector('.canvas-area, main');
+        if (canvasRoot && typeof MutationObserver !== 'undefined') {
+            const mo = new MutationObserver(() => {
+                if (getBuilderSelectedBlock()) {
+                    inspector.panel.style.display = 'block';
+                    inspector.panel.classList.remove('is-collapsed', 'hidden-view');
+                    if (inspector.body) {
+                        inspector.body.hidden = false;
+                        inspector.body.style.display = 'block';
+                    }
+                    const inspBtn = inspector.panel.querySelector('button[aria-expanded]');
+                    if (inspBtn) {
+                        inspBtn.setAttribute('aria-expanded', 'true');
+                        const icon = inspBtn.querySelector('i');
+                        if (icon) icon.className = 'fa-solid fa-chevron-up';
+                    }
+                }
+            });
+            mo.observe(canvasRoot, { childList: true, subtree: true, attributes: true });
+        }
+    }
+
+    if (!dock.dataset.mgRailBound) {
+        dock.dataset.mgRailBound = '1';
+        window.addEventListener('resize', syncDockGeometry, { passive: true });
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(syncDockGeometry);
+            ro.observe(palettePanel);
+        }
+    }
 }
 
 function initCampaignCanvasEvents() {
@@ -4654,6 +4935,7 @@ function initCampaignCanvasEvents() {
         if (result !== 'ok') return;
 
         resetRecordClick('campaigns');
+        APP_STATE.activeCampaignId = '';
         APP_STATE.builder.blocks = [];
         APP_STATE.builder.selectedBlockId = null;
         CANVAS_UNDO_STACK = [];

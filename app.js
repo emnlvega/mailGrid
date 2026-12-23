@@ -607,7 +607,7 @@ async function syncRecord(modelName, operation, payload = {}) {
             renderWeeklyTimeline();
         }
         renderStatsSection();
-        return;
+        return response;
     }
 
     if (modelName === 'campaigns' && (operation === 'remove' || operation === 'delete')) {
@@ -638,6 +638,7 @@ async function syncRecord(modelName, operation, payload = {}) {
     refreshSelectorOptions();
     renderStatsSection();
     notifyStatus(`${modelName} actualizado`);
+    return response;
 }
 
 async function loadAllRecords() {
@@ -1810,6 +1811,18 @@ async function saveRecordClick(modelName) {
     }
 
     if (modelName === 'campaigns') {
+        const idInput = document.getElementById('campaignIdInput');
+        const cleanTitle = String(values.title || '').trim().toLowerCase();
+        const existingByTitle = !values._id && !idInput?.value && !APP_STATE.activeCampaignId && cleanTitle
+            ? (APP_STATE.records.campaigns || []).find(c => String(c.title || '').trim().toLowerCase() === cleanTitle)
+            : null;
+        const activeId = String(
+            values._id || values.id || idInput?.value || APP_STATE.activeCampaignId || existingByTitle?._id || ''
+        ).trim();
+        if (activeId) {
+            values._id = activeId;
+            values.id = activeId;
+        }
         values.htmlContent = buildCampaignHtmlForSave('{{contactId}}');
         const missingVars = checkMissingSampleVariablesWarning();
         if (!String(values.title || '').trim() || !String(values.htmlContent || '').trim()) {
@@ -1817,7 +1830,21 @@ async function saveRecordClick(modelName) {
         } else if (missingVars.length) {
             notifyStatus(`Aviso: variables sin valor de ejemplo (${missingVars.join(', ')})`);
         }
+        const saved = await syncRecord(modelName, 'save', values);
+        const matchedAfter = (APP_STATE.records.campaigns || []).find(c =>
+            (activeId && String(c._id) === activeId) ||
+            (cleanTitle && String(c.title || '').trim().toLowerCase() === cleanTitle)
+        );
+        const savedId = String(
+            saved?._id || saved?.id || saved?.item?._id || saved?.item?.id || saved?.record?._id || saved?.record?.id || matchedAfter?._id || activeId || ''
+        ).trim();
+        if (savedId) {
+            if (idInput) idInput.value = savedId;
+            APP_STATE.activeCampaignId = savedId;
+        }
+        return;
     }
+
     await syncRecord(modelName, 'save', values);
     clearEntityForm(modelName);
 }
