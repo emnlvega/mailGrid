@@ -75,6 +75,12 @@
         </header>
 
         <main class="main-stage">
+            <div class="stage-video-backdrop" aria-hidden="true">
+                <video class="gate-media-video" autoplay loop muted playsinline preload="metadata">
+                    <source src="banner.mp4" type="video/mp4">
+                </video>
+                <div class="stage-video-overlay"></div>
+            </div>
             <section id="section-schedules" class="view-panel active-panel">
                 <div class="schedule-compact-layout">
                     <div class="grid-panel compact-panel">
@@ -314,11 +320,6 @@
 
             <section id="section-categories" class="view-panel">
                 <div class="panel-head">
-                    <div>
-                        <span class="kicker">SEGMENTACIÓN</span>
-                        <h2 class="display-title section-heading">Categorías de Suscriptores</h2>
-                        <p class="muted-copy">Selecciona varias categorías a la vez para administrarlas en lote.</p>
-                    </div>
                 </div>
 
                 <div class="split-layout">
@@ -387,11 +388,7 @@
 
             <section id="section-contacts" class="view-panel">
                 <div class="panel-head">
-                    <div>
-                        <span class="kicker">BASE DE SUSCRIPTORES</span>
-                        <h2 class="display-title section-heading">Directorio, Selección en Lote y CSV</h2>
-                        <p class="muted-copy">Gestiona contactos individuales o importa listas desde archivos CSV.</p>
-                    </div>
+
                 </div>
 
                 <div id="contactsTopSplitLayout" class="contacts-top-grid">
@@ -554,11 +551,6 @@
 
             <section id="section-stats" class="view-panel">
                 <div class="panel-head">
-                    <div>
-                        <span class="kicker">MÉTRICAS Y ENTREGAS</span>
-                        <h2 class="display-title section-heading">Estadísticas de Campañas y Categorías</h2>
-                        <p class="muted-copy">Desglose de envíos por categoría, campañas enviadas, empresas y contactos activos.</p>
-                    </div>
                 </div>
 
                 <div id="statsKpiGrid" class="stats-kpi-grid"></div>
@@ -610,11 +602,6 @@
 
             <section id="section-wixlogs" class="view-panel">
                 <div class="panel-head">
-                    <div>
-                        <span class="kicker">DIAGNÓSTICO BACKEND</span>
-                        <h2 class="display-title section-heading">Wix Logs</h2>
-                        <p class="muted-copy">Registro de ejecuciones, errores y eventos de Wix HTTP Functions y Cron Runner.</p>
-                    </div>
                     <div class="action-row">
                         <select id="wixLogLevelFilter" class="grid-input compact-select">
                             <option value="all">Todos los niveles</option>

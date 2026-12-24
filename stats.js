@@ -2195,35 +2195,35 @@ function renderStatsSection() {
             </div>
 
             <div id="mgStatsGlobalKpisHost" class="stats-kpi-grid">
-                <div class="stat-kpi-card" style="border-color:rgba(56,189,248,0.55);background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(14,165,233,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(56,189,248,0.55);background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(14,165,233,0.06)),#111820;">
                     <div class="stat-kpi-label">ENVIADOS GLOBALES</div>
                     <div class="stat-kpi-value" style="color:#7dd3fc;">${data.totalSent}</div>
                 </div>
-                <div class="stat-kpi-card" style="border-color:rgba(52,211,153,0.55);background:linear-gradient(135deg,rgba(52,211,153,0.22),rgba(16,185,129,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(52,211,153,0.55);background:linear-gradient(135deg,rgba(52,211,153,0.22),rgba(16,185,129,0.06)),#111820;">
                     <div class="stat-kpi-label">ENTREGADOS (${formatPct(data.globalBuckets.delivered, Math.max(data.totalSent, data.globalBuckets.delivered, 1))})</div>
                     <div class="stat-kpi-value" style="color:#6ee7b7;">${data.globalBuckets.delivered}</div>
                 </div>
-                <div class="stat-kpi-card" style="border-color:rgba(16,185,129,0.55);background:linear-gradient(135deg,rgba(16,185,129,0.22),rgba(5,150,105,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(16,185,129,0.55);background:linear-gradient(135deg,rgba(16,185,129,0.22),rgba(5,150,105,0.06)),#111820;">
                     <div class="stat-kpi-label">APERTURAS (${data.globalOpenRate})</div>
                     <div class="stat-kpi-value" style="color:#34d399;">${data.globalOpens}</div>
                 </div>
-                <div class="stat-kpi-card" style="border-color:rgba(192,132,252,0.55);background:linear-gradient(135deg,rgba(192,132,252,0.22),rgba(168,85,247,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(192,132,252,0.55);background:linear-gradient(135deg,rgba(192,132,252,0.22),rgba(168,85,247,0.06)),#111820;">
                     <div class="stat-kpi-label">CLICKS (${data.globalClickRate})</div>
                     <div class="stat-kpi-value" style="color:#d8b4fe;">${data.globalBuckets.click}</div>
                 </div>
-                <div class="stat-kpi-card" style="border-color:rgba(251,146,60,0.55);background:linear-gradient(135deg,rgba(251,146,60,0.22),rgba(234,88,12,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(251,146,60,0.55);background:linear-gradient(135deg,rgba(251,146,60,0.22),rgba(234,88,12,0.06)),#111820;">
                     <div class="stat-kpi-label">NO DESEADO / SPAM</div>
                     <div class="stat-kpi-value" style="color:#fdba74;">${data.globalBuckets.spam}</div>
                 </div>
-                <div class="stat-kpi-card" style="border-color:rgba(248,113,113,0.55);background:linear-gradient(135deg,rgba(248,113,113,0.22),rgba(239,68,68,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(248,113,113,0.55);background:linear-gradient(135deg,rgba(248,113,113,0.22),rgba(239,68,68,0.06)),#111820;">
                     <div class="stat-kpi-label">REBOTES / BAJAS</div>
                     <div class="stat-kpi-value" style="color:#fca5a5;">${data.globalIssues}</div>
                 </div>
-                <div class="stat-kpi-card" style="border-color:rgba(250,204,21,0.55);background:linear-gradient(135deg,rgba(250,204,21,0.22),rgba(234,179,8,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(250,204,21,0.55);background:linear-gradient(135deg,rgba(250,204,21,0.22),rgba(234,179,8,0.06)),#111820;">
                     <div class="stat-kpi-label">SCHEDULES CON ENVÍOS</div>
                     <div class="stat-kpi-value" style="color:#fde047;">${entries.filter(e => e.recipientReport.sentCount > 0).length}</div>
                 </div>
-                <div class="stat-kpi-card" style="border-color:rgba(45,212,191,0.55);background:linear-gradient(135deg,rgba(45,212,191,0.22),rgba(13,148,136,0.06));">
+                <div class="stat-kpi-card" style="border-color:rgba(45,212,191,0.55);background:linear-gradient(135deg,rgba(45,212,191,0.22),rgba(13,148,136,0.06)),#111820;">
                     <div class="stat-kpi-label">CONTACTOS ACTIVOS</div>
                     <div class="stat-kpi-value" style="color:#5eead4;">${activeContactsCount}</div>
                 </div>
