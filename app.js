@@ -339,7 +339,7 @@ async function tryRefreshSessionToken() {
     return APP_STATE.refreshTokenPromise;
 }
 
-async function callBackend(route, payload, requiresToken = true, allowRetry = true) {
+async function callBackend(route, payload, requiresToken = true, allowRetry = true, retryAttempt = 0) {
     if (requiresToken && !APP_STATE.sessionToken) {
         const storedToken = String(localStorage.getItem(APP_CONFIG.sessionStorageKey) || '').trim();
         if (storedToken) {
@@ -361,8 +361,17 @@ async function callBackend(route, payload, requiresToken = true, allowRetry = tr
     if ((res.status === 401 || res.status === 403) && requiresToken && allowRetry) {
         const refreshed = await tryRefreshSessionToken();
         if (refreshed) {
-            return callBackend(route, payload, requiresToken, false);
+            return callBackend(route, payload, requiresToken, false, retryAttempt);
         }
+    }
+
+    if (res.status === 429 && retryAttempt < 6) {
+        const retryAfterSec = Number(res.headers.get('Retry-After') || 0);
+        const waitMs = retryAfterSec > 0
+            ? Math.min(20000, retryAfterSec * 1000)
+            : Math.min(18000, 1200 * Math.pow(2, retryAttempt)) + Math.floor(Math.random() * 450);
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+        return callBackend(route, payload, requiresToken, allowRetry, retryAttempt + 1);
     }
 
     if (!res.ok) {
