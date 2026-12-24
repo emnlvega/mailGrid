@@ -4440,7 +4440,7 @@ select.grid-input optgroup {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: saturate(0.85) contrast(1.05) brightness(0.75);
+  filter: saturate(1) contrast(1) brightness(1);
 }
 
 form#authGateForm.gate-auth-pane {
@@ -4523,7 +4523,7 @@ form#authGateForm.gate-auth-pane {
   transform: translate(-50%, -50%) scale(1.25);
   transform-origin: center center;
   object-fit: cover;
-  filter: saturate(0.85) contrast(1.05) brightness(0.75);
+  filter: saturate(1) contrast(1) brightness(1);
 }
 
 .gate-media-pane::after {
@@ -4728,7 +4728,7 @@ form#authGateForm.gate-auth-pane {
   min-height: 100%;
   transform: translate(-50%, -50%) scale(1.25);
   object-fit: cover;
-  filter: saturate(0.85) contrast(1.05) brightness(0.75);
+  filter: saturate(1) contrast(1) brightness(1);
 }
 
 .stage-video-backdrop::after {
