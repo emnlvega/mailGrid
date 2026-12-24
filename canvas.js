@@ -441,6 +441,341 @@ function openVariablesPreviewModalButtonClick() {
     });
 }
 
+function ensureGalleryState() {
+    if (!APP_STATE.gallery) {
+        APP_STATE.gallery = {
+            items: [],
+            loaded: false,
+            searchQuery: ''
+        };
+    }
+    return APP_STATE.gallery;
+}
+
+function resolveGalleryTarget(target) {
+    if (!target) return null;
+    if (typeof target.setSrc === 'function') {
+        return {
+            getSrc: () => (typeof target.getSrc === 'function' ? target.getSrc() : ''),
+            setSrc: val => target.setSrc(val),
+            getName: () => (typeof target.getName === 'function' ? target.getName() : '')
+        };
+    }
+    if (target.type === 'product-card') {
+        return {
+            getSrc: () => target.image || '',
+            setSrc: val => { target.image = val; },
+            getName: () => target.title || ''
+        };
+    }
+    if (target.type === 'button') {
+        return {
+            getSrc: () => target.imageSrc || target.src || '',
+            setSrc: val => {
+                target.imageSrc = val;
+                target.src = val;
+            },
+            getName: () => target.imageAlt || target.label || ''
+        };
+    }
+    return {
+        getSrc: () => target.src || '',
+        setSrc: val => { target.src = val; },
+        getName: () => target.alt || ''
+    };
+}
+
+async function fetchGalleryImages(forceRefresh = false) {
+    const state = ensureGalleryState();
+    if (state.loaded && !forceRefresh) return state.items;
+    try {
+        const res = await callBackend('api', {
+            entity: 'images',
+            action: 'list',
+            payload: {}
+        });
+        const items = Array.isArray(res?.items) ? res.items : [];
+        state.items = items.map(it => ({
+            ...it,
+            name: String(it.name || it.fileName || 'Imagen').trim(),
+            url: String(it.url || it.fileUrl || '').trim()
+        })).filter(it => it.url);
+        state.loaded = true;
+        return state.items;
+    } catch (err) {
+        return state.items;
+    }
+}
+
+async function upsertGalleryImageRecord(record) {
+    const res = await callBackend('api', {
+        entity: 'images',
+        action: 'save',
+        payload: record
+    });
+    const saved = res?.item || record;
+    const state = ensureGalleryState();
+    const idx = state.items.findIndex(x => x._id && saved._id && String(x._id) === String(saved._id));
+    if (idx >= 0) state.items[idx] = { ...state.items[idx], ...saved };
+    else state.items.unshift(saved);
+    state.loaded = true;
+    return saved;
+}
+
+async function deleteGalleryImageRecord(item) {
+    if (!item || !item._id) return;
+    await callBackend('api', {
+        entity: 'images',
+        action: 'remove',
+        payload: { _id: item._id }
+    });
+    const state = ensureGalleryState();
+    state.items = state.items.filter(x => String(x._id) !== String(item._id));
+}
+
+function applyGalleryImageToTarget(item, target) {
+    const resolved = resolveGalleryTarget(target);
+    if (!resolved || !item || !item.url) return;
+    pushUndoSnapshot();
+    resolved.setSrc(item.url);
+    renderBuilderCanvas();
+    const htmlInput = document.getElementById('campaignHtmlInput');
+    if (htmlInput) htmlInput.value = buildHtmlFromBlocks();
+    renderInspector();
+    pushUndoSnapshot();
+    notifyStatus(`Imagen "${item.name || item._id}" aplicada`);
+}
+
+function createGalleryPickerButton(labelText, target) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-gold btn-sm btn-full';
+    btn.innerHTML = `<i class="fa-solid fa-images"></i><span>${labelText || 'Galería'}</span>`;
+    btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openImageGalleryModal(target);
+    });
+    return btn;
+}
+
+function openImageGalleryModal(target = null) {
+    const state = ensureGalleryState();
+    showDialog('GALERÍA DE IMÁGENES (CMS)', async (body, close) => {
+        const overlay = document.getElementById('mgModalOverlay');
+        if (overlay) overlay.style.zIndex = '9999';
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'action-row';
+        toolbar.style.cssText = 'display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.85rem;';
+
+        const searchInput = document.createElement('input');
+        searchInput.type = 'search';
+        searchInput.className = 'grid-input';
+        searchInput.style.cssText = 'flex:1;min-width:180px;';
+        searchInput.placeholder = 'Buscar por nombre o ID...';
+        searchInput.value = state.searchQuery || '';
+
+        const uploadBtn = document.createElement('button');
+        uploadBtn.type = 'button';
+        uploadBtn.className = 'btn-gold btn-sm';
+        uploadBtn.innerHTML = '<i class="fa-solid fa-upload"></i><span>Subir a Wix</span>';
+
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'btn-teal btn-sm';
+        refreshBtn.innerHTML = '<i class="fa-solid fa-rotate"></i><span>Actualizar</span>';
+
+        toolbar.appendChild(searchInput);
+        toolbar.appendChild(uploadBtn);
+        toolbar.appendChild(refreshBtn);
+        body.appendChild(toolbar);
+
+        const gridWrap = document.createElement('div');
+        gridWrap.className = 'grid-cards';
+        body.appendChild(gridWrap);
+
+        const renderGrid = () => {
+            const q = String(state.searchQuery || '').trim().toLowerCase();
+            const filtered = (state.items || []).filter(it => {
+                if (!q) return true;
+                return (
+                    String(it.name || '').toLowerCase().includes(q) ||
+                    String(it._id || '').toLowerCase().includes(q) ||
+                    String(it.fileName || '').toLowerCase().includes(q)
+                );
+            });
+
+            gridWrap.innerHTML = '';
+            if (!filtered.length) {
+                const empty = document.createElement('p');
+                empty.className = 'muted-copy';
+                empty.textContent = 'No hay imágenes que coincidan con la búsqueda.';
+                gridWrap.appendChild(empty);
+                return;
+            }
+
+            filtered.forEach(item => {
+                const safeSrc = sanitizeImageSrc(item.url) || item.url;
+                const card = document.createElement('div');
+                card.className = 'rich-tile';
+                card.draggable = true;
+                card.style.setProperty('--accent-color', '#34d399');
+
+                card.addEventListener('dragstart', ev => {
+                    APP_STATE.builder.draggedGalleryImage = {
+                        _id: item._id,
+                        name: item.name,
+                        url: item.url
+                    };
+                    APP_STATE.builder.draggedBlockType = null;
+                    APP_STATE.builder.reorderingId = null;
+                    if (ev.dataTransfer) {
+                        ev.dataTransfer.setData('text/plain', item.url);
+                        ev.dataTransfer.setData('application/x-mailgrid-image-id', String(item._id || ''));
+                    }
+                });
+
+                const thumb = document.createElement('img');
+                thumb.src = safeSrc;
+                thumb.alt = item.name || 'Imagen';
+                thumb.draggable = false;
+                thumb.style.cssText = 'width:100%;height:120px;object-fit:cover;border-radius:6px;margin-bottom:0.5rem;display:block;background:#090d12;';
+
+                const title = document.createElement('div');
+                title.className = 'rich-tile-title';
+                title.textContent = item.name || 'Sin nombre';
+
+                const meta = document.createElement('div');
+                meta.className = 'rich-tile-meta';
+                meta.textContent = `ID: ${item._id || 'local'}`;
+
+                const footer = document.createElement('div');
+                footer.className = 'rich-tile-footer';
+
+                const selectBtn = document.createElement('button');
+                selectBtn.type = 'button';
+                selectBtn.className = 'btn-gold btn-sm';
+                selectBtn.textContent = target ? 'Usar' : 'Copiar URL';
+                selectBtn.addEventListener('click', () => {
+                    if (target) {
+                        applyGalleryImageToTarget(item, target);
+                        close();
+                    } else {
+                        navigator.clipboard?.writeText(item.url);
+                        notifyStatus('URL copiada');
+                    }
+                });
+
+                const actions = document.createElement('div');
+                actions.className = 'rich-tile-actions';
+
+                const editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.className = 'btn-danger-sm';
+                editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+                editBtn.addEventListener('click', async () => {
+                    const res = await showAppDialog({
+                        variant: 'info',
+                        title: 'Renombrar imagen',
+                        message: 'Escribe el nuevo nombre para la imagen:',
+                        zIndex: 2147483647,
+                        input: {
+                            label: 'Nombre',
+                            value: item.name || '',
+                            placeholder: 'Nombre de la imagen'
+                        },
+                        confirmLabel: 'Guardar',
+                        cancelLabel: 'Cancelar'
+                    });
+                    const nextName = String(res?.value || '').trim();
+                    if (res?.action !== 'ok' || !nextName) return;
+                    await upsertGalleryImageRecord({
+                        ...item,
+                        name: nextName
+                    });
+                    await fetchGalleryImages(true);
+                    renderGrid();
+                    notifyStatus('Imagen actualizada');
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn-danger-sm';
+                delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+                delBtn.addEventListener('click', async () => {
+                    const confirmDel = typeof showAppDialog === 'function'
+                        ? await showAppDialog({
+                            variant: 'delete',
+                            title: 'Eliminar imagen',
+                            message: `¿Eliminar "${item.name || item._id}" de la galería CMS?`,
+                            zIndex: 2147483647,
+                            confirmLabel: 'Sí, borrar',
+                            cancelLabel: 'Cancelar'
+                        })
+                        : 'ok';
+                    if (confirmDel !== 'ok') return;
+                    await deleteGalleryImageRecord(item);
+                    await fetchGalleryImages(true);
+                    renderGrid();
+                    notifyStatus('Imagen eliminada');
+                });
+
+                actions.appendChild(editBtn);
+                actions.appendChild(delBtn);
+                footer.appendChild(selectBtn);
+                footer.appendChild(actions);
+
+                card.appendChild(thumb);
+                card.appendChild(title);
+                card.appendChild(meta);
+                card.appendChild(footer);
+                gridWrap.appendChild(card);
+            });
+        };
+
+        searchInput.addEventListener('input', () => {
+            state.searchQuery = searchInput.value;
+            renderGrid();
+        });
+
+        refreshBtn.addEventListener('click', async () => {
+            gridWrap.innerHTML = '<span class="mono-tag">Actualizando galería...</span>';
+            await fetchGalleryImages(true);
+            renderGrid();
+        });
+
+        uploadBtn.addEventListener('click', () => {
+            const picker = document.createElement('input');
+            picker.type = 'file';
+            picker.accept = 'image/*,.gif';
+            picker.addEventListener('change', async () => {
+                const file = picker.files && picker.files[0];
+                picker.remove();
+                if (!file) return;
+                const proxy = {
+                    set src(val) {
+                        if (target) applyGalleryImageToTarget({ ...file, name: file.name, url: val }, target);
+                    }
+                };
+                await uploadImageToWix(file, target || proxy);
+                await fetchGalleryImages(true);
+                renderGrid();
+                setTimeout(async () => {
+                    await fetchGalleryImages(true);
+                    renderGrid();
+                }, 800);
+            });
+            document.body.appendChild(picker);
+            picker.click();
+        });
+
+        gridWrap.innerHTML = '<span class="mono-tag">Cargando galería...</span>';
+        await fetchGalleryImages(false);
+        renderGrid();
+    });
+}
+
 function openDeletedCampaignsModalButtonClick() {
     showDialog('SAVED CAMPAIGNS · ELIMINADOS (CMS)', async (body, close) => {
         const renderDeletedList = async () => {
@@ -525,6 +860,7 @@ function openDeletedCampaignsModalButtonClick() {
 
 let CANVAS_UNDO_STACK = [];
 let CANVAS_REDO_STACK = [];
+let CANVAS_UNDO_INDEX = -1;
 
 function captureCanvasSnapshot() {
     return {
@@ -556,11 +892,11 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
         box.id = 'mgPasteHtmlDraftBox';
         box.style.cssText = 'display:none;margin-top:0.5rem;width:100%;';
 
-        const ta = document.createElement('textarea');
-        ta.id = 'mgPasteHtmlDraftTextarea';
+        const ta = document.getElementById('campaignHtmlInput') || document.createElement('textarea');
+        ta.id = 'campaignHtmlInput';
         ta.className = 'grid-input code-area';
-        ta.rows = 5;
-        ta.placeholder = 'Pega aqui el HTML...';
+        ta.rows = 6;
+        ta.placeholder = 'HTML de la campaña...';
         ta.addEventListener('input', () => {
             const raw = String(ta.value || '').trim();
             if (!PASTE_DRAFT_SNAPSHOT) PASTE_DRAFT_SNAPSHOT = captureCanvasSnapshot();
@@ -568,7 +904,9 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
                 applyCanvasSnapshot(PASTE_DRAFT_SNAPSHOT);
                 return;
             }
+            const savedDraft = PASTE_DRAFT_SNAPSHOT;
             loadBlocksFromHtml(raw);
+            PASTE_DRAFT_SNAPSHOT = savedDraft;
             renderBuilderCanvas();
             renderInspector();
         });
@@ -577,9 +915,9 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
         btnRow.className = 'action-row';
         btnRow.style.cssText = 'display:flex;align-items:center;gap:0.5rem;margin-top:0.4rem;';
 
-        const applyBtn = document.createElement('button');
+        const applyBtn = document.getElementById('applyRawHtmlButton') || document.createElement('button');
         applyBtn.type = 'button';
-        applyBtn.id = 'mgApplyPasteHtmlDraftBtn';
+        applyBtn.id = 'applyRawHtmlButton';
         applyBtn.className = 'btn-gold btn-sm';
         applyBtn.textContent = 'Aplicar';
         applyBtn.addEventListener('click', () => {
@@ -589,6 +927,7 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
                 return;
             }
             const baseSnap = PASTE_DRAFT_SNAPSHOT || captureCanvasSnapshot();
+            PASTE_DRAFT_SNAPSHOT = null;
             loadBlocksFromHtml(raw);
             const appliedSnap = captureCanvasSnapshot();
             CANVAS_UNDO_BASE = baseSnap;
@@ -598,9 +937,7 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
             if (CANVAS_UNDO_STACK.length > 50) CANVAS_UNDO_STACK.shift();
             CANVAS_REDO_STACK = [];
             syncUndoButtonState();
-            PASTE_DRAFT_SNAPSHOT = null;
             box.style.display = 'none';
-            ta.value = '';
             notifyStatus('HTML aplicado');
         });
 
@@ -610,12 +947,12 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
         cancelBtn.className = 'btn-teal btn-sm';
         cancelBtn.textContent = 'Cancelar';
         cancelBtn.addEventListener('click', () => {
-            if (PASTE_DRAFT_SNAPSHOT) {
-                applyCanvasSnapshot(PASTE_DRAFT_SNAPSHOT);
-                PASTE_DRAFT_SNAPSHOT = null;
+            const snapToRestore = PASTE_DRAFT_SNAPSHOT;
+            PASTE_DRAFT_SNAPSHOT = null;
+            if (snapToRestore) {
+                applyCanvasSnapshot(snapToRestore);
             }
             box.style.display = 'none';
-            ta.value = '';
         });
 
         btnRow.appendChild(applyBtn);
@@ -623,6 +960,9 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
         box.appendChild(ta);
         box.appendChild(btnRow);
     }
+
+    const rawDrawer = document.getElementById('rawHtmlDrawer');
+    if (rawDrawer) rawDrawer.classList.add('hidden-view');
 
     if (clipboardRow && clipboardRow.parentElement === actionsBody) {
         clipboardRow.insertAdjacentElement('afterend', box);
@@ -634,17 +974,18 @@ function ensurePasteHtmlDraftBox(actionsBody, clipboardRow) {
 
 async function pasteCanvasHtmlButtonClick() {
     const actionsBody = document.getElementById('mgActionsBody');
-    const clipboardRow = actionsBody?.querySelector('.mg-clipboard-actions-row');
+    const row = actionsBody?.querySelector('.mg-actions-row');
     if (!actionsBody) return;
 
-    const box = ensurePasteHtmlDraftBox(actionsBody, clipboardRow);
-    const ta = document.getElementById('mgPasteHtmlDraftTextarea');
+    const box = ensurePasteHtmlDraftBox(actionsBody, row);
+    const ta = document.getElementById('campaignHtmlInput');
     const isOpen = box.style.display !== 'none';
 
     if (isOpen) {
-        if (PASTE_DRAFT_SNAPSHOT) {
-            applyCanvasSnapshot(PASTE_DRAFT_SNAPSHOT);
-            PASTE_DRAFT_SNAPSHOT = null;
+        const snapToRestore = PASTE_DRAFT_SNAPSHOT;
+        PASTE_DRAFT_SNAPSHOT = null;
+        if (snapToRestore) {
+            applyCanvasSnapshot(snapToRestore);
         }
         box.style.display = 'none';
         return;
@@ -653,57 +994,84 @@ async function pasteCanvasHtmlButtonClick() {
     PASTE_DRAFT_SNAPSHOT = captureCanvasSnapshot();
     box.style.display = 'block';
     if (ta) {
-        ta.value = '';
-        ta.focus();
-        try {
-            const clipText = await navigator.clipboard.readText();
-            if (clipText && clipText.trim()) {
-                ta.value = clipText;
-                ta.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-        } catch (e) {}
+        ta.value = buildHtmlFromBlocks();
+        ta.scrollTop = 0;
+        ta.setSelectionRange(0, 0);
+        ta.focus({ preventScroll: true });
     }
 }
 
+let CANVAS_TYPING_UNDO_TIMER = null;
+let CANVAS_TYPING_BASE_SNAPSHOT = null;
+
 function pushUndoSnapshot() {
-    const snap = captureCanvasSnapshot();
-    const top = CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 1];
-
-    if (CANVAS_UNDO_TOGGLED) {
-        if (snapshotsEqual(CANVAS_UNDO_BASE, snap) || snapshotsEqual(CANVAS_UNDO_CURRENT, snap)) {
-            syncUndoButtonState();
-            return;
-        }
-        CANVAS_UNDO_TOGGLED = false;
-    }
-
-    if (!top) {
-        CANVAS_UNDO_STACK.push(snap);
-        CANVAS_UNDO_BASE = snap;
-        CANVAS_UNDO_CURRENT = snap;
-        syncUndoButtonState();
+    const draftBox = document.getElementById('mgPasteHtmlDraftBox');
+    if (PASTE_DRAFT_SNAPSHOT && draftBox && draftBox.style.display !== 'none') {
+        const snapToRestore = PASTE_DRAFT_SNAPSHOT;
+        PASTE_DRAFT_SNAPSHOT = null;
+        draftBox.style.display = 'none';
+        applyCanvasSnapshot(snapToRestore);
         return;
     }
 
-    if (!snapshotsEqual(top, snap)) {
-        CANVAS_UNDO_BASE = top;
-        CANVAS_UNDO_CURRENT = snap;
-        CANVAS_UNDO_STACK.push(snap);
-        if (CANVAS_UNDO_STACK.length > 50) {
-            CANVAS_UNDO_STACK.shift();
+    const activeEl = document.activeElement;
+    const isTextInput = Boolean(
+        activeEl && (
+            activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'TEXTAREA' ||
+            activeEl.isContentEditable
+        )
+    );
+
+    const commitSnapshot = baseSnap => {
+        const snap = captureCanvasSnapshot();
+        const prev = baseSnap || CANVAS_UNDO_BASE || CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 1] || snap;
+        if (snapshotsEqual(prev, snap)) {
+            CANVAS_UNDO_BASE = prev;
+            CANVAS_UNDO_CURRENT = snap;
+            CANVAS_UNDO_TOGGLED = false;
+            syncUndoButtonState();
+            return;
         }
+        CANVAS_UNDO_BASE = prev;
+        CANVAS_UNDO_CURRENT = snap;
+        CANVAS_UNDO_TOGGLED = false;
+        CANVAS_UNDO_STACK = [prev, snap];
         CANVAS_REDO_STACK = [];
+        syncUndoButtonState();
+    };
+
+    if (isTextInput) {
+        if (!CANVAS_TYPING_BASE_SNAPSHOT) {
+            CANVAS_TYPING_BASE_SNAPSHOT = CANVAS_UNDO_CURRENT || CANVAS_UNDO_BASE || captureCanvasSnapshot();
+        }
+        clearTimeout(CANVAS_TYPING_UNDO_TIMER);
+        CANVAS_TYPING_UNDO_TIMER = setTimeout(() => {
+            const base = CANVAS_TYPING_BASE_SNAPSHOT;
+            CANVAS_TYPING_BASE_SNAPSHOT = null;
+            CANVAS_TYPING_UNDO_TIMER = null;
+            commitSnapshot(base);
+        }, 650);
+        return;
     }
 
-    syncUndoButtonState();
+    if (CANVAS_TYPING_UNDO_TIMER) {
+        clearTimeout(CANVAS_TYPING_UNDO_TIMER);
+        CANVAS_TYPING_UNDO_TIMER = null;
+        const base = CANVAS_TYPING_BASE_SNAPSHOT;
+        CANVAS_TYPING_BASE_SNAPSHOT = null;
+        commitSnapshot(base);
+        return;
+    }
+
+    commitSnapshot(null);
 }
 
 function syncUndoButtonState() {
-    const hasPair = Boolean(CANVAS_UNDO_BASE && CANVAS_UNDO_CURRENT && !snapshotsEqual(CANVAS_UNDO_BASE, CANVAS_UNDO_CURRENT));
-    const isDisabled = CANVAS_UNDO_STACK.length < 2 && !hasPair;
+    const canToggle = Boolean(CANVAS_UNDO_BASE && CANVAS_UNDO_CURRENT && !snapshotsEqual(CANVAS_UNDO_BASE, CANVAS_UNDO_CURRENT));
     ['undoCanvasButton', 'paletteUndoCanvasButton'].forEach(id => {
         const btn = document.getElementById(id);
-        if (btn) btn.disabled = isDisabled;
+        if (btn) btn.disabled = !canToggle;
     });
 }
 
@@ -768,8 +1136,6 @@ function applyCanvasSnapshot(snap) {
         refreshAllColorPresets();
     }
 
-    const prevUndoStack = CANVAS_UNDO_STACK;
-    const prevRedoStack = CANVAS_REDO_STACK;
     const prevBase = CANVAS_UNDO_BASE;
     const prevCurrent = CANVAS_UNDO_CURRENT;
     const prevToggled = CANVAS_UNDO_TOGGLED;
@@ -786,8 +1152,6 @@ function applyCanvasSnapshot(snap) {
         renderInspector();
     }
 
-    CANVAS_UNDO_STACK = prevUndoStack;
-    CANVAS_REDO_STACK = prevRedoStack;
     CANVAS_UNDO_BASE = prevBase;
     CANVAS_UNDO_CURRENT = prevCurrent;
     CANVAS_UNDO_TOGGLED = prevToggled;
@@ -800,23 +1164,13 @@ let CANVAS_UNDO_CURRENT = null;
 let CANVAS_UNDO_TOGGLED = false;
 
 function undoCanvasAction() {
-    const snapNow = captureCanvasSnapshot();
-
     if (!CANVAS_UNDO_BASE || !CANVAS_UNDO_CURRENT || snapshotsEqual(CANVAS_UNDO_BASE, CANVAS_UNDO_CURRENT)) {
-        if (CANVAS_UNDO_STACK.length >= 2) {
-            CANVAS_UNDO_BASE = CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 2];
-            CANVAS_UNDO_CURRENT = CANVAS_UNDO_STACK[CANVAS_UNDO_STACK.length - 1];
-        } else {
-            notifyStatus('Nada que deshacer');
-            syncUndoButtonState();
-            return;
-        }
+        notifyStatus('Nada que deshacer');
+        syncUndoButtonState();
+        return;
     }
 
     if (!CANVAS_UNDO_TOGGLED) {
-        if (!snapshotsEqual(snapNow, CANVAS_UNDO_BASE)) {
-            CANVAS_UNDO_CURRENT = snapNow;
-        }
         CANVAS_UNDO_TOGGLED = true;
         applyCanvasSnapshot(CANVAS_UNDO_BASE);
         notifyStatus('Alternado a versión anterior');
@@ -828,16 +1182,7 @@ function undoCanvasAction() {
 }
 
 function redoCanvasAction() {
-    const currentSnap = captureCanvasSnapshot();
-    const nextSnap = CANVAS_REDO_STACK.pop();
-    if (!nextSnap) {
-        notifyStatus('Nada que rehacer');
-        syncUndoButtonState();
-        return;
-    }
-    CANVAS_UNDO_STACK.push(currentSnap);
-    applyCanvasSnapshot(nextSnap);
-    notifyStatus('Alternado a versión nueva');
+    undoCanvasAction();
 }
 
 function undoCanvasButtonClick() {
@@ -1093,17 +1438,101 @@ function injectToolbarAndPaletteExtensions() {
     syncUndoButtonState();
 }
 
+
+
+function getSectionHeightPx(block) {
+    const h = Number(block?.heightPx);
+    return Number.isFinite(h) && h > 0 ? Math.round(h) : 0;
+}
+
+function cloneSingleBlockExact(block) {
+    const copy = JSON.parse(JSON.stringify(block));
+    copy.id = `blk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    if (copy.type === 'section' && Array.isArray(copy.children)) {
+        copy.children = cloneBlocksWithFreshIds(copy.children);
+        normalizeSectionRatios(copy);
+    }
+    return copy;
+}
+
+function duplicateBlockById(blockId) {
+    const nodeInfo = findBlockNode(APP_STATE.builder.blocks, blockId);
+    if (!nodeInfo) return;
+    pushUndoSnapshot();
+    const replica = cloneSingleBlockExact(nodeInfo.block);
+    nodeInfo.list.splice(nodeInfo.index + 1, 0, replica);
+    APP_STATE.builder.selectedBlockId = replica.id;
+    renderBuilderCanvas();
+    renderInspector();
+    pushUndoSnapshot();
+    notifyStatus('Elemento duplicado');
+}
+
+function saveCurrentButtonAsPreset(block) {
+    if (!block || block.type !== 'button') return;
+    const rawName = prompt('Nombre del preset de botón:', block.label || 'Preset');
+    if (!rawName || !rawName.trim()) return;
+    const presets = loadButtonPresets();
+    const newPreset = {
+        id: `preset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: rawName.trim(),
+        bgColor: block.bgColor || '#059669',
+        gradientCss: block.gradientCss || 'none',
+        textColor: block.textColor || '#ffffff',
+        radius: block.radius !== undefined ? Number(block.radius) : 6,
+        borderWidth: block.borderWidth !== undefined ? Number(block.borderWidth) : 0,
+        borderColor: block.borderColor || block.bgColor || '#059669',
+        widthPx: Number(block.widthPx) || 0,
+        heightPx: Number(block.heightPx) || 0,
+        fontSize: Number(block.fontSize) || 15,
+        custom: true
+    };
+    presets.push(newPreset);
+    saveButtonPresets(presets);
+    notifyStatus(`Preset "${newPreset.name}" guardado`);
+}
+
+function removeButtonPresetById(presetId) {
+    const defaultIds = new Set(DEFAULT_BUTTON_PRESETS.map(p => p.id));
+    if (defaultIds.has(presetId)) return;
+    const filtered = loadButtonPresets().filter(p => p.id !== presetId);
+    saveButtonPresets(filtered);
+    notifyStatus('Preset eliminado');
+}
+
 function loadButtonPresets() {
+    let merged = DEFAULT_BUTTON_PRESETS.slice();
     try {
         const raw = localStorage.getItem(CANVAS_CONFIG.buttonPresetsStorageKey);
         if (raw) {
             const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed) && parsed.length >= DEFAULT_BUTTON_PRESETS.length) return parsed;
+            if (Array.isArray(parsed) && parsed.length) {
+                const defaultMap = new Map(DEFAULT_BUTTON_PRESETS.map(p => [p.id, p]));
+                merged = parsed.map(p => {
+                    const def = defaultMap.get(p.id);
+                    return def ? { ...def, ...p } : p;
+                });
+                DEFAULT_BUTTON_PRESETS.forEach(def => {
+                    if (!merged.some(p => p.id === def.id)) merged.unshift(def);
+                });
+            }
         }
     } catch (e) {
-        return DEFAULT_BUTTON_PRESETS.slice();
+        merged = DEFAULT_BUTTON_PRESETS.slice();
     }
-    return DEFAULT_BUTTON_PRESETS.slice();
+    if (!window.APP_STATE || typeof window.APP_STATE !== 'object') {
+        window.APP_STATE = {};
+    }
+    window.APP_STATE.buttonPresets = merged;
+    return merged;
+}
+
+function saveButtonPresets(presets) {
+    const list = Array.isArray(presets) ? presets : DEFAULT_BUTTON_PRESETS.slice();
+    localStorage.setItem(CANVAS_CONFIG.buttonPresetsStorageKey, JSON.stringify(list));
+    if (typeof APP_STATE !== 'undefined' && APP_STATE) {
+        APP_STATE.buttonPresets = list;
+    }
 }
 
 function setSelectedCompany(companyKey) {
@@ -1338,7 +1767,7 @@ function createDefaultBlock(type) {
         };
     }
     if (type === 'button') {
-        const firstPreset = APP_STATE.buttonPresets[0] || DEFAULT_BUTTON_PRESETS[0];
+        const firstPreset = loadButtonPresets()[0] || DEFAULT_BUTTON_PRESETS[0];
         return {
             id,
             type,
@@ -1358,9 +1787,9 @@ function createDefaultBlock(type) {
             radius: firstPreset.radius,
             borderWidth: firstPreset.borderWidth,
             borderColor: firstPreset.borderColor,
-            widthPx: 0,
-            heightPx: 0,
-            fontSize: 15,
+            widthPx: firstPreset.widthPx || 0,
+            heightPx: firstPreset.heightPx || 0,
+            fontSize: firstPreset.fontSize || 15,
             align: 'center'
         };
     }
@@ -1485,6 +1914,7 @@ function createDefaultBlock(type) {
             id,
             type: 'section',
             widthPercent: 100,
+            heightPx: 0,
             layout: 'column',
             gap: 12,
             children: [],
@@ -1497,7 +1927,7 @@ function createDefaultBlock(type) {
 function sanitizeImageSrc(src) {
     const clean = String(src || '').trim();
     if (!clean) return '';
-    if (clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('data:image/')) {
+    if (clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('data:image/svg+xml')) {
         return clean;
     }
     const wixMatch = clean.match(/^wix:image:\/\/v1\/([^/]+)\//);
@@ -1664,16 +2094,25 @@ function renderBlockHtml(block) {
         return `<p style="margin:0;color:${block.color};text-align:${block.align};font-size:${block.size}px;line-height:1.6;${buildTextStyle(block, '400')}">${block.text}</p>`;
     }
     if (block.type === 'image') {
-        const clip = `inset(${block.cropTop}% ${block.cropRight}% ${block.cropBottom}% ${block.cropLeft}%)`;
         const src = sanitizeImageSrc(block.src);
+        const align = block.align || 'center';
+        const widthPct = Math.max(10, Math.min(100, Number(block.widthPercent) || 80));
+        const top = Number(block.cropTop) || 0;
+        const right = Number(block.cropRight) || 0;
+        const bottom = Number(block.cropBottom) || 0;
+        const left = Number(block.cropLeft) || 0;
+        const clip = `inset(${top}% ${right}% ${bottom}% ${left}%)`;
+
         if (!src) {
-            return `<div style="text-align:${block.align};"><div class="image-empty-slot" style="width:${block.widthPercent}%;max-width:100%;display:inline-block;">Haz clic para subir imagen o GIF</div></div>`;
+            return `<div style="text-align:${align};"><div class="image-empty-slot" style="display:inline-block;width:${widthPct}%;padding:24px;border:1px dashed #6b7280;border-radius:6px;color:#6b7280;font-family:Arial,Helvetica,sans-serif;">Sin imagen cargada</div></div>`;
         }
-        const imgTag = `<img src="${src}" alt="${block.alt}" draggable="false" style="width:${block.widthPercent}%;max-width:100%;height:auto;clip-path:${clip};display:inline-block;">`;
-        const wrappedImg = block.linkUrl
-            ? `<a href="${block.linkUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;text-decoration:none;">${imgTag}</a>`
-            : imgTag;
-        return `<div style="text-align:${block.align};">${wrappedImg}</div>`;
+
+        const imgHtml = `<img src="${src}" alt="${escapeHtmlBasic(block.alt || 'Imagen')}" draggable="false" style="width:${widthPct}%;max-width:100%;height:auto;display:inline-block;clip-path:${clip};">`;
+        const wrapped = block.linkUrl
+            ? `<a href="${block.linkUrl}" target="_blank" rel="noopener noreferrer">${imgHtml}</a>`
+            : imgHtml;
+
+        return `<div style="text-align:${align};">${wrapped}</div>`;
     }
     if (block.type === 'button') {
         const align = block.align || 'center';
@@ -1785,13 +2224,19 @@ function renderBlockHtml(block) {
     if (block.type === 'section') {
         normalizeSectionRatios(block);
         const w = Math.max(10, Math.min(100, Number(block.widthPercent) || 100));
+        const h = getSectionHeightPx(block);
         const gap = Math.max(0, Number(block.gap) || 12);
         const layout = block.layout || 'column';
+        const align = block.align || 'left';
         const children = block.children || [];
         const count = children.length;
         const totalGap = Math.max(0, count - 1) * gap;
         const dividerSize = count >= 2 ? (count - 1) * 8 : 0;
         const ratiosAttr = block.childRatios.map(r => Number(r).toFixed(4)).join(',');
+        const heightStyle = h > 0 ? `height:${h}px;min-height:${h}px;` : '';
+        const marginStyle = align === 'center'
+            ? 'margin-left:auto;margin-right:auto;'
+            : (align === 'right' ? 'margin-left:auto;margin-right:0;' : 'margin-left:0;margin-right:auto;');
 
         const childrenHtml = children.map((child, idx) => {
             const pos = getGrid3x3Placement(child.selfAlign);
@@ -1820,10 +2265,11 @@ function renderBlockHtml(block) {
         } else if (layout === 'grid') {
             displayStyle = `display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:${gap}px;`;
         }
-        return `<div class="gmail-section" data-layout="${layout}" data-gap="${gap}" data-width="${w}" data-ratios="${ratiosAttr}" style="width:${w}%;box-sizing:border-box;${displayStyle}">${childrenHtml}</div>`;
+        return `<div class="gmail-section" data-layout="${layout}" data-align="${align}" data-gap="${gap}" data-width="${w}" data-height="${h}" data-ratios="${ratiosAttr}" style="width:${w}%;${marginStyle}${heightStyle}box-sizing:border-box;${displayStyle}">${childrenHtml}</div>`;
     }
     return `<hr style="border:none;border-top:1px solid ${block.color};margin:8px 0;">`;
 }
+ 
 
 const UNSUBSCRIBE_FOOTER_CONFIG = {
     baseUrl: 'https://mailgrid.solark.mx/#/unsub#',
@@ -1947,16 +2393,25 @@ function loadBlocksFromHtml(html) {
             const tag = node.tagName.toLowerCase();
             if (node.classList && node.classList.contains('gmail-section')) {
                 const layout = node.dataset.layout || 'column';
+                const align = node.dataset.align || 'left';
                 const gap = parsePxNumber(node.dataset.gap || node.style.gap, 12);
                 const widthPercent = parsePxNumber(node.dataset.width || node.style.width, 100);
+                const heightPx = Math.max(0, parsePxNumber(node.dataset.height || node.style.height, 0));
                 const children = parseElementNodes(Array.from(node.children));
+                const ratiosAttr = String(node.dataset.ratios || '').trim();
+                const childRatios = ratiosAttr
+                    ? ratiosAttr.split(',').map(v => Number(v)).filter(n => Number.isFinite(n) && n > 0)
+                    : [];
                 result.push({
                     id,
                     type: 'section',
                     widthPercent: Math.max(10, Math.min(100, widthPercent)),
+                    heightPx,
+                    align,
                     layout,
                     gap,
-                    children
+                    children,
+                    childRatios
                 });
                 return;
             }
@@ -2107,7 +2562,7 @@ function loadBlocksFromHtml(html) {
             }
             const anchor = tag === 'a' ? node : node.querySelector('a');
             const img = node.querySelector('img');
-            const firstPreset = APP_STATE.buttonPresets[0] || DEFAULT_BUTTON_PRESETS[0];
+            const firstPreset = loadButtonPresets()[0] || DEFAULT_BUTTON_PRESETS[0];
             if (anchor && img && img.classList && img.classList.contains('gbtn-img')) {
                 let cropTop = 0;
                 let cropRight = 0;
@@ -2354,62 +2809,224 @@ function compressImageFile(file, maxDimension = 1200, quality = 0.82) {
     });
 }
 
+async function rasterizeSvgFileToPng(file, maxDimension = 1600, maxBytes = 1.5 * 1024 * 1024) {
+    const svgText = await file.text();
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(svgText, 'image/svg+xml');
+    const svgEl = doc.documentElement;
+    if (!svgEl || svgEl.nodeName.toLowerCase() !== 'svg') {
+        throw new Error('INVALID_SVG');
+    }
+
+    const baseName = String(file.name || 'image').replace(/\.svg$/i, '') || 'image';
+    let width = parseFloat(svgEl.getAttribute('width') || '');
+    let height = parseFloat(svgEl.getAttribute('height') || '');
+
+    if (!width || !height) {
+        const vb = String(svgEl.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
+        if (vb.length === 4) {
+            width = parseFloat(vb[2]) || 1024;
+            height = parseFloat(vb[3]) || 1024;
+        } else {
+            width = 1024;
+            height = 1024;
+        }
+    }
+
+    const scales = [1, 0.75, 0.5, 0.35];
+    const maxInitScale = Math.min(1, maxDimension / Math.max(width, height));
+    const blobUrl = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }));
+
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('SVG_LOAD_FAILED'));
+            el.src = blobUrl;
+        });
+
+        for (const factor of scales) {
+            const s = maxInitScale * factor;
+            const outW = Math.max(1, Math.round(width * s));
+            const outH = Math.max(1, Math.round(height * s));
+            const canvas = document.createElement('canvas');
+            canvas.width = outW;
+            canvas.height = outH;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('NO_2D_CONTEXT');
+            ctx.clearRect(0, 0, outW, outH);
+            ctx.drawImage(img, 0, 0, outW, outH);
+
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (blob && blob.size <= maxBytes) {
+                return new File([blob], `${baseName}.png`, { type: 'image/png' });
+            }
+        }
+        throw new Error('SVG_PNG_TOO_LARGE');
+    } finally {
+        URL.revokeObjectURL(blobUrl);
+    }
+}
+
+function ensureGalleryProgressBar(block) {
+    const target = resolveGalleryTarget(block);
+    const host =
+        target?.closest?.('.mg-gallery-panel, .gallery-panel, .media-gallery, [data-gallery-root]') ||
+        document.getElementById('galleryPanel') ||
+        document.getElementById('mediaGalleryGrid')?.parentElement ||
+        document.body;
+
+    let barWrap = host.querySelector('#galleryUploadProgress');
+    if (!barWrap) {
+        barWrap = document.createElement('div');
+        barWrap.id = 'galleryUploadProgress';
+        barWrap.className = 'hidden-view';
+        barWrap.style.cssText = 'display:flex;flex-direction:column;gap:0.35rem;margin-top:0.65rem;width:100%;';
+        barWrap.innerHTML = `
+            <div class="csv-summary-head" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+                <span id="galleryUploadLabel" class="badge-gold">SUBIENDO</span>
+                <span id="galleryUploadPct" class="mono-tag">0%</span>
+            </div>
+            <div class="cat-progress-track" style="height:8px;margin-top:0;">
+                <div id="galleryUploadFill" class="cat-progress-fill" style="width:0%;"></div>
+            </div>
+        `;
+        host.appendChild(barWrap);
+    }
+    return barWrap;
+}
+
+function setGalleryUploadProgress(block, pct, label, visible = true) {
+    const barWrap = ensureGalleryProgressBar(block);
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    barWrap.classList.toggle('hidden-view', !visible);
+    const fill = barWrap.querySelector('#galleryUploadFill');
+    const pctEl = barWrap.querySelector('#galleryUploadPct');
+    const lblEl = barWrap.querySelector('#galleryUploadLabel');
+    if (fill) fill.style.width = `${clamped}%`;
+    if (pctEl) pctEl.textContent = `${clamped}%`;
+    if (lblEl && label) lblEl.textContent = label;
+}
+
+async function refreshGalleryGridAfterUpload(uploadedItem, target) {
+    const state = ensureGalleryState();
+    if (uploadedItem && uploadedItem._id) {
+        state.items = [
+            uploadedItem,
+            ...state.items.filter(x => String(x._id) !== String(uploadedItem._id))
+        ];
+    }
+    state.loaded = true;
+
+    try {
+        const listRes = await callBackend('api', {
+            entity: 'campaigns',
+            action: 'listImages'
+        });
+        if (Array.isArray(listRes?.items)) {
+            state.items = listRes.items;
+        } else if (Array.isArray(listRes)) {
+            state.items = listRes;
+        }
+    } catch (e) {}
+
+    if (target && uploadedItem?.url) {
+        target.setSrc(uploadedItem.url);
+    }
+    if (typeof renderMediaGalleryGrid === 'function') {
+        renderMediaGalleryGrid(state.items);
+    }
+    renderBuilderCanvas();
+    renderInspector();
+}
+
+function yieldToPaint() {
+    return new Promise(resolve => {
+        requestAnimationFrame(() => setTimeout(resolve, 0));
+    });
+}
+
 async function uploadImageToWix(file, block) {
     const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '');
     let workingFile = file;
+    const target = resolveGalleryTarget(block);
 
-    if (!isSvg && file.type !== 'image/gif' && file.size > 250 * 1024) {
+    setGalleryUploadProgress(block, 5, isSvg ? 'CONVIRTIENDO SVG' : 'PREPARANDO', true);
+    await yieldToPaint();
+
+    if (isSvg) {
         try {
+            setGalleryUploadProgress(block, 20, 'CONVIRTIENDO SVG', true);
+            await yieldToPaint();
+            workingFile = await rasterizeSvgFileToPng(file);
+            setGalleryUploadProgress(block, 50, 'PNG LISTO', true);
+        } catch (err) {
+            setGalleryUploadProgress(block, 0, 'ERROR', false);
+            notifyStatus('ERROR');
+            return;
+        }
+    } else if (file.type !== 'image/gif' && file.size > 250 * 1024) {
+        try {
+            setGalleryUploadProgress(block, 20, 'COMPRIMIENDO', true);
+            await yieldToPaint();
             const compressed = await compressImageFile(file);
             if (compressed.size < file.size) {
                 workingFile = compressed;
             }
+            setGalleryUploadProgress(block, 50, 'COMPRIMIDO', true);
         } catch (e) {
             workingFile = file;
         }
+    } else {
+        setGalleryUploadProgress(block, 50, 'VALIDANDO', true);
     }
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-        const resultStr = String(reader.result || '');
-        block.src = resultStr;
-        renderBuilderCanvas();
+    if (workingFile.size > 1.5 * 1024 * 1024) {
+        setGalleryUploadProgress(block, 0, 'ERROR', false);
+        notifyStatus('ERROR');
+        return;
+    }
 
-        if (isSvg) {
-            renderInspector();
-            notifyStatus('SVG cargado en vista previa (no soportado por Wix Media)');
-            return;
-        }
+    setGalleryUploadProgress(block, 60, 'LEYENDO ARCHIVO', true);
+    await yieldToPaint();
 
-        const base64Data = resultStr.includes(',') ? resultStr.split(',')[1] : '';
-        if (!base64Data) return;
+    const base64Data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            const resultStr = String(reader.result || '');
+            const raw = resultStr.includes(',') ? resultStr.split(',')[1] : '';
+            if (!raw) reject(new Error('EMPTY_BASE64'));
+            else resolve(raw);
+        };
+        reader.onerror = () => reject(new Error('READ_FAILED'));
+        reader.readAsDataURL(workingFile);
+    });
 
-        if (workingFile.size > 1.5 * 1024 * 1024) {
-            notifyStatus('Imagen grande: vista previa local activa');
-            return;
-        }
+    setGalleryUploadProgress(block, 75, 'SUBIENDO A WIX', true);
+    await yieldToPaint();
 
-        try {
-            const res = await callBackend('api', {
-                entity: 'campaigns',
-                action: 'uploadImage',
-                payload: {
-                    fileName: workingFile.name,
-                    mimeType: workingFile.type || 'image/jpeg',
-                    base64Data
-                }
-            });
-            if (res && res.url) {
-                block.src = res.url;
-                renderBuilderCanvas();
-                renderInspector();
-                notifyStatus('Archivo guardado en Wix');
+    try {
+        const res = await callBackend('api', {
+            entity: 'campaigns',
+            action: 'uploadImage',
+            payload: {
+                fileName: workingFile.name,
+                name: workingFile.name,
+                mimeType: workingFile.type || 'image/png',
+                base64Data
             }
-        } catch (err) {
-            notifyStatus('Vista previa local activa');
+        });
+        if (res && res.url) {
+            setGalleryUploadProgress(block, 92, 'ACTUALIZANDO GRID', true);
+            await refreshGalleryGridAfterUpload(res.item || { url: res.url }, target);
+            setGalleryUploadProgress(block, 100, 'COMPLETADO', true);
+            notifyStatus('Archivo guardado en Wix y galería');
         }
-    };
-    reader.readAsDataURL(workingFile);
+    } catch (err) {
+        notifyStatus('ERROR');
+    } finally {
+        setTimeout(() => setGalleryUploadProgress(block, 0, 'SUBIENDO', false), 900);
+    }
 }
 
 function createDropSlot(insertIndex, targetList = null, parentSectionId = null) {
@@ -2863,7 +3480,7 @@ function renderInspector() {
 
     if (!panel || !body) return;
 
-    if (!block || block.type === 'spacer') {
+    if (!block) {
         panel.classList.add('hidden-view');
         if (inspector) inspector.style.display = 'none';
         body.innerHTML = '';
@@ -2896,7 +3513,16 @@ function renderInspector() {
 
     const syncCanvasOnly = () => {
         renderBuilderCanvas();
-        document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+        const draftBox = document.getElementById('mgPasteHtmlDraftBox');
+        const isDraftOpen = Boolean(PASTE_DRAFT_SNAPSHOT && draftBox && draftBox.style.display !== 'none');
+        if (!isDraftOpen) {
+            document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+        }
+        const localRawArea = document.getElementById('mgBlockHtmlArea');
+        const localRawState = document.getElementById('mgBlockHtmlState');
+        if (localRawArea && localRawState && localRawState.textContent !== 'Borrador') {
+            localRawArea.value = renderBlockHtml(block);
+        }
         pushUndoSnapshot();
     };
 
@@ -3213,6 +3839,11 @@ function renderInspector() {
         stage.addEventListener('click', () => triggerImagePickerForBlock(block));
         body.appendChild(stage);
 
+        const galleryRow = document.createElement('div');
+        galleryRow.style.marginBottom = '0.55rem';
+        galleryRow.appendChild(createGalleryPickerButton('Galería de imágenes', block));
+        body.appendChild(galleryRow);
+
         const imgUrlInp = document.createElement('input');
         imgUrlInp.type = 'text';
         imgUrlInp.value = block.linkUrl || '';
@@ -3285,21 +3916,27 @@ function renderInspector() {
                 const uploadBtn = document.createElement('button');
                 uploadBtn.type = 'button';
                 uploadBtn.className = 'btn-teal btn-sm btn-full';
-                uploadBtn.style.marginBottom = '0.55rem';
+                uploadBtn.style.marginBottom = '0.45rem';
                 uploadBtn.textContent = block.imageSrc ? 'Reemplazar imagen del botón' : 'Subir imagen o GIF a Wix';
                 uploadBtn.addEventListener('click', () => {
                     const proxy = {
-                        get src() { return block.imageSrc || ''; },
-                        set src(val) {
+                        getSrc: () => block.imageSrc || '',
+                        setSrc: val => {
                             block.imageSrc = val;
                             block.src = val;
                             refreshStage();
                             renderInspector();
-                        }
+                        },
+                        getName: () => block.imageAlt || block.label || ''
                     };
                     triggerImagePickerForBlock(proxy);
                 });
                 tabContent.appendChild(uploadBtn);
+
+                const btnGalleryWrap = document.createElement('div');
+                btnGalleryWrap.style.marginBottom = '0.55rem';
+                btnGalleryWrap.appendChild(createGalleryPickerButton('Galería para botón', block));
+                tabContent.appendChild(btnGalleryWrap);
 
                 const urlInp = document.createElement('input');
                 urlInp.type = 'text';
@@ -3354,12 +3991,14 @@ function renderInspector() {
                 }));
                 tabContent.appendChild(cropGrid);
             } else if (activeTab === 'style') {
+                const presets = loadButtonPresets();
                 const presetsGrid = document.createElement('div');
                 presetsGrid.className = 'preset-square-grid';
-                APP_STATE.buttonPresets.forEach(pr => {
+                presets.forEach(pr => {
                     const pBtn = document.createElement('button');
                     pBtn.type = 'button';
                     pBtn.className = 'preset-square-btn';
+                    pBtn.title = pr.name || 'Preset';
                     pBtn.style.backgroundColor = pr.bgColor;
                     if (pr.gradientCss && pr.gradientCss !== 'none') {
                         pBtn.style.backgroundImage = pr.gradientCss;
@@ -3370,18 +4009,57 @@ function renderInspector() {
                         pBtn.classList.add('is-active');
                     }
                     pBtn.addEventListener('click', () => {
+                        pushUndoSnapshot();
                         block.bgColor = pr.bgColor;
                         block.gradientCss = pr.gradientCss || 'none';
                         block.textColor = pr.textColor;
                         block.radius = pr.radius;
                         block.borderWidth = pr.borderWidth;
                         block.borderColor = pr.borderColor || pr.bgColor;
+                        if (Number(pr.widthPx) > 0) block.widthPx = Number(pr.widthPx);
+                        if (Number(pr.heightPx) > 0) block.heightPx = Number(pr.heightPx);
+                        if (Number(pr.fontSize) > 0) block.fontSize = Number(pr.fontSize);
                         refreshStage();
                         renderButtonTab();
                     });
                     presetsGrid.appendChild(pBtn);
                 });
                 tabContent.appendChild(makeLabeledField('Presets', presetsGrid));
+
+                const presetActions = document.createElement('div');
+                presetActions.className = 'action-row';
+                presetActions.style.cssText = 'display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.55rem;';
+
+                const savePresetBtn = document.createElement('button');
+                savePresetBtn.type = 'button';
+                savePresetBtn.className = 'btn-gold btn-sm';
+                savePresetBtn.innerHTML = '<i class="fa-solid fa-bookmark"></i><span>Guardar preset</span>';
+                savePresetBtn.addEventListener('click', () => {
+                    saveCurrentButtonAsPreset(block);
+                    renderButtonTab();
+                });
+                presetActions.appendChild(savePresetBtn);
+
+                const activeCustomPreset = presets.find(pr =>
+                    pr.custom &&
+                    pr.bgColor === block.bgColor &&
+                    pr.textColor === block.textColor &&
+                    pr.radius === block.radius &&
+                    (pr.gradientCss || 'none') === (block.gradientCss || 'none')
+                );
+                if (activeCustomPreset) {
+                    const delPresetBtn = document.createElement('button');
+                    delPresetBtn.type = 'button';
+                    delPresetBtn.className = 'btn-danger-sm';
+                    delPresetBtn.innerHTML = '<i class="fa-solid fa-trash"></i><span>Borrar preset</span>';
+                    delPresetBtn.addEventListener('click', () => {
+                        removeButtonPresetById(activeCustomPreset.id);
+                        renderButtonTab();
+                    });
+                    presetActions.appendChild(delPresetBtn);
+                }
+
+                tabContent.appendChild(presetActions);
 
                 if (!isImageMode) {
                     const lblInp = document.createElement('input');
@@ -3692,20 +4370,27 @@ function renderInspector() {
                     const imgBtn = document.createElement('button');
                     imgBtn.type = 'button';
                     imgBtn.className = 'btn-teal btn-sm btn-full';
-                    imgBtn.style.marginBottom = '0.55rem';
+                    imgBtn.style.marginBottom = '0.45rem';
                     imgBtn.textContent = block.image ? 'Cambiar imagen de producto' : 'Subir imagen de producto';
                     imgBtn.addEventListener('click', () => {
                         const proxy = {
-                            set src(val) {
+                            getSrc: () => block.image || '',
+                            setSrc: val => {
                                 block.image = val;
                                 stage.innerHTML = renderBlockHtml(block);
                                 syncCanvasOnly();
                                 renderInspector();
-                            }
+                            },
+                            getName: () => block.title || ''
                         };
                         triggerImagePickerForBlock(proxy);
                     });
                     tabEl.appendChild(imgBtn);
+
+                    const prodGalleryWrap = document.createElement('div');
+                    prodGalleryWrap.style.marginBottom = '0.55rem';
+                    prodGalleryWrap.appendChild(createGalleryPickerButton('Galería de producto', block));
+                    tabEl.appendChild(prodGalleryWrap);
 
                     [
                         { key: 'title', label: 'Título del producto' },
@@ -4002,10 +4687,52 @@ function renderInspector() {
     } else if (block.type === 'section') {
         normalizeSectionRatios(block);
 
-        body.appendChild(makeSliderCard('Ancho de sección', 10, 100, block.widthPercent || 100, '%', v => {
+        const sizeRow = document.createElement('div');
+        sizeRow.style.cssText = 'display:grid;grid-template-columns:1fr auto;gap:0.45rem;align-items:end;margin-bottom:0.5rem;';
+        const wCard = makeSliderCard('Ancho', 10, 100, block.widthPercent || 100, '%', v => {
             block.widthPercent = v;
             syncCanvasOnly();
+        });
+        const autoBtn = document.createElement('button');
+        autoBtn.type = 'button';
+        autoBtn.className = 'btn-teal btn-sm';
+        autoBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i><span>Auto</span>';
+        autoBtn.addEventListener('click', () => {
+            block.widthPercent = 100;
+            block.heightPx = 0;
+            block.align = 'left';
+            syncCanvasOnly();
+            renderInspector();
+        });
+        sizeRow.appendChild(wCard);
+        sizeRow.appendChild(autoBtn);
+        body.appendChild(sizeRow);
+
+        body.appendChild(makeSliderCard('Alto (0 = auto)', 0, 900, getSectionHeightPx(block), 'px', v => {
+            block.heightPx = v;
+            syncCanvasOnly();
         }));
+
+        const secAlignBar = document.createElement('div');
+        secAlignBar.className = 'inspector-align-group';
+        [
+            { val: 'left', icon: 'fa-align-left' },
+            { val: 'center', icon: 'fa-align-center' },
+            { val: 'right', icon: 'fa-align-right' }
+        ].forEach(a => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'inspector-align-btn';
+            if ((block.align || 'left') === a.val) btn.classList.add('is-active');
+            btn.innerHTML = `<i class="fa-solid ${a.icon}"></i>`;
+            btn.addEventListener('click', () => {
+                block.align = a.val;
+                syncCanvasOnly();
+                renderInspector();
+            });
+            secAlignBar.appendChild(btn);
+        });
+        body.appendChild(makeLabeledField('Alineación de sección', secAlignBar));
 
         const layoutGrid = document.createElement('div');
         layoutGrid.className = 'inspector-mini-grid-3';
@@ -4037,22 +4764,24 @@ function renderInspector() {
 
         if (block.children.length > 0) {
             let activeChildIdx = 0;
-            const childPicker = document.createElement('div');
-            childPicker.className = 'inspector-mini-grid-2';
+            let draggedChildIdx = null;
+
+            const childListWrap = document.createElement('div');
+            childListWrap.style.cssText = 'display:flex;flex-direction:column;gap:0.35rem;';
 
             const grid3x3Wrap = document.createElement('div');
-            grid3x3Wrap.className = 'section-align-3x3';
+            grid3x3Wrap.style.cssText = 'display:grid;grid-template-columns:repeat(3,1fr);gap:0.35rem;padding:0.45rem;background:rgba(9,13,18,0.85);border-radius:8px;border:1px solid rgba(148,163,184,0.2);';
 
             const positions = [
-                { key: 'top-left', label: 'Arriba Izq' },
-                { key: 'top-center', label: 'Arriba Cen' },
-                { key: 'top-right', label: 'Arriba Der' },
-                { key: 'center-left', label: 'Centro Izq' },
-                { key: 'center-center', label: 'Centro' },
-                { key: 'center-right', label: 'Centro Der' },
-                { key: 'bottom-left', label: 'Abajo Izq' },
-                { key: 'bottom-center', label: 'Abajo Cen' },
-                { key: 'bottom-right', label: 'Abajo Der' }
+                { key: 'top-left', label: 'Arriba Izq', icon: 'fa-arrow-up-left' },
+                { key: 'top-center', label: 'Arriba Cen', icon: 'fa-arrow-up' },
+                { key: 'top-right', label: 'Arriba Der', icon: 'fa-arrow-up-right' },
+                { key: 'center-left', label: 'Centro Izq', icon: 'fa-arrow-left' },
+                { key: 'center-center', label: 'Centro', icon: 'fa-crosshairs' },
+                { key: 'center-right', label: 'Centro Der', icon: 'fa-arrow-right' },
+                { key: 'bottom-left', label: 'Abajo Izq', icon: 'fa-arrow-down-left' },
+                { key: 'bottom-center', label: 'Abajo Cen', icon: 'fa-arrow-down' },
+                { key: 'bottom-right', label: 'Abajo Der', icon: 'fa-arrow-down-right' }
             ];
 
             const renderGrid3x3 = () => {
@@ -4064,10 +4793,11 @@ function renderInspector() {
                 positions.forEach(p => {
                     const cellBtn = document.createElement('button');
                     cellBtn.type = 'button';
-                    cellBtn.className = 'section-align-cell';
+                    cellBtn.className = 'inspector-mini-choice';
                     cellBtn.title = p.label;
+                    cellBtn.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:0.45rem;';
                     if (currentPos === p.key) cellBtn.classList.add('is-active');
-                    cellBtn.innerHTML = '<span class="section-align-dot"></span>';
+                    cellBtn.innerHTML = `<i class="fa-solid ${p.icon}"></i>`;
                     cellBtn.addEventListener('click', () => {
                         targetChild.selfAlign = p.key;
                         syncCanvasOnly();
@@ -4077,23 +4807,89 @@ function renderInspector() {
                 });
             };
 
-            block.children.forEach((ch, idx) => {
-                const cBtn = document.createElement('button');
-                cBtn.type = 'button';
-                cBtn.className = 'inspector-mini-choice';
-                if (idx === activeChildIdx) cBtn.classList.add('is-active');
-                cBtn.textContent = `${idx + 1}. ${ch.type}`;
-                cBtn.addEventListener('click', () => {
-                    activeChildIdx = idx;
-                    childPicker.querySelectorAll('.inspector-mini-choice').forEach(b => b.classList.remove('is-active'));
-                    cBtn.classList.add('is-active');
-                    renderGrid3x3();
-                });
-                childPicker.appendChild(cBtn);
-            });
+            const renderChildList = () => {
+                childListWrap.innerHTML = '';
+                block.children.forEach((ch, idx) => {
+                    const row = document.createElement('div');
+                    row.draggable = true;
+                    row.style.cssText = `display:flex;align-items:center;gap:0.4rem;padding:0.4rem 0.5rem;border-radius:6px;border:1px solid ${idx === activeChildIdx ? '#34d399' : 'rgba(148,163,184,0.25)'};background:${idx === activeChildIdx ? 'rgba(16,185,129,0.12)' : 'rgba(15,23,42,0.75)'};cursor:grab;`;
 
-            body.appendChild(makeLabeledField('Elemento dentro de la sección', childPicker));
-            body.appendChild(makeLabeledField('Posición del elemento en la sección (3x3)', grid3x3Wrap));
+                    const grip = document.createElement('i');
+                    grip.className = 'fa-solid fa-grip-vertical';
+                    grip.style.color = '#8a99ab';
+
+                    const nameSpan = document.createElement('span');
+                    nameSpan.style.cssText = 'flex:1;font-size:12px;color:#e8eef5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+                    nameSpan.textContent = `${idx + 1}. ${ch.type}`;
+
+                    const selectBtn = document.createElement('button');
+                    selectBtn.type = 'button';
+                    selectBtn.className = 'btn-teal btn-sm';
+                    selectBtn.title = 'Editar en canvas';
+                    selectBtn.innerHTML = '<i class="fa-solid fa-crosshairs"></i>';
+                    selectBtn.addEventListener('click', ev => {
+                        ev.stopPropagation();
+                        APP_STATE.builder.selectedBlockId = ch.id;
+                        renderBuilderCanvas();
+                        renderInspector();
+                    });
+
+                    const delChildBtn = document.createElement('button');
+                    delChildBtn.type = 'button';
+                    delChildBtn.className = 'btn-danger-sm';
+                    delChildBtn.title = 'Quitar de sección';
+                    delChildBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+                    delChildBtn.addEventListener('click', ev => {
+                        ev.stopPropagation();
+                        pushUndoSnapshot();
+                        block.children.splice(idx, 1);
+                        block.childRatios = [];
+                        normalizeSectionRatios(block);
+                        syncCanvasOnly();
+                        renderInspector();
+                    });
+
+                    row.addEventListener('click', () => {
+                        activeChildIdx = idx;
+                        renderChildList();
+                        renderGrid3x3();
+                    });
+
+                    row.addEventListener('dragstart', () => {
+                        draggedChildIdx = idx;
+                        row.style.opacity = '0.5';
+                    });
+                    row.addEventListener('dragend', () => {
+                        draggedChildIdx = null;
+                        row.style.opacity = '1';
+                    });
+                    row.addEventListener('dragover', ev => {
+                        ev.preventDefault();
+                    });
+                    row.addEventListener('drop', ev => {
+                        ev.preventDefault();
+                        if (draggedChildIdx === null || draggedChildIdx === idx) return;
+                        pushUndoSnapshot();
+                        const [moved] = block.children.splice(draggedChildIdx, 1);
+                        block.children.splice(idx, 0, moved);
+                        block.childRatios = [];
+                        normalizeSectionRatios(block);
+                        activeChildIdx = idx;
+                        syncCanvasOnly();
+                        renderInspector();
+                    });
+
+                    row.appendChild(grip);
+                    row.appendChild(nameSpan);
+                    row.appendChild(selectBtn);
+                    row.appendChild(delChildBtn);
+                    childListWrap.appendChild(row);
+                });
+            };
+
+            body.appendChild(makeLabeledField('Elementos (arrastra para reordenar)', childListWrap));
+            body.appendChild(makeLabeledField('Posición 3x3 en vivo', grid3x3Wrap));
+            renderChildList();
             renderGrid3x3();
         }
 
@@ -4127,6 +4923,253 @@ function renderInspector() {
             syncCanvasOnly();
         }));
     }
+
+    const rawBox = document.createElement('div');
+    rawBox.className = 'inspector-crop-cell';
+    rawBox.style.marginTop = '0.7rem';
+
+    const rawHead = document.createElement('div');
+    rawHead.className = 'inspector-crop-head';
+    rawHead.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.4rem;';
+
+    const rawLeft = document.createElement('div');
+    rawLeft.style.cssText = 'display:flex;align-items:center;gap:0.4rem;';
+
+    const rawLbl = document.createElement('span');
+    rawLbl.textContent = 'HTML del bloque';
+
+    const rawState = document.createElement('span');
+    rawState.id = 'mgBlockHtmlState';
+    rawState.className = 'inspector-crop-val';
+    rawState.textContent = 'Bloqueado';
+
+    rawLeft.appendChild(rawLbl);
+    rawLeft.appendChild(rawState);
+
+    const rawToggleBtn = document.createElement('button');
+    rawToggleBtn.type = 'button';
+    rawToggleBtn.className = 'btn-teal btn-sm';
+    rawToggleBtn.setAttribute('aria-expanded', 'false');
+    rawToggleBtn.innerHTML = '<i class="fa-solid fa-chevron-down"></i>';
+
+    rawHead.appendChild(rawLeft);
+    rawHead.appendChild(rawToggleBtn);
+
+    const rawBody = document.createElement('div');
+    rawBody.hidden = true;
+    rawBody.style.display = 'none';
+    rawBody.style.marginTop = '0.4rem';
+
+    const rawArea = document.createElement('textarea');
+    rawArea.id = 'mgBlockHtmlArea';
+    rawArea.className = 'grid-input code-area';
+    rawArea.rows = 5;
+    rawArea.value = renderBlockHtml(block);
+    rawArea.scrollTop = 0;
+
+    let blockDraftSnap = null;
+    let blockDraftCommitted = false;
+
+    const cancelBlockDraft = () => {
+        if (!blockDraftSnap || blockDraftCommitted) return;
+        const snap = blockDraftSnap;
+        const keepSelectedId = APP_STATE.builder.selectedBlockId;
+        blockDraftSnap = null;
+        blockDraftCommitted = false;
+        rawState.textContent = 'Bloqueado';
+        applyCanvasSnapshot(snap);
+        if (keepSelectedId) {
+            APP_STATE.builder.selectedBlockId = keepSelectedId;
+            renderBuilderCanvas();
+            renderInspector();
+        }
+    };
+
+    rawToggleBtn.addEventListener('click', () => {
+        const willOpen = rawBody.hidden;
+        if (!willOpen) cancelBlockDraft();
+        rawBody.hidden = !willOpen;
+        rawBody.style.display = willOpen ? 'block' : 'none';
+        rawToggleBtn.setAttribute('aria-expanded', String(willOpen));
+        const icon = rawToggleBtn.querySelector('i');
+        if (icon) icon.className = `fa-solid ${willOpen ? 'fa-chevron-up' : 'fa-chevron-down'}`;
+        if (willOpen) {
+            rawArea.value = renderBlockHtml(block);
+            rawArea.scrollTop = 0;
+        }
+    });
+
+    rawArea.addEventListener('focus', () => {
+        if (!blockDraftSnap) {
+            blockDraftSnap = captureCanvasSnapshot();
+            blockDraftCommitted = false;
+            rawState.textContent = 'Borrador';
+        }
+    });
+
+    rawArea.addEventListener('input', () => {
+        if (!blockDraftSnap) {
+            blockDraftSnap = captureCanvasSnapshot();
+            blockDraftCommitted = false;
+            rawState.textContent = 'Borrador';
+        }
+        const raw = String(rawArea.value || '').trim();
+        if (!raw) return;
+        const temp = document.createElement('div');
+        temp.innerHTML = raw;
+        const parsedList = [];
+        const parseNodes = nodes => {
+            nodes.forEach(node => {
+                const id = block.id;
+                const tag = node.tagName.toLowerCase();
+                if (node.classList && node.classList.contains('gmail-section')) {
+                    parsedList.push({
+                        id,
+                        type: 'section',
+                        widthPercent: parsePxNumber(node.dataset.width || node.style.width, 100),
+                        heightPx: Math.max(0, parsePxNumber(node.dataset.height || node.style.height, 0)),
+                        align: node.dataset.align || 'left',
+                        layout: node.dataset.layout || 'column',
+                        gap: parsePxNumber(node.dataset.gap || node.style.gap, 12),
+                        children: [],
+                        childRatios: []
+                    });
+                    return;
+                }
+                if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+                    parsedList.push({
+                        id,
+                        type: 'heading',
+                        text: node.innerHTML || node.textContent || '',
+                        color: parseColorToHex(node.style.color, '#111827'),
+                        align: node.style.textAlign || 'left',
+                        size: parsePxNumber(node.style.fontSize, 28),
+                        fontFamily: node.style.fontFamily || 'Arial, Helvetica, sans-serif',
+                        bold: node.style.fontWeight !== '400',
+                        italic: node.style.fontStyle === 'italic',
+                        underline: String(node.style.textDecoration || '').includes('underline')
+                    });
+                    return;
+                }
+                if (tag === 'hr') {
+                    parsedList.push({
+                        id,
+                        type: 'divider',
+                        color: parseColorToHex(node.style.borderTopColor || node.style.color, '#d1d5db')
+                    });
+                    return;
+                }
+                const anchor = tag === 'a' ? node : node.querySelector('a');
+                const img = node.querySelector('img');
+                if (img) {
+                    parsedList.push({
+                        id,
+                        type: 'image',
+                        src: img.getAttribute('src') || '',
+                        linkUrl: anchor ? (anchor.getAttribute('href') || '') : '',
+                        alt: img.getAttribute('alt') || 'Imagen',
+                        widthPercent: parsePxNumber(img.style.width, 80),
+                        cropTop: 0,
+                        cropRight: 0,
+                        cropBottom: 0,
+                        cropLeft: 0,
+                        align: node.style.textAlign || 'center'
+                    });
+                    return;
+                }
+                if (anchor && !img) {
+                    const firstPreset = loadButtonPresets()[0] || DEFAULT_BUTTON_PRESETS[0];
+                    parsedList.push({
+                        id,
+                        type: 'button',
+                        mode: 'text',
+                        imageSrc: '',
+                        imageAlt: anchor.textContent || 'Botón',
+                        label: anchor.textContent || 'Ver más',
+                        url: anchor.getAttribute('href') || 'https://solark.mx',
+                        bgColor: parseColorToHex(anchor.style.backgroundColor || anchor.style.background, firstPreset.bgColor),
+                        gradientCss: 'none',
+                        textColor: parseColorToHex(anchor.style.color, firstPreset.textColor),
+                        radius: parsePxNumber(anchor.style.borderRadius, firstPreset.radius),
+                        borderWidth: parsePxNumber(anchor.style.borderWidth, firstPreset.borderWidth),
+                        borderColor: parseColorToHex(anchor.style.borderColor, firstPreset.borderColor),
+                        widthPx: parsePxNumber(anchor.style.width, 0),
+                        heightPx: parsePxNumber(anchor.style.height, 0),
+                        fontSize: parsePxNumber(anchor.style.fontSize, 15),
+                        align: node.style.textAlign || 'center'
+                    });
+                    return;
+                }
+                parsedList.push({
+                    id,
+                    type: 'text',
+                    text: node.innerHTML !== undefined ? node.innerHTML : raw,
+                    color: parseColorToHex(node.style.color, '#374151'),
+                    align: node.style.textAlign || 'left',
+                    size: parsePxNumber(node.style.fontSize, 15),
+                    fontFamily: node.style.fontFamily || 'Arial, Helvetica, sans-serif',
+                    bold: node.style.fontWeight === '700' || node.style.fontWeight === 'bold',
+                    italic: node.style.fontStyle === 'italic',
+                    underline: String(node.style.textDecoration || '').includes('underline')
+                });
+            });
+        };
+        parseNodes(Array.from(temp.children));
+        if (parsedList[0] && found) {
+            found.list[found.index] = { ...found.block, ...parsedList[0], id: block.id };
+            renderBuilderCanvas();
+        }
+    });
+
+    const rawBtns = document.createElement('div');
+    rawBtns.className = 'action-row';
+    rawBtns.style.cssText = 'display:flex;gap:0.4rem;margin-top:0.4rem;';
+
+    const applyRawBtn = document.createElement('button');
+    applyRawBtn.type = 'button';
+    applyRawBtn.className = 'btn-gold btn-sm';
+    applyRawBtn.textContent = 'Aplicar';
+    applyRawBtn.addEventListener('click', () => {
+        const baseSnap = blockDraftSnap || captureCanvasSnapshot();
+        blockDraftCommitted = true;
+        blockDraftSnap = null;
+        const appliedSnap = captureCanvasSnapshot();
+        CANVAS_UNDO_BASE = baseSnap;
+        CANVAS_UNDO_CURRENT = appliedSnap;
+        CANVAS_UNDO_TOGGLED = false;
+        CANVAS_UNDO_STACK.push(appliedSnap);
+        if (CANVAS_UNDO_STACK.length > 50) CANVAS_UNDO_STACK.shift();
+        CANVAS_REDO_STACK = [];
+        syncUndoButtonState();
+        document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+        rawState.textContent = 'Aplicado';
+        renderInspector();
+        notifyStatus('HTML del bloque aplicado');
+    });
+
+    const cancelRawBtn = document.createElement('button');
+    cancelRawBtn.type = 'button';
+    cancelRawBtn.className = 'btn-teal btn-sm';
+    cancelRawBtn.textContent = 'Cancelar';
+    cancelRawBtn.addEventListener('click', () => {
+        cancelBlockDraft();
+    });
+
+    const onOutsideDown = ev => {
+        if (!blockDraftSnap || blockDraftCommitted) return;
+        if (rawBox.contains(ev.target)) return;
+        document.removeEventListener('pointerdown', onOutsideDown, true);
+        cancelBlockDraft();
+    };
+    document.addEventListener('pointerdown', onOutsideDown, true);
+
+    rawBtns.appendChild(applyRawBtn);
+    rawBtns.appendChild(cancelRawBtn);
+    rawBody.appendChild(rawArea);
+    rawBody.appendChild(rawBtns);
+    rawBox.appendChild(rawHead);
+    rawBox.appendChild(rawBody);
+    body.appendChild(rawBox);
 }
 
 function renderBuilderCanvas() {
@@ -4135,10 +5178,12 @@ function renderBuilderCanvas() {
     canvas.innerHTML = '';
 
     const isEditMode = (APP_STATE.previewViewport || 'edit') === 'edit';
+    const isDraftBoxOpen = Boolean(PASTE_DRAFT_SNAPSHOT && document.getElementById('mgPasteHtmlDraftBox')?.style.display !== 'none');
 
     const renderBlockTree = (blocksList, containerEl, parentSection = null) => {
         const parentLayout = parentSection ? (parentSection.layout || 'column') : 'column';
         const isParentRow = Boolean(parentSection && parentLayout === 'row');
+        const isParentGrid = Boolean(parentSection && parentLayout === 'grid');
 
         if (isEditMode && !isParentRow) {
             containerEl.appendChild(createDropSlot(0, blocksList, parentSection ? parentSection.id : null));
@@ -4156,22 +5201,43 @@ function renderBuilderCanvas() {
                 wrapper.classList.add('is-selected');
             }
 
-            if (isParentRow && parentSection) {
-                normalizeSectionRatios(parentSection);
-                const ratio = parentSection.childRatios[idx] || (1 / Math.max(1, blocksList.length));
-                const gap = Math.max(0, Number(parentSection.gap) || 12);
-                const totalGap = Math.max(0, blocksList.length - 1) * gap;
-                const expr = blocksList.length > 1
-                    ? `calc((100% - ${totalGap}px) * ${ratio})`
-                    : '100%';
-                wrapper.style.flex = `0 0 ${expr}`;
-                wrapper.style.width = expr;
-                wrapper.style.maxWidth = expr;
+            if (parentSection) {
+                const pos = getGrid3x3Placement(block.selfAlign);
+                if (isParentRow) {
+                    normalizeSectionRatios(parentSection);
+                    const ratio = parentSection.childRatios[idx] || (1 / Math.max(1, blocksList.length));
+                    const gap = Math.max(0, Number(parentSection.gap) || 12);
+                    const totalGap = Math.max(0, blocksList.length - 1) * gap;
+                    const expr = blocksList.length > 1
+                        ? `calc((100% - ${totalGap}px) * ${ratio})`
+                        : '100%';
+                    wrapper.style.flex = `0 0 ${expr}`;
+                    wrapper.style.width = expr;
+                    wrapper.style.maxWidth = expr;
+                    wrapper.style.display = 'flex';
+                    wrapper.style.justifyContent = pos.flexX;
+                    wrapper.style.alignItems = pos.flexY;
+                } else if (isParentGrid) {
+                    wrapper.style.display = 'grid';
+                    wrapper.style.justifyItems = pos.justifySelf;
+                    wrapper.style.alignItems = pos.alignSelf;
+                } else {
+                    wrapper.style.display = 'flex';
+                    wrapper.style.justifyContent = pos.flexX;
+                    wrapper.style.alignItems = pos.flexY;
+                }
             }
 
             if (block.type === 'section') {
                 const wPct = Math.max(10, Math.min(100, Number(block.widthPercent) || 100));
+                const hPx = getSectionHeightPx(block);
+                const secAlign = block.align || 'left';
                 wrapper.style.width = isParentRow ? '100%' : `${wPct}%`;
+                if (!parentSection) {
+                    wrapper.style.marginLeft = secAlign === 'center' || secAlign === 'right' ? 'auto' : '0';
+                    wrapper.style.marginRight = secAlign === 'center' ? 'auto' : (secAlign === 'right' ? '0' : 'auto');
+                }
+                wrapper.style.minHeight = '28px';
                 wrapper.style.boxSizing = 'border-box';
                 wrapper.style.border = isEditMode ? '2px dashed rgba(52, 211, 153, 1)' : 'none';
                 wrapper.style.borderRadius = '6px';
@@ -4181,6 +5247,10 @@ function renderBuilderCanvas() {
                 const gap = Number(block.gap) >= 0 ? Number(block.gap) : 12;
                 const layout = block.layout || 'column';
                 innerZone.style.gap = `${gap}px`;
+                innerZone.style.minHeight = hPx > 0 ? `${hPx}px` : '24px';
+                if (hPx > 0) {
+                    innerZone.style.height = `${hPx}px`;
+                }
                 if (layout === 'row') {
                     innerZone.style.display = 'flex';
                     innerZone.style.flexDirection = 'row';
@@ -4197,75 +5267,22 @@ function renderBuilderCanvas() {
                 if (!Array.isArray(block.children)) block.children = [];
                 if (!block.children.length && isEditMode) {
                     const emptySecSlot = createDropSlot(0, block.children, block.id);
-                    emptySecSlot.style.minHeight = '64px';
+                    emptySecSlot.style.minHeight = hPx > 0 ? '100%' : '64px';
                     emptySecSlot.style.display = 'flex';
                     emptySecSlot.style.alignItems = 'center';
                     emptySecSlot.style.justifyContent = 'center';
                     emptySecSlot.style.fontSize = '12px';
                     emptySecSlot.style.color = '#6b7280';
-                    emptySecSlot.textContent = `Sección (${wPct}%) · Arrastra bloques aquí`;
+                    emptySecSlot.textContent = `Sección (${wPct}%${hPx > 0 ? ` · ${hPx}px` : ''}) · Arrastra bloques aquí`;
                     innerZone.appendChild(emptySecSlot);
                 } else {
                     renderBlockTree(block.children, innerZone, block);
                 }
 
                 wrapper.appendChild(innerZone);
-
-                if (isSelected && isEditMode) {
-                    const dividerBar = document.createElement('div');
-                    dividerBar.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px;padding:4px 8px;background:rgba(15,23,42,0.9);border-radius:4px;font-size:11px;color:#e2e8f0;';
-                    dividerBar.addEventListener('click', ev => ev.stopPropagation());
-
-                    const wLabel = document.createElement('span');
-                    wLabel.textContent = `${wPct}%`;
-
-                    const wRange = document.createElement('input');
-                    wRange.type = 'range';
-                    wRange.min = '10';
-                    wRange.max = '100';
-                    wRange.value = String(wPct);
-                    wRange.className = 'styled-range';
-                    wRange.style.flex = '1';
-                    wRange.addEventListener('pointerdown', () => pushUndoSnapshot());
-                    wRange.addEventListener('input', () => {
-                        block.widthPercent = Number(wRange.value);
-                        wLabel.textContent = `${block.widthPercent}%`;
-                        if (!isParentRow) wrapper.style.width = `${block.widthPercent}%`;
-                        document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
-                        pushUndoSnapshot();
-                    });
-
-                    const layoutSel = document.createElement('select');
-                    layoutSel.className = 'grid-input';
-                    layoutSel.style.cssText = 'padding:2px 6px;font-size:11px;width:auto;';
-                    [
-                        { v: 'column', t: 'Columna' },
-                        { v: 'row', t: 'Fila' },
-                        { v: 'grid', t: 'Grid' }
-                    ].forEach(opt => {
-                        const o = document.createElement('option');
-                        o.value = opt.v;
-                        o.textContent = opt.t;
-                        if (layout === opt.v) o.selected = true;
-                        layoutSel.appendChild(o);
-                    });
-                    layoutSel.addEventListener('change', () => {
-                        pushUndoSnapshot();
-                        block.layout = layoutSel.value;
-                        block.childRatios = [];
-                        normalizeSectionRatios(block);
-                        renderBuilderCanvas();
-                        renderInspector();
-                        pushUndoSnapshot();
-                    });
-
-                    dividerBar.appendChild(wLabel);
-                    dividerBar.appendChild(wRange);
-                    dividerBar.appendChild(layoutSel);
-                    wrapper.appendChild(dividerBar);
-                }
             } else {
                 const content = document.createElement('div');
+                content.style.width = '100%';
                 content.innerHTML = renderBlockHtml(block);
 
                 content.querySelectorAll('a').forEach(linkEl => {
@@ -4289,7 +5306,7 @@ function renderBuilderCanvas() {
                                     block.imageSrc = val;
                                     block.src = val;
                                     renderBuilderCanvas();
-                                    document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+                                    if (!isDraftBoxOpen) document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
                                     renderInspector();
                                     pushUndoSnapshot();
                                 }
@@ -4307,18 +5324,39 @@ function renderBuilderCanvas() {
                         emptySlot.addEventListener('click', ev => {
                             ev.stopPropagation();
                             APP_STATE.builder.selectedBlockId = block.id;
-                            triggerImagePickerForBlock(block);
+                            renderInspector();
+                            openImageGalleryModal(block);
                         });
                     }
 
                     const imgEl = content.querySelector('img');
                     if (imgEl) {
                         imgEl.style.cursor = 'pointer';
+                        let downX = 0;
+                        let downY = 0;
+                        let moved = false;
+
+                        imgEl.addEventListener('pointerdown', ev => {
+                            downX = ev.clientX;
+                            downY = ev.clientY;
+                            moved = false;
+                        });
+
+                        imgEl.addEventListener('pointermove', ev => {
+                            if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 5) {
+                                moved = true;
+                            }
+                        });
+
                         imgEl.addEventListener('click', ev => {
                             ev.stopPropagation();
                             APP_STATE.builder.selectedBlockId = block.id;
                             renderInspector();
-                            triggerImagePickerForBlock(block);
+                            if (moved || APP_STATE.cornerDrag || APP_STATE.builder.reorderingId) {
+                                moved = false;
+                                return;
+                            }
+                            openImageGalleryModal(block);
                         });
 
                         const stage = document.createElement('div');
@@ -4361,7 +5399,8 @@ function renderBuilderCanvas() {
                         content.addEventListener('click', ev => {
                             ev.stopPropagation();
                             APP_STATE.builder.selectedBlockId = block.id;
-                            triggerImagePickerForBlock(block);
+                            renderInspector();
+                            openImageGalleryModal(block);
                         });
                     }
                 }
@@ -4369,62 +5408,77 @@ function renderBuilderCanvas() {
                 wrapper.appendChild(content);
             }
 
-            const controls = document.createElement('div');
-            controls.className = 'canvas-block-controls';
+            if (isSelected && isEditMode) {
+                const controls = document.createElement('div');
+                controls.className = 'canvas-block-controls';
 
-            if (block.type === 'image' && isSelected) {
-                const modeBtn = document.createElement('button');
-                modeBtn.type = 'button';
-                modeBtn.className = 'canvas-mini-btn';
-                modeBtn.textContent = APP_STATE.builder.imageDragMode === 'scale' ? 'Drag: Escala' : 'Drag: Recorte';
-                modeBtn.addEventListener('click', ev => {
+                if (block.type === 'image') {
+                    const modeBtn = document.createElement('button');
+                    modeBtn.type = 'button';
+                    modeBtn.className = 'canvas-mini-btn';
+                    modeBtn.textContent = APP_STATE.builder.imageDragMode === 'scale' ? 'Drag: Escala' : 'Drag: Recorte';
+                    modeBtn.addEventListener('click', ev => {
+                        ev.stopPropagation();
+                        APP_STATE.builder.imageDragMode = APP_STATE.builder.imageDragMode === 'scale' ? 'crop' : 'scale';
+                        renderBuilderCanvas();
+                    });
+                    controls.appendChild(modeBtn);
+                }
+
+                const upBtn = document.createElement('button');
+                upBtn.type = 'button';
+                upBtn.className = 'canvas-mini-btn';
+                upBtn.innerHTML = '<i class="fa-solid fa-arrow-up"></i>';
+                upBtn.addEventListener('click', ev => {
                     ev.stopPropagation();
-                    APP_STATE.builder.imageDragMode = APP_STATE.builder.imageDragMode === 'scale' ? 'crop' : 'scale';
-                    renderBuilderCanvas();
+                    if (idx > 0) {
+                        pushUndoSnapshot();
+                        [blocksList[idx - 1], blocksList[idx]] = [blocksList[idx], blocksList[idx - 1]];
+                        renderBuilderCanvas();
+                        pushUndoSnapshot();
+                    }
                 });
-                controls.appendChild(modeBtn);
+
+                const downBtn = document.createElement('button');
+                downBtn.type = 'button';
+                downBtn.className = 'canvas-mini-btn';
+                downBtn.innerHTML = '<i class="fa-solid fa-arrow-down"></i>';
+                downBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    if (idx < blocksList.length - 1) {
+                        pushUndoSnapshot();
+                        [blocksList[idx + 1], blocksList[idx]] = [blocksList[idx], blocksList[idx + 1]];
+                        renderBuilderCanvas();
+                        pushUndoSnapshot();
+                    }
+                });
+
+                const dupBtn = document.createElement('button');
+                dupBtn.type = 'button';
+                dupBtn.className = 'canvas-mini-btn';
+                dupBtn.title = 'Duplicar';
+                dupBtn.setAttribute('aria-label', 'Duplicar');
+                dupBtn.innerHTML = '<i class="fa-solid fa-copy"></i>';
+                dupBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    duplicateBlockById(block.id);
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'canvas-mini-btn danger';
+                delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+                delBtn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    removeBlockById(block.id);
+                });
+
+                controls.appendChild(upBtn);
+                controls.appendChild(downBtn);
+                controls.appendChild(dupBtn);
+                controls.appendChild(delBtn);
+                wrapper.appendChild(controls);
             }
-
-            const upBtn = document.createElement('button');
-            upBtn.type = 'button';
-            upBtn.className = 'canvas-mini-btn';
-            upBtn.innerHTML = '<i class="fa-solid fa-arrow-up"></i>';
-            upBtn.addEventListener('click', ev => {
-                ev.stopPropagation();
-                if (idx > 0) {
-                    pushUndoSnapshot();
-                    [blocksList[idx - 1], blocksList[idx]] = [blocksList[idx], blocksList[idx - 1]];
-                    renderBuilderCanvas();
-                    pushUndoSnapshot();
-                }
-            });
-
-            const downBtn = document.createElement('button');
-            downBtn.type = 'button';
-            downBtn.className = 'canvas-mini-btn';
-            downBtn.innerHTML = '<i class="fa-solid fa-arrow-down"></i>';
-            downBtn.addEventListener('click', ev => {
-                ev.stopPropagation();
-                if (idx < blocksList.length - 1) {
-                    pushUndoSnapshot();
-                    [blocksList[idx + 1], blocksList[idx]] = [blocksList[idx], blocksList[idx + 1]];
-                    renderBuilderCanvas();
-                    pushUndoSnapshot();
-                }
-            });
-
-            const delBtn = document.createElement('button');
-            delBtn.type = 'button';
-            delBtn.className = 'canvas-mini-btn danger';
-            delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
-            delBtn.addEventListener('click', ev => {
-                ev.stopPropagation();
-                removeBlockById(block.id);
-            });
-
-            controls.appendChild(upBtn);
-            controls.appendChild(downBtn);
-            controls.appendChild(delBtn);
 
             wrapper.addEventListener('click', ev => {
                 ev.stopPropagation();
@@ -4437,8 +5491,29 @@ function renderBuilderCanvas() {
                 ev.stopPropagation();
                 APP_STATE.builder.reorderingId = block.id;
             });
+            wrapper.addEventListener('dragover', ev => {
+                if (!APP_STATE.builder.draggedGalleryImage) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+            });
 
-            wrapper.appendChild(controls);
+            wrapper.addEventListener('drop', ev => {
+                const draggedImg = APP_STATE.builder.draggedGalleryImage;
+                if (!draggedImg || !draggedImg.url) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                APP_STATE.builder.draggedGalleryImage = null;
+
+                if (block.type === 'image') {
+                    applyGalleryImageToTarget(draggedImg, block);
+                } else if (block.type === 'button') {
+                    block.mode = 'image';
+                    applyGalleryImageToTarget(draggedImg, block);
+                } else if (block.type === 'product-card') {
+                    applyGalleryImageToTarget(draggedImg, block);
+                }
+            });
+
             containerEl.appendChild(wrapper);
             if (isEditMode && !isParentRow) {
                 containerEl.appendChild(createDropSlot(idx + 1, blocksList, parentSection ? parentSection.id : null));
@@ -4456,14 +5531,14 @@ function renderBuilderCanvas() {
         emptySlot.textContent = 'Haz clic o arrastra bloques aquí para armar tu correo';
         canvas.appendChild(emptySlot);
         ensureLockedCanvasFooterElement(canvas);
-        document.getElementById('campaignHtmlInput').value = '';
+        if (!isDraftBoxOpen) document.getElementById('campaignHtmlInput').value = '';
         syncUndoButtonState();
         return;
     }
 
     renderBlockTree(APP_STATE.builder.blocks, canvas, null);
     ensureLockedCanvasFooterElement(canvas);
-    document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
+    if (!isDraftBoxOpen) document.getElementById('campaignHtmlInput').value = buildHtmlFromBlocks();
     syncUndoButtonState();
 }
 
@@ -4708,55 +5783,41 @@ function setupPinnedBuilderLayout() {
     const rawDrawer = document.getElementById('rawHtmlDrawer');
     const htmlInput = document.getElementById('campaignHtmlInput');
     const applyBtn = document.getElementById('applyRawHtmlButton');
-    const htmlOutput =
-        rawDrawer ||
-        htmlInput?.closest('.divider-block, .grid-panel, .panel-pad, .field-group, section, article, div') ||
-        document.querySelector('.divider-block');
 
     if (actions.body) {
         let row = actions.body.querySelector('.mg-actions-row');
         if (!row) {
             row = document.createElement('div');
             row.className = 'action-row mg-actions-row';
-            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;';
             actions.body.prepend(row);
         }
+        row.style.cssText = 'display:grid;grid-template-columns:minmax(0,38%) minmax(0,62%);gap:0.4rem;align-items:stretch;width:100%;';
 
-        const copyBtn = document.getElementById('copyCanvasHtmlButton');
-        const codeBtn = document.getElementById('toggleRawHtmlButton');
+        let leftStack = row.querySelector('.mg-actions-left-stack');
+        if (!leftStack) {
+            leftStack = document.createElement('div');
+            leftStack.className = 'mg-actions-left-stack';
+            row.prepend(leftStack);
+        }
+        leftStack.style.cssText = 'display:flex;flex-direction:column;gap:0.35rem;min-width:0;';
+
+        let rightStack = row.querySelector('.mg-actions-right-stack');
+        if (!rightStack) {
+            rightStack = document.createElement('div');
+            rightStack.className = 'mg-actions-right-stack';
+            row.appendChild(rightStack);
+        }
+        rightStack.style.cssText = 'display:grid;grid-template-columns:44px minmax(0,1fr);gap:0.35rem;min-width:0;align-items:stretch;';
+
         const saveBtn = document.getElementById('saveCampaignButton');
         const undoBtn = document.getElementById('paletteUndoCanvasButton') || document.getElementById('undoCanvasButton');
         const resetBtn = document.getElementById('resetCampaignButton');
+        const codeBtn = document.getElementById('toggleRawHtmlButton');
+        const copyCanvasBtn = document.getElementById('copyCanvasHtmlButton');
 
-        [saveBtn, undoBtn, resetBtn].forEach(btn => {
-            if (!btn) return;
-            btn.classList.remove('hidden-view');
-            btn.hidden = false;
-            btn.style.display = 'inline-flex';
-            btn.style.visibility = 'visible';
-            if (btn === resetBtn) {
-                btn.setAttribute('aria-label', 'Nueva campaña');
-                btn.title = 'Nueva campaña';
-                btn.innerHTML = '<i class="fa-solid fa-file-circle-plus"></i>';
-            }
-            if (btn.parentElement !== row) row.appendChild(btn);
-        });
-
-        let htmlActionsRow = actions.body.querySelector('.mg-html-actions-row');
-        if (!htmlActionsRow) {
-            htmlActionsRow = document.createElement('div');
-            htmlActionsRow.className = 'action-row mg-html-actions-row';
-            htmlActionsRow.style.cssText = 'display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-top:0.55rem;';
-            actions.body.appendChild(htmlActionsRow);
-        }
-
-        [codeBtn, copyBtn].forEach(btn => {
-            if (!btn) return;
-            btn.classList.remove('hidden-view');
-            btn.hidden = false;
-            btn.style.display = 'inline-flex';
-            btn.style.visibility = 'visible';
-            if (btn.parentElement !== htmlActionsRow) htmlActionsRow.appendChild(btn);
+        if (copyCanvasBtn) copyCanvasBtn.remove();
+        document.querySelectorAll('#mgActionsBody .btn-gold.btn-sm').forEach(btn => {
+            if (btn !== applyBtn && btn !== saveBtn) btn.remove();
         });
 
         let copyHtmlBtn = document.getElementById('mgCopyHtmlActionBtn');
@@ -4768,59 +5829,53 @@ function setupPinnedBuilderLayout() {
             copyHtmlBtn.innerHTML = '<i class="fa-solid fa-copy"></i><span>Copiar HTML</span>';
             copyHtmlBtn.addEventListener('click', copyCanvasHtmlButtonClick);
         }
-        if (copyHtmlBtn.parentElement !== htmlActionsRow) htmlActionsRow.appendChild(copyHtmlBtn);
 
-        let pasteHtmlBtn = document.getElementById('mgPasteHtmlActionBtn');
-        if (!pasteHtmlBtn) {
-            pasteHtmlBtn = document.createElement('button');
-            pasteHtmlBtn.type = 'button';
-            pasteHtmlBtn.id = 'mgPasteHtmlActionBtn';
-            pasteHtmlBtn.className = 'btn-teal btn-sm';
-            pasteHtmlBtn.innerHTML = '<i class="fa-solid fa-paste"></i><span>Pegar HTML</span>';
-            pasteHtmlBtn.addEventListener('click', pasteCanvasHtmlButtonClick);
-        }
-        if (pasteHtmlBtn.parentElement !== htmlActionsRow) htmlActionsRow.appendChild(pasteHtmlBtn);
-
-        const oldClipboardRow = actions.body.querySelector('.mg-clipboard-actions-row');
-        if (oldClipboardRow) oldClipboardRow.remove();
-
-        ensurePasteHtmlDraftBox(actions.body, htmlActionsRow);
-
-        if (htmlOutput && htmlOutput !== actions.body && !actions.body.contains(htmlOutput)) {
-            htmlOutput.classList.remove('grid-panel', 'panel-pad');
-            htmlOutput.style.marginTop = '0.65rem';
-            htmlOutput.querySelectorAll('.panel-bar').forEach(bar => {
-                bar.remove();
-            });
-            actions.body.appendChild(htmlOutput);
-        } else if (htmlInput && !actions.body.contains(htmlInput)) {
-            const wrap = document.createElement('div');
-            wrap.style.marginTop = '0.65rem';
-            wrap.appendChild(htmlInput);
-            if (applyBtn) wrap.appendChild(applyBtn);
-            actions.body.appendChild(wrap);
+        if (codeBtn) {
+            codeBtn.classList.remove('hidden-view', 'btn-gold');
+            codeBtn.classList.add('btn-teal', 'btn-sm');
+            codeBtn.hidden = false;
+            codeBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;gap:0.3rem;width:100%;font-size:12px;padding:0.35rem 0.45rem;';
+            codeBtn.innerHTML = '<i class="fa-solid fa-code"></i><span>Código</span>';
+            codeBtn.onclick = pasteCanvasHtmlButtonClick;
+            if (codeBtn.parentElement !== leftStack) leftStack.appendChild(codeBtn);
         }
 
-        const rawTarget = rawDrawer || htmlInput?.parentElement;
-        if (rawTarget) {
-            if (!rawTarget.dataset.mgDefaultClosed) {
-                rawTarget.dataset.mgDefaultClosed = '1';
-                rawTarget.classList.add('hidden-view');
-                rawTarget.style.display = 'none';
-            }
-            if (codeBtn && !codeBtn.dataset.mgRawBound) {
-                codeBtn.dataset.mgRawBound = '1';
-                codeBtn.addEventListener('click', () => {
-                    requestAnimationFrame(() => {
-                        const isHidden = rawTarget.classList.contains('hidden-view');
-                        if (isHidden) {
-                            rawTarget.style.display = 'none';
-                        } else {
-                            ensureRawHtmlDrawerVisible(rawDrawer, htmlInput, applyBtn, actions.body);
-                        }
-                    });
-                });
-            }
+        if (copyHtmlBtn.parentElement !== leftStack) {
+            leftStack.appendChild(copyHtmlBtn);
+        }
+        copyHtmlBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;gap:0.3rem;width:100%;font-size:12px;padding:0.35rem 0.45rem;';
+
+        if (resetBtn) {
+            resetBtn.classList.remove('hidden-view', 'btn-gold');
+            resetBtn.classList.add('btn-teal', 'btn-sm');
+            resetBtn.hidden = false;
+            resetBtn.setAttribute('aria-label', 'Nueva campaña');
+            resetBtn.title = 'Nueva campaña';
+            resetBtn.innerHTML = '<i class="fa-solid fa-file-circle-plus"></i><span>Nueva</span>';
+            resetBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;gap:0.3rem;width:100%;font-size:12px;padding:0.35rem 0.45rem;';
+            if (resetBtn.parentElement !== leftStack) leftStack.appendChild(resetBtn);
+        }
+
+        if (undoBtn) {
+            undoBtn.classList.remove('hidden-view');
+            undoBtn.hidden = false;
+            undoBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;writing-mode:vertical-rl;text-orientation:mixed;width:100%;height:100%;padding:0.4rem 0.2rem;';
+            if (undoBtn.parentElement !== rightStack) rightStack.appendChild(undoBtn);
+        }
+
+        if (saveBtn) {
+            saveBtn.classList.remove('hidden-view');
+            saveBtn.hidden = false;
+            saveBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;gap:0.4rem;width:100%;height:100%;';
+            if (saveBtn.parentElement !== rightStack) rightStack.appendChild(saveBtn);
+        }
+
+        actions.body.querySelectorAll('.mg-html-actions-row, .mg-clipboard-actions-row, #mgPasteHtmlActionBtn').forEach(el => el.remove());
+
+        const draftBox = ensurePasteHtmlDraftBox(actions.body, row);
+        if (rawDrawer && rawDrawer !== draftBox) rawDrawer.style.display = 'none';
+        if (htmlInput && applyBtn && draftBox && !draftBox.contains(htmlInput)) {
+            draftBox.prepend(htmlInput);
         }
     }
     if (actions.panel.parentElement !== stack) stack.appendChild(actions.panel);

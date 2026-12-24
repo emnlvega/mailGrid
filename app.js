@@ -31,7 +31,8 @@ function computeContentHash(str) {
     return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-const APP_STATE = {
+var APP_STATE = window.APP_STATE || (window.APP_STATE = {});
+Object.assign(APP_STATE, {
     sessionToken: null,
     activeSection: 'schedules',
     selectedFilterCategory: '',
@@ -82,7 +83,7 @@ const APP_STATE = {
     contactsPage: 1,
     contactsPageSize: 24,
     lastSelectedContactId: null
-};
+});
 
 const RECORD_MODELS = {
     categories: {
@@ -120,6 +121,9 @@ const RECORD_MODELS = {
             _id: 'scheduleIdInput',
             campaignId: 'scheduleCampaignSelect'
         }
+    },
+    images: {
+        formIds: {}
     }
 };
 
@@ -1406,12 +1410,13 @@ function refreshSelectorOptions() {
 }
 
 function syncSectionFromUrl() {
+    const state = window.APP_STATE || APP_STATE;
     const validSections = new Set(['schedules', 'campaigns', 'categories', 'contacts', 'stats', 'wixlogs']);
     const rawHash = String(window.location.hash || '').replace(/^#\/?/, '').split(/[?#]/)[0].toLowerCase();
     if (validSections.has(rawHash)) {
-        APP_STATE.activeSection = rawHash;
+        state.activeSection = rawHash;
     }
-    return APP_STATE.activeSection;
+    return state.activeSection;
 }
 
 function initSectionRouting() {
@@ -1483,6 +1488,8 @@ function showAppDialog(options = {}) {
     const title = options.title || preset.title;
     const message = options.message || options.text || '';
     const iconClass = options.icon || preset.icon;
+    const zIndex = Number(options.zIndex) || 2147483647;
+    const hasInput = Boolean(options.input);
 
     const actions = Array.isArray(options.actions) && options.actions.length
         ? options.actions
@@ -1503,7 +1510,7 @@ function showAppDialog(options = {}) {
 
         const overlay = document.createElement('div');
         overlay.id = 'mgAppDialogOverlay';
-        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(5,8,12,0.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;z-index:2147483647;padding:1rem;';
+        overlay.style.cssText = `position:fixed;inset:0;background:rgba(5,8,12,0.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;z-index:${zIndex};padding:1rem;`;
 
         const box = document.createElement('div');
         box.className = 'grid-panel panel-pad';
@@ -1523,7 +1530,7 @@ function showAppDialog(options = {}) {
         closeBtn.className = 'btn-danger-sm';
         closeBtn.setAttribute('aria-label', 'Cerrar');
         closeBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
-        closeBtn.addEventListener('click', () => finish('close'));
+        closeBtn.addEventListener('click', () => finish(hasInput ? { action: 'close', value: '' } : 'close'));
 
         bar.appendChild(badge);
         bar.appendChild(closeBtn);
@@ -1532,11 +1539,38 @@ function showAppDialog(options = {}) {
         const body = document.createElement('div');
         body.style.cssText = 'display:flex;flex-direction:column;gap:1rem;';
 
-        const textEl = document.createElement('p');
-        textEl.className = 'muted-copy';
-        textEl.style.cssText = 'color:var(--text-main);font-size:0.9rem;margin:0;white-space:pre-line;';
-        textEl.textContent = message;
-        body.appendChild(textEl);
+        if (message) {
+            const textEl = document.createElement('p');
+            textEl.className = 'muted-copy';
+            textEl.style.cssText = 'color:var(--text-main);font-size:0.9rem;margin:0;white-space:pre-line;';
+            textEl.textContent = message;
+            body.appendChild(textEl);
+        }
+
+        let inputEl = null;
+        if (hasInput) {
+            const inputCfg = typeof options.input === 'object' ? options.input : {};
+            const group = document.createElement('div');
+            group.className = 'field-group';
+            if (inputCfg.label) {
+                const lbl = document.createElement('label');
+                lbl.textContent = inputCfg.label;
+                group.appendChild(lbl);
+            }
+            inputEl = document.createElement('input');
+            inputEl.type = inputCfg.type || 'text';
+            inputEl.className = 'grid-input';
+            inputEl.value = inputCfg.value !== undefined ? String(inputCfg.value) : '';
+            inputEl.placeholder = inputCfg.placeholder || '';
+            inputEl.addEventListener('keydown', ev => {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    finish({ action: 'ok', value: inputEl.value });
+                }
+            });
+            group.appendChild(inputEl);
+            body.appendChild(group);
+        }
 
         const footer = document.createElement('div');
         footer.className = 'action-row';
@@ -1548,7 +1582,14 @@ function showAppDialog(options = {}) {
             btn.className = act.variant === 'gold' ? 'btn-gold btn-sm' : 'btn-teal btn-sm';
             if (act.borderColor) btn.style.borderColor = act.borderColor;
             btn.textContent = act.label;
-            btn.addEventListener('click', () => finish(act.value !== undefined ? act.value : act.id));
+            btn.addEventListener('click', () => {
+                const val = act.value !== undefined ? act.value : act.id;
+                if (hasInput) {
+                    finish({ action: val, value: inputEl ? inputEl.value : '' });
+                } else {
+                    finish(val);
+                }
+            });
             footer.appendChild(btn);
         });
 
@@ -1557,15 +1598,21 @@ function showAppDialog(options = {}) {
         overlay.appendChild(box);
 
         overlay.addEventListener('click', ev => {
-            if (ev.target === overlay) finish('close');
+            if (ev.target === overlay) finish(hasInput ? { action: 'close', value: '' } : 'close');
         });
 
         const onKeyDown = ev => {
-            if (ev.key === 'Escape') finish('close');
+            if (ev.key === 'Escape') finish(hasInput ? { action: 'close', value: '' } : 'close');
         };
         document.addEventListener('keydown', onKeyDown);
 
         document.body.appendChild(overlay);
+        if (inputEl) {
+            requestAnimationFrame(() => {
+                inputEl.focus();
+                inputEl.select();
+            });
+        }
     });
 }
 
