@@ -1416,7 +1416,7 @@ async function createSchedulesFromSelection() {
     ensureScheduleNameInput();
     const selEl = document.getElementById('scheduleCampaignSelect');
     const campaignId = String(selEl?.value || '').trim();
-    const scheduleName = String(document.getElementById('scheduleNameInput')?.value || '').trim();
+    const rawScheduleName = String(document.getElementById('scheduleNameInput')?.value || '').trim();
     const catArray = Array.from(APP_STATE.pickedScheduleCategories);
     const categoryIds = JSON.stringify(catArray);
     const editId = String(document.getElementById('scheduleIdInput')?.value || '').trim();
@@ -1438,6 +1438,9 @@ async function createSchedulesFromSelection() {
     }
 
     const camp = (APP_STATE.records.campaigns || []).find(c => String(c._id) === campaignId);
+    const campTitle = String(camp?.title || '').trim() || 'Campaña';
+    const scheduleName = rawScheduleName || `Schedule ${campTitle}`;
+
     const activeCount = countActiveContactsForCategories(catArray);
     if (!String(camp?.title || '').trim() || !String(camp?.htmlContent || '').trim()) {
         notifyStatus('Aviso: campaña sin asunto o sin contenido HTML');
@@ -1486,7 +1489,7 @@ async function createSchedulesFromSelection() {
             ...(existing || {}),
             _id: editId,
             ...scheduleData,
-            name: scheduleName || String(existing?.name || '').trim(),
+            name: rawScheduleName || String(existing?.name || '').trim() || scheduleName,
             status: nextStatus,
             sentLogs: preservedLogs
         });
@@ -2191,8 +2194,46 @@ function renderWeeklyTimeline() {
     const weekOffset = Number(APP_STATE.weekOffset || 0);
     const monday = getWeekMonday(weekOffset);
     const dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-    const schedules = (APP_STATE.records.schedules || []).slice().sort((a, b) =>
-        new Date(b.scheduledAt) - new Date(a.scheduledAt)
+
+    const activeSchedules = (APP_STATE.records.schedules || []).map(sch => ({
+        ...sch,
+        __isDeleted: false
+    }));
+    const activeIds = new Set(
+        activeSchedules.map(s => String(s.originalScheduleId || s._id || '').trim()).filter(Boolean)
+    );
+    const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : Array.isArray(APP_STATE.deletedSchedules)
+            ? APP_STATE.deletedSchedules
+            : [];
+    const sentArchivedSchedules = rawDeleted
+        .filter(sch => {
+            const key = String(sch.originalScheduleId || sch._id || '').trim();
+            if (key && activeIds.has(key)) return false;
+            let parsedLogs = [];
+            try {
+                parsedLogs = typeof sch.sentLogs === 'string'
+                    ? JSON.parse(sch.sentLogs || '[]')
+                    : (Array.isArray(sch.sentLogs) ? sch.sentLogs : []);
+            } catch (e) {
+                parsedLogs = [];
+            }
+            const hasSentEntry = Array.isArray(parsedLogs) && parsedLogs.some(l => {
+                const st = String((l && l.status) || '').toLowerCase();
+                return !st || st === 'sent' || st === 'delivered';
+            });
+            return String(sch.status || '').toLowerCase() === 'sent' || hasSentEntry;
+        })
+        .map(sch => ({
+            ...sch,
+            _id: sch.originalScheduleId || sch._id || `deleted-${sch.deletedAt || ''}`,
+            status: 'sent',
+            __isDeleted: true
+        }));
+
+    const schedules = [...activeSchedules, ...sentArchivedSchedules].sort((a, b) =>
+        new Date(a.scheduledAt) - new Date(b.scheduledAt)
     );
 
     const weekPagesSig = Array.from({ length: 7 }, (_, i) => {
@@ -2203,8 +2244,85 @@ function renderWeeklyTimeline() {
     const sig = `${weekOffset}|${weekPagesSig}|` + schedules.map(sch => {
         const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const prog = getScheduleAudienceProgress(sch);
-        return `${sch._id}:${sch.name || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+        return `${sch._id}:${sch.__isDeleted}:${sch.name || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${prog.pending}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
+
+    const attachToolbar = (card, sch) => {
+        const failedEmails = getFailedScheduleEmails(sch);
+        const toolbar = document.createElement('div');
+        toolbar.className = 'timeline-event-toolbar';
+        toolbar.style.cssText = 'position:relative;z-index:2;display:flex;align-items:center;gap:0.25rem;margin-top:auto;flex-shrink:0;';
+
+        const runBtn = document.createElement('button');
+        runBtn.type = 'button';
+        runBtn.className = 'timeline-mini-icon';
+        runBtn.title = 'Ejecutar lote ahora';
+        runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+        runBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            runScheduleNow(sch);
+        });
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'timeline-mini-icon';
+        editBtn.title = 'Editar';
+        editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+        editBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            populateFormValues('schedules', sch);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'timeline-mini-icon';
+        delBtn.title = 'Eliminar';
+        delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+        delBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            if (APP_STATE.selectedTimelineEventId === sch._id) {
+                APP_STATE.selectedTimelineEventId = null;
+            }
+            deleteRecordClick('schedules', sch._id);
+        });
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'timeline-mini-icon';
+        retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
+        retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
+        retryBtn.addEventListener('click', async ev => {
+            ev.stopPropagation();
+            const emailsToRetry = getFailedScheduleEmails(sch);
+            if (!emailsToRetry.length) {
+                notifyStatus('Sin fallidos registrados');
+                return;
+            }
+            try {
+                await callBackend('api', {
+                    entity: 'schedules',
+                    action: 'retryFailed',
+                    payload: {
+                        scheduleId: sch._id,
+                        emails: emailsToRetry
+                    }
+                });
+                await syncRecord('schedules', 'list');
+                if (typeof fetchWixLogs === 'function') {
+                    await fetchWixLogs(false);
+                }
+                notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
+            } catch (err) {
+                notifyStatus('ERROR');
+            }
+        });
+
+        toolbar.appendChild(runBtn);
+        toolbar.appendChild(editBtn);
+        toolbar.appendChild(delBtn);
+        toolbar.appendChild(retryBtn);
+        card.appendChild(toolbar);
+    };
 
     if (container.dataset.renderedSig === sig && container.querySelector('.timeline-week-grid')) {
         container.querySelectorAll('.timeline-event-card').forEach(card => {
@@ -2215,82 +2333,7 @@ function renderWeeklyTimeline() {
                 existingToolbar.remove();
             } else if (isSelected && !existingToolbar) {
                 const sch = schedules.find(s => s._id === schId);
-                if (!sch) return;
-                const failedEmails = getFailedScheduleEmails(sch);
-                const toolbar = document.createElement('div');
-                toolbar.className = 'timeline-event-toolbar';
-                toolbar.style.position = 'relative';
-                toolbar.style.zIndex = '1';
-
-                const runBtn = document.createElement('button');
-                runBtn.type = 'button';
-                runBtn.className = 'timeline-mini-icon';
-                runBtn.title = 'Ejecutar lote ahora';
-                runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
-                runBtn.addEventListener('click', ev => {
-                    ev.stopPropagation();
-                    runScheduleNow(sch);
-                });
-
-                const editBtn = document.createElement('button');
-                editBtn.type = 'button';
-                editBtn.className = 'timeline-mini-icon';
-                editBtn.title = 'Editar';
-                editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
-                editBtn.addEventListener('click', ev => {
-                    ev.stopPropagation();
-                    populateFormValues('schedules', sch);
-                });
-
-                const delBtn = document.createElement('button');
-                delBtn.type = 'button';
-                delBtn.className = 'timeline-mini-icon';
-                delBtn.title = 'Eliminar';
-                delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
-                delBtn.addEventListener('click', ev => {
-                    ev.stopPropagation();
-                    if (APP_STATE.selectedTimelineEventId === sch._id) {
-                        APP_STATE.selectedTimelineEventId = null;
-                    }
-                    deleteRecordClick('schedules', sch._id);
-                });
-
-                const retryBtn = document.createElement('button');
-                retryBtn.type = 'button';
-                retryBtn.className = 'timeline-mini-icon';
-                retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
-                retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
-                retryBtn.addEventListener('click', async ev => {
-                    ev.stopPropagation();
-                    const emailsToRetry = getFailedScheduleEmails(sch);
-                    if (!emailsToRetry.length) {
-                        notifyStatus('Sin fallidos registrados');
-                        return;
-                    }
-                    try {
-                        await callBackend('api', {
-                            entity: 'schedules',
-                            action: 'retryFailed',
-                            payload: {
-                                scheduleId: sch._id,
-                                emails: emailsToRetry
-                            }
-                        });
-                        await syncRecord('schedules', 'list');
-                        if (typeof fetchWixLogs === 'function') {
-                            await fetchWixLogs(false);
-                        }
-                        notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
-                    } catch (err) {
-                        notifyStatus('ERROR');
-                    }
-                });
-
-                toolbar.appendChild(runBtn);
-                toolbar.appendChild(editBtn);
-                toolbar.appendChild(delBtn);
-                toolbar.appendChild(retryBtn);
-                card.appendChild(toolbar);
+                if (sch && !sch.__isDeleted) attachToolbar(card, sch);
             }
         });
         renderAllSchedulesList();
@@ -2386,6 +2429,7 @@ function renderWeeklyTimeline() {
         col.style.display = 'flex';
         col.style.flexDirection = 'column';
         col.style.height = '100%';
+        col.style.minWidth = '0';
 
         const header = document.createElement('div');
         header.className = 'timeline-day-header';
@@ -2422,6 +2466,7 @@ function renderWeeklyTimeline() {
         eventsWrap.style.minHeight = `${fixedDayEventsHeight}px`;
         eventsWrap.style.maxHeight = `${fixedDayEventsHeight}px`;
         eventsWrap.style.overflow = 'hidden';
+        eventsWrap.style.minWidth = '0';
 
         if (!daySchedules.length) {
             const emptySlot = document.createElement('div');
@@ -2433,6 +2478,9 @@ function renderWeeklyTimeline() {
         dayPageSchedules.forEach(sch => {
             const dt = new Date(sch.scheduledAt);
             const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
+            const prog = getScheduleAudienceProgress(sch);
+            const statusLower = String(sch.status || '').toLowerCase();
+            const isCompleted = statusLower === 'sent' || (prog.total > 0 && prog.pending === 0);
             const campColor = (camp && camp.color) || '#34d399';
             const comp = getCompanyMeta(camp && camp.company);
             const catIds = JSON.parse(sch.categoryIds || '[]');
@@ -2447,28 +2495,41 @@ function renderWeeklyTimeline() {
                 .map(c => c.name)
                 .filter(Boolean)
                 .join(', ');
-            const prog = getScheduleAudienceProgress(sch);
             const backdropHtml = buildCampaignBackdropHtml(camp && camp.htmlContent, campColor);
             const customName = String(sch.name || '').trim();
             const campTitle = camp ? camp.title : 'Campaña';
+            const fullTitleText = customName ? `${customName} · ${campTitle}` : campTitle;
 
             const evCard = document.createElement('div');
             evCard.className = 'timeline-event-card';
             evCard.dataset.scheduleId = sch._id;
+            evCard.title = fullTitleText;
             evCard.style.setProperty('--camp-color', campColor);
             evCard.style.position = 'relative';
             evCard.style.overflow = 'hidden';
             evCard.style.height = `${dayCardHeightPx}px`;
             evCard.style.flexShrink = '0';
+            evCard.style.minWidth = '0';
+            evCard.style.display = 'flex';
+            evCard.style.flexDirection = 'column';
+            evCard.style.justifyContent = 'space-between';
+            evCard.style.gap = '0.18rem';
+
+            if (isCompleted) {
+                evCard.style.filter = 'grayscale(50%)';
+            }
 
             if (backdropHtml) {
                 evCard.insertAdjacentHTML('afterbegin', backdropHtml);
+                if (isCompleted) {
+                    const backdropEl = evCard.querySelector('.mg-card-html-backdrop');
+                    if (backdropEl) backdropEl.style.filter = 'grayscale(50%) contrast(1.08)';
+                }
             }
 
             const headRow = document.createElement('div');
             headRow.className = 'timeline-event-head';
-            headRow.style.position = 'relative';
-            headRow.style.zIndex = '1';
+            headRow.style.cssText = 'position:relative;z-index:1;flex-shrink:0;min-width:0;';
 
             const timeWrap = document.createElement('div');
             timeWrap.className = 'timeline-event-time-wrap';
@@ -2487,100 +2548,25 @@ function renderWeeklyTimeline() {
 
             const titleEl = document.createElement('div');
             titleEl.className = 'timeline-event-title';
-            titleEl.style.position = 'relative';
-            titleEl.style.zIndex = '1';
-            titleEl.textContent = customName ? `${customName} · ${campTitle}` : campTitle;
+            titleEl.style.cssText = 'position:relative;z-index:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;';
+            titleEl.textContent = fullTitleText;
 
             const catsEl = document.createElement('div');
             catsEl.className = 'timeline-event-cats';
-            catsEl.style.position = 'relative';
-            catsEl.style.zIndex = '1';
-            catsEl.textContent = `${catNames || 'Todas'} · ${prog.sent}/${prog.total} (${prog.pct}%) · ${sch.status || 'pending'}`;
+            catsEl.style.cssText = 'position:relative;z-index:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;';
+            catsEl.textContent = `${catNames || 'Todas'} · ${prog.sent}/${prog.total} (${prog.pct}%) · ${isCompleted ? 'sent' : (sch.status || 'pending')}`;
 
             evCard.appendChild(headRow);
             evCard.appendChild(titleEl);
             evCard.appendChild(catsEl);
 
-            if (APP_STATE.selectedTimelineEventId === sch._id) {
-                const failedEmails = getFailedScheduleEmails(sch);
-                const toolbar = document.createElement('div');
-                toolbar.className = 'timeline-event-toolbar';
-                toolbar.style.position = 'relative';
-                toolbar.style.zIndex = '1';
-
-                const runBtn = document.createElement('button');
-                runBtn.type = 'button';
-                runBtn.className = 'timeline-mini-icon';
-                runBtn.title = 'Ejecutar lote ahora';
-                runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
-                runBtn.addEventListener('click', ev => {
-                    ev.stopPropagation();
-                    runScheduleNow(sch);
-                });
-
-                const editBtn = document.createElement('button');
-                editBtn.type = 'button';
-                editBtn.className = 'timeline-mini-icon';
-                editBtn.title = 'Editar';
-                editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
-                editBtn.addEventListener('click', ev => {
-                    ev.stopPropagation();
-                    populateFormValues('schedules', sch);
-                });
-
-                const delBtn = document.createElement('button');
-                delBtn.type = 'button';
-                delBtn.className = 'timeline-mini-icon';
-                delBtn.title = 'Eliminar';
-                delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
-                delBtn.addEventListener('click', ev => {
-                    ev.stopPropagation();
-                    if (APP_STATE.selectedTimelineEventId === sch._id) {
-                        APP_STATE.selectedTimelineEventId = null;
-                    }
-                    deleteRecordClick('schedules', sch._id);
-                });
-
-                const retryBtn = document.createElement('button');
-                retryBtn.type = 'button';
-                retryBtn.className = 'timeline-mini-icon';
-                retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
-                retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
-                retryBtn.addEventListener('click', async ev => {
-                    ev.stopPropagation();
-                    const emailsToRetry = getFailedScheduleEmails(sch);
-                    if (!emailsToRetry.length) {
-                        notifyStatus('Sin fallidos registrados');
-                        return;
-                    }
-                    try {
-                        await callBackend('api', {
-                            entity: 'schedules',
-                            action: 'retryFailed',
-                            payload: {
-                                scheduleId: sch._id,
-                                emails: emailsToRetry
-                            }
-                        });
-                        await syncRecord('schedules', 'list');
-                        if (typeof fetchWixLogs === 'function') {
-                            await fetchWixLogs(false);
-                        }
-                        notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
-                    } catch (err) {
-                        notifyStatus('ERROR');
-                    }
-                });
-
-                toolbar.appendChild(runBtn);
-                toolbar.appendChild(editBtn);
-                toolbar.appendChild(delBtn);
-                toolbar.appendChild(retryBtn);
-                evCard.appendChild(toolbar);
+            if (!sch.__isDeleted && APP_STATE.selectedTimelineEventId === sch._id) {
+                attachToolbar(evCard, sch);
             }
 
             evCard.addEventListener('click', ev => {
                 ev.stopPropagation();
+                if (sch.__isDeleted) return;
                 APP_STATE.selectedTimelineEventId =
                     APP_STATE.selectedTimelineEventId === sch._id ? null : sch._id;
                 renderWeeklyTimeline();

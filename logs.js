@@ -540,6 +540,8 @@ function renderSentCampaignDetailModal(entry) {
                 const isWebhookRow = String(srcLabel).toLowerCase() === 'post_brevowebhook';
                 const isDeletedRow = String(srcLabel).toUpperCase() === 'DELETED_SCHEDULE';
                 const delMeta = isDeletedRow ? getDeletedScheduleMeta(l) : null;
+                const specialMeta = !delMeta ? getLogSpecialStyleMeta(srcLabel, sev) : null;
+                const styleMeta = delMeta || specialMeta;
                 const ts = formatTijuanaLogTimestamp(l.timestamp || l.dateIso || l.date || l._createdDate || '');
                 const rawMsg = l.message ?? l.msg ?? l.text ?? l.log ?? l.details ?? l;
                 const fullMsg = typeof rawMsg === 'string' ? rawMsg : JSON.stringify(rawMsg);
@@ -554,23 +556,23 @@ function renderSentCampaignDetailModal(entry) {
                 const rk = `camp_log_${idx}`;
                 rowKeys.push(rk);
                 const isOpen = state.openRows.has(rk);
-                const borderColor = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : 'var(--border)');
-                const accentLeft = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : (logType.color || 'var(--border)'));
-                const bgColor = delMeta ? delMeta.rowBg : 'transparent';
-                const tagLabel = delMeta ? delMeta.badgeText : sev.label;
-                const filterStyle = delMeta && delMeta.grayscale ? 'filter:grayscale(100%);' : '';
+                const borderColor = styleMeta ? styleMeta.rowBorder : (sev.isError ? '#f43f5e' : 'var(--border)');
+                const accentLeft = styleMeta ? styleMeta.rowBorder : (sev.isError ? '#f43f5e' : (logType.color || 'var(--border)'));
+                const bgColor = styleMeta ? styleMeta.rowBg : 'transparent';
+                const tagLabel = styleMeta ? styleMeta.badgeText : sev.label;
+                const filterStyle = styleMeta && styleMeta.grayscale ? 'filter:grayscale(100%);' : '';
                 const typeDotHtml = logType.color
                     ? `<span title="${escapeHtmlBasic(logType.label || logType.key)}" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${escapeHtmlBasic(logType.color)};opacity:0.85;flex-shrink:0;"></span>`
                     : '';
 
                 return `
-                    <div class="wix-log-item ${sev.isError ? 'is-error' : ''}" data-scd-toggle-row="${escapeHtmlBasic(rk)}" style="cursor:pointer;border:1px solid ${borderColor};border-left:3px solid ${accentLeft};background:${bgColor};${filterStyle}">
+                    <div class="wix-log-item ${sev.isError ? 'is-error' : ''}" data-scd-toggle-row="${escapeHtmlBasic(rk)}" style="cursor:pointer;border:1px solid ${borderColor};border-left:4px solid ${accentLeft};background:${bgColor};${filterStyle}">
                         <div class="wix-log-head">
                             <div class="wix-log-head-left">
                                 <span class="mono-tag">#${idx + 1}</span>
                                 ${typeDotHtml}
-                                <span class="mono-tag" style="${delMeta ? `color:${delMeta.accent};border-color:${delMeta.accent};` : ''}">[${escapeHtmlBasic(tagLabel)}]</span>
-                                <strong class="wix-log-summary" style="${delMeta ? `color:${delMeta.accent};` : ''}">${displayHtml}</strong>
+                                <span class="mono-tag" style="${styleMeta ? `color:${styleMeta.accent};border-color:${styleMeta.accent};` : ''}">[${escapeHtmlBasic(tagLabel)}]</span>
+                                <strong class="wix-log-summary" style="${styleMeta ? `color:${styleMeta.accent};` : ''}">${displayHtml}</strong>
                             </div>
                             <div class="wix-log-head-right">
                                 <span>${escapeHtmlBasic(ts)}</span>
@@ -789,6 +791,24 @@ function renderSentCampaignDetailModal(entry) {
     document.body.appendChild(overlay);
 }
 
+function resolveButtonLabelFromCampaignHtml(htmlContent = '', linkUrl = '') {
+    const target = String(linkUrl || '').trim();
+    const html = String(htmlContent || '');
+    if (!target || !html) return '';
+
+    const escapedTarget = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const anchorRegex = new RegExp(`<a\\b[^>]*href=["']${escapedTarget}["'][^>]*>([\\s\\S]*?)<\\/a>`, 'i');
+    const match = html.match(anchorRegex);
+    if (!match) return '';
+
+    const inner = match[1] || '';
+    const altMatch = inner.match(/\balt=["']([^"']+)["']/i);
+    if (altMatch && altMatch[1].trim()) return altMatch[1].trim();
+
+    const textOnly = inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return textOnly;
+}
+
 function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
     const text = String(rawMsg || '');
     const deletedSchedules = Array.isArray(APP_STATE.DeletedSchedules)
@@ -863,6 +883,10 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
         'Sin campaña'
     ).trim();
 
+    if (!matchedCamp && campaignName && campaignName !== 'Sin campaña') {
+        matchedCamp = campaigns.find(c => String(c.title || '').trim().toLowerCase() === campaignName.toLowerCase()) || null;
+    }
+
     let actionPhrase = '';
     let rawEventType = '';
     if (prefixMatch) {
@@ -883,8 +907,6 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
         actionPhrase = stripped || 'evento de webhook registrado.';
     }
 
-    const summary = `webHook: ${scheduleName} - ${campaignName}: ${actionPhrase}`;
-
     const logMs = new Date(entry.timestamp || entry.dateIso || entry.date || entry._createdDate || 0).getTime();
     const matchingRawEvents = whEvents.filter(ev => {
         if (!ev) return false;
@@ -897,6 +919,47 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
         return false;
     });
 
+    const campHtml = String((matchedCamp && matchedCamp.htmlContent) || '');
+    const msgAltMatch = text.match(/bot[oó]n de:\s*"([^"]+)"/i);
+    const msgAlt = msgAltMatch && msgAltMatch[1] ? msgAltMatch[1].trim() : '';
+
+    const normalizeUrl = u => {
+        try {
+            const parsed = new URL(String(u || '').trim());
+            return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '').toLowerCase();
+        } catch (e) {
+            return String(u || '').trim().split('?')[0].replace(/\/+$/, '').toLowerCase();
+        }
+    };
+
+    const extractAltFromHtml = (html, link) => {
+        if (!html) return '';
+        const anchors = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].map(m => {
+            const hrefM = String(m[1] || '').match(/\bhref=["']([^"']+)["']/i);
+            const altM = String(m[2] || '').match(/\balt=["']([^"']+)["']/i);
+            const textOnly = String(m[2] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            const rawAlt = altM && altM[1] ? altM[1].trim() : '';
+            const label = (rawAlt && rawAlt.toLowerCase() !== 'imagen') ? rawAlt : (textOnly || rawAlt);
+            return {
+                href: hrefM && hrefM[1] ? hrefM[1].trim() : '',
+                label
+            };
+        }).filter(a => a.label);
+
+        if (link) {
+            const cleanLink = String(link).trim();
+            const exact = anchors.find(a => a.href === cleanLink);
+            if (exact) return exact.label;
+            const normTarget = normalizeUrl(cleanLink);
+            const byNorm = anchors.find(a => a.href && normalizeUrl(a.href) === normTarget);
+            if (byNorm) return byNorm.label;
+        }
+        const nonGeneric = anchors.find(a => a.label.toLowerCase() !== 'imagen');
+        return (nonGeneric && nonGeneric.label) || (anchors[0] && anchors[0].label) || '';
+    };
+
+    const fallbackCampaignAlt = extractAltFromHtml(campHtml, '');
+
     const parsedPayloads = matchingRawEvents.map(ev => {
         let rawObj = ev;
         if (ev && typeof ev.rawPayload === 'string' && ev.rawPayload.trim()) {
@@ -906,12 +969,26 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
                 rawObj = ev;
             }
         }
+        const evTypeLower = String(ev.eventType || rawObj.event || '').toLowerCase();
+        const isClick = evTypeLower.includes('click');
+        const linkVal = ev.link || rawObj.link || '';
+        let altVal = '';
+        if (isClick) {
+            const resolvedByFn = linkVal ? resolveButtonLabelFromCampaignHtml(campHtml, linkVal) : '';
+            const resolvedByHtml = extractAltFromHtml(campHtml, linkVal);
+            const savedAlt = ev.alt || rawObj.alt || rawObj.buttonAlt || rawObj.button_alt || '';
+            const candidateAlt = savedAlt || resolvedByFn || resolvedByHtml || fallbackCampaignAlt;
+            altVal = String(candidateAlt || '').trim().toLowerCase() === 'imagen'
+                ? (resolvedByHtml || fallbackCampaignAlt || 'Imagen')
+                : String(candidateAlt || '').trim();
+        }
         return {
             eventType: ev.eventType || rawObj.event || '',
             email: ev.email || rawObj.email || '',
             subject: ev.subject || rawObj.subject || '',
             messageId: ev.messageId || rawObj['message-id'] || '',
-            link: ev.link || rawObj.link || '',
+            link: linkVal,
+            alt: altVal,
             reason: ev.reason || rawObj.reason || '',
             ip: ev.ip || rawObj.ip || '',
             userAgent: ev.userAgent || rawObj['user-agent'] || '',
@@ -919,6 +996,21 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
             rawWebhook: rawObj
         };
     });
+
+    const firstClick = parsedPayloads.find(p => String(p.eventType || '').toLowerCase().includes('click'));
+    const firstClickAlt = (firstClick && firstClick.alt) || (msgAlt && msgAlt.toLowerCase() !== 'imagen' ? msgAlt : '') || fallbackCampaignAlt;
+
+    if (firstClickAlt) {
+        if (actionPhrase.includes('hizo clic en un enlace de la campaña')) {
+            actionPhrase = actionPhrase.replace('hizo clic en un enlace de la campaña', `hizo clic en el botón de: "${firstClickAlt}"`);
+        } else if (/bot[oó]n de:\s*"imagen"/i.test(actionPhrase) && firstClickAlt.toLowerCase() !== 'imagen') {
+            actionPhrase = actionPhrase.replace(/bot[oó]n de:\s*"imagen"/i, `botón de: "${firstClickAlt}"`);
+        }
+    }
+
+    actionPhrase = actionPhrase.replace(/("\.)+/g, '"').replace(/\.\.+/g, '.');
+
+    const summary = `webHook: ${scheduleName} - ${campaignName}: ${actionPhrase}`;
 
     const detailLines = [
         `Schedule: ${scheduleName}`,
@@ -928,7 +1020,7 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
     ];
     if (parsedPayloads.length) {
         parsedPayloads.forEach((p, idx) => {
-            detailLines.push(`Evento #${idx + 1}: ${p.eventType || 'evento'}${p.link ? ` | Link: ${p.link}` : ''}${p.reason ? ` | Motivo: ${p.reason}` : ''}${p.ip ? ` | IP: ${p.ip}` : ''}`);
+            detailLines.push(`Evento #${idx + 1}: ${p.eventType || 'evento'}${p.alt ? ` | Alt: ${p.alt}` : ''}${p.link ? ` | Link: ${p.link}` : ''}${p.reason ? ` | Motivo: ${p.reason}` : ''}${p.ip ? ` | IP: ${p.ip}` : ''}`);
         });
         detailLines.push(`Raw webhook:\n${JSON.stringify(parsedPayloads.length === 1 ? parsedPayloads[0].rawWebhook : parsedPayloads.map(x => x.rawWebhook), null, 2)}`);
     } else {
@@ -2118,7 +2210,7 @@ function resolveLogTypeStyle(entry = {}, rawMsg = '') {
     if (text.includes('abierto la campaña') || text.includes('"open"') || text.includes('opened')) {
         return { key: 'open', label: 'OPEN', color: campColor || '#38bdf8' };
     }
-    if (text.includes('clic en un enlace') || text.includes('"click"') || text.includes('clicked')) {
+    if (text.includes('clic en un enlace') || text.includes('clic en el botón') || text.includes('"click"') || text.includes('clicked')) {
         return { key: 'click', label: 'CLICK', color: '#a855f7' };
     }
     if (text.includes('recibió la campaña') || text.includes('"delivered"') || text.includes('delivered')) {
@@ -2143,6 +2235,29 @@ function resolveLogTypeStyle(entry = {}, rawMsg = '') {
         return { key: 'webhook', label: 'WEBHOOK', color: campColor || '#14b8a6' };
     }
     return { key: 'other', label: '', color: campColor || '' };
+}
+
+function getLogSpecialStyleMeta(srcLabel = '', sev = {}) {
+    const srcLower = String(srcLabel || '').trim().toLowerCase();
+    if (srcLower === 'schedule_sent') {
+        return {
+            accent: '#10b981',
+            badgeText: 'SCHEDULE ENVIADO',
+            rowBg: 'rgba(16, 185, 129, 0.14)',
+            rowBorder: '#10b981',
+            grayscale: false
+        };
+    }
+    if (srcLower === 'post_unsubscribe') {
+        return {
+            accent: '#ff4d4d',
+            badgeText: 'UNSUBSCRIBE',
+            rowBg: 'rgba(239, 68, 68, 0.16)',
+            rowBorder: '#ef4444',
+            grayscale: false
+        };
+    }
+    return null;
 }
 
 function renderFilteredWixLogs({
@@ -2292,6 +2407,8 @@ function renderFilteredWixLogs({
                 const isWebhookRow = String(srcLabel).toLowerCase() === 'post_brevowebhook';
                 const isDeletedRow = String(srcLabel).toUpperCase() === 'DELETED_SCHEDULE';
                 const delMeta = isDeletedRow ? getDeletedScheduleMeta(entry) : null;
+                const specialMeta = !delMeta ? getLogSpecialStyleMeta(srcLabel, sev) : null;
+                const styleMeta = delMeta || specialMeta;
                 const logKey = String(entry._id || `${srcLabel}_${entry.timestamp || entry._createdDate || globalIdx}_${globalIdx}`);
                 const isOpen = expandedSet.has(logKey);
                 const tsFormatted = formatTijuanaLogTimestamp(entry.timestamp || entry.dateIso || entry.date || entry.createdAt || entry._createdDate || '');
@@ -2308,23 +2425,23 @@ function renderFilteredWixLogs({
                     : `<span class="log-tok-plain">${escapeHtmlBasic(displayPlain)}</span>`;
                 const detailHtml = formatLogDetailHtml(detailPlain);
 
-                const borderColor = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : 'var(--border)');
-                const accentLeft = delMeta ? delMeta.rowBorder : (sev.isError ? '#f43f5e' : (logType.color || 'var(--border)'));
-                const bgColor = delMeta ? delMeta.rowBg : 'transparent';
-                const tagLabel = delMeta ? delMeta.badgeText : sev.label;
-                const filterStyle = delMeta && delMeta.grayscale ? 'filter:grayscale(100%);' : '';
+                const borderColor = styleMeta ? styleMeta.rowBorder : (sev.isError ? '#f43f5e' : 'var(--border)');
+                const accentLeft = styleMeta ? styleMeta.rowBorder : (sev.isError ? '#f43f5e' : (logType.color || 'var(--border)'));
+                const bgColor = styleMeta ? styleMeta.rowBg : 'transparent';
+                const tagLabel = styleMeta ? styleMeta.badgeText : sev.label;
+                const filterStyle = styleMeta && styleMeta.grayscale ? 'filter:grayscale(100%);' : '';
                 const typeDotHtml = logType.color
                     ? `<span title="${escapeHtmlBasic(logType.label || logType.key)}" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${escapeHtmlBasic(logType.color)};opacity:0.85;flex-shrink:0;"></span>`
                     : '';
 
                 return `
-                    <div class="wix-log-item ${sev.isError ? 'is-error' : ''}" data-log-key="${escapeHtmlBasic(logKey)}" style="border:1px solid ${borderColor};border-left:3px solid ${accentLeft};background:${bgColor};${filterStyle}">
+                    <div class="wix-log-item ${sev.isError ? 'is-error' : ''}" data-log-key="${escapeHtmlBasic(logKey)}" style="border:1px solid ${borderColor};border-left:4px solid ${accentLeft};background:${bgColor};${filterStyle}">
                         <div class="wix-log-head" data-toggle-log="${escapeHtmlBasic(logKey)}" style="cursor:pointer;">
                             <div class="wix-log-head-left">
                                 <span class="mono-tag">#${globalIdx + 1}</span>
                                 ${typeDotHtml}
-                                <span class="mono-tag" style="${delMeta ? `color:${delMeta.accent};border-color:${delMeta.accent};` : ''}">[${escapeHtmlBasic(tagLabel)}]</span>
-                                <strong class="wix-log-summary" style="${delMeta ? `color:${delMeta.accent};` : ''}">${displayHtml}</strong>
+                                <span class="mono-tag" style="${styleMeta ? `color:${styleMeta.accent};border-color:${styleMeta.accent};` : ''}">[${escapeHtmlBasic(tagLabel)}]</span>
+                                <strong class="wix-log-summary" style="${styleMeta ? `color:${styleMeta.accent};` : ''}">${displayHtml}</strong>
                             </div>
                             <div class="wix-log-head-right">
                                 <span>${escapeHtmlBasic(tsFormatted)}</span>
