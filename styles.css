@@ -4748,3 +4748,231 @@ form#authGateForm.gate-auth-pane {
   pointer-events: none;
 }
 
+
+
+.csv-category-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+    gap: 0.45rem;
+    width: 100%;
+    align-items: stretch;
+}
+
+.csv-category-grid .category-mini-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.35rem;
+    padding: 0.5rem 0.6rem;
+    border-radius: var(--radius-sm, 6px);
+    border: 1px solid var(--border-subtle, #334155);
+    background: linear-gradient(155deg, color-mix(in srgb, var(--cat-color, #5aa9d6) 14%, #0c141f 86%) 0%, rgba(5, 8, 12, 0.96) 100%);
+    color: var(--text-main);
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+}
+
+.csv-category-grid .category-mini-card:hover {
+    border-color: var(--cat-color, #5aa9d6);
+}
+
+.csv-category-grid .category-mini-card.is-picked {
+    border-color: var(--cat-color, #5aa9d6);
+    box-shadow: inset 0 0 0 1px var(--cat-color, #5aa9d6), 0 0 0 1px color-mix(in srgb, var(--cat-color, #5aa9d6) 35%, transparent);
+}
+
+.csv-category-grid .category-mini-top {
+    display: flex;
+    align-items: center;
+    gap: 0.38rem;
+    min-width: 0;
+}
+
+.csv-category-grid .category-mini-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    background: var(--cat-color, #5aa9d6);
+    box-shadow: 0 0 6px var(--cat-color, #5aa9d6);
+}
+
+.csv-category-grid .category-mini-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.csv-category-grid .category-mini-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.3rem;
+}
+
+.csv-category-grid .category-mini-meta {
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.csv-horizontal-fields-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.csv-horizontal-fields-strip .field-group {
+    width: 100%;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.csv-category-grid-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.csv-category-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+    gap: 0.45rem;
+    width: 100%;
+    align-items: stretch;
+    margin: 0.65rem 0;
+}
+
+.csv-category-grid .category-mini-card.is-add-new {
+    border-color: #ffffff;
+    background: linear-gradient(155deg, #f59e0b 0%, #d97706 100%);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 6px 18px rgba(245, 158, 11, 0.45);
+}
+
+.csv-category-grid .category-mini-card.is-add-new:hover,
+.csv-category-grid .category-mini-card.is-add-new.is-picked {
+    border-color: #ffffff;
+    background: linear-gradient(155deg, #fbbf24 0%, #f59e0b 100%);
+    color: #ffffff;
+    box-shadow: inset 0 0 0 1px #ffffff, 0 8px 22px rgba(251, 191, 36, 0.55);
+}
+
+.csv-category-grid .category-mini-card.is-add-new .category-mini-dot {
+    background: #ffffff;
+    box-shadow: 0 0 8px #ffffff;
+}
+
+.csv-category-grid .category-mini-card.is-add-new .category-mini-title,
+.csv-category-grid .category-mini-card.is-add-new .category-mini-meta {
+    color: #ffffff;
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) {
+    border-color: #ffffff;
+    background: linear-gradient(155deg, var(--cat-color, #5aa9d6) 0%, color-mix(in srgb, var(--cat-color, #5aa9d6) 72%, #000000) 100%);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 6px 18px color-mix(in srgb, var(--cat-color, #5aa9d6) 55%, transparent);
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new):hover {
+    border-color: #ffffff;
+    background: linear-gradient(155deg, color-mix(in srgb, var(--cat-color, #5aa9d6) 88%, #ffffff) 0%, var(--cat-color, #5aa9d6) 100%);
+    color: #ffffff;
+    box-shadow: inset 0 0 0 1px #ffffff, 0 8px 22px color-mix(in srgb, var(--cat-color, #5aa9d6) 65%, transparent);
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) .category-mini-dot {
+    background: #ffffff;
+    box-shadow: 0 0 8px #ffffff;
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) .category-mini-title,
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) .category-mini-meta {
+    color: #ffffff;
+}
+
+.csv-category-grid .category-mini-card.is-add-new {
+    border-color: #ffffff;
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 6px 18px rgba(255, 255, 255, 0.25);
+}
+
+.csv-category-grid .category-mini-card.is-add-new:hover,
+.csv-category-grid .category-mini-card.is-add-new.is-picked {
+    border-color: #ffffff;
+    background: rgba(255, 255, 255, 0.5);
+    color: #ffffff;
+    box-shadow: inset 0 0 0 1px #ffffff, 0 8px 22px rgba(255, 255, 255, 0.35);
+}
+
+.csv-category-grid .category-mini-card.is-add-new .category-mini-dot {
+    background: #ffffff;
+    box-shadow: 0 0 8px #ffffff;
+}
+
+.csv-category-grid .category-mini-card.is-add-new .category-mini-title,
+.csv-category-grid .category-mini-card.is-add-new .category-mini-meta {
+    color: #ffffff;
+}
+
+.csv-category-grid.schedule-category-grid-compact {
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 0.32rem;
+    margin: 0;
+}
+
+.csv-category-grid.schedule-category-grid-compact .category-mini-card {
+    padding: 0.34rem 0.45rem;
+    gap: 0.2rem;
+}
+
+.csv-category-grid.schedule-category-grid-compact .category-mini-dot {
+    width: 6px;
+    height: 6px;
+}
+
+.csv-category-grid.schedule-category-grid-compact .category-mini-title {
+    font-size: 0.7rem;
+}
+
+.csv-category-grid.schedule-category-grid-compact .category-mini-meta {
+    font-size: 0.6rem;
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) {
+    border-color: #ffffff;
+    background: linear-gradient(155deg, color-mix(in srgb, var(--cat-color, #5aa9d6) 34%, transparent) 0%, color-mix(in srgb, var(--cat-color, #5aa9d6) 22%, #05080c) 100%);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 6px 18px color-mix(in srgb, var(--cat-color, #5aa9d6) 24%, transparent);
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new):hover {
+    border-color: #ffffff;
+    background: linear-gradient(155deg, color-mix(in srgb, var(--cat-color, #5aa9d6) 44%, transparent) 0%, color-mix(in srgb, var(--cat-color, #5aa9d6) 30%, #05080c) 100%);
+    color: #ffffff;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5), 0 8px 22px color-mix(in srgb, var(--cat-color, #5aa9d6) 32%, transparent);
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) .category-mini-dot {
+    background: #ffffff;
+    box-shadow: 0 0 8px #ffffff;
+}
+
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) .category-mini-title,
+.csv-category-grid .category-mini-card.is-picked:not(.is-add-new) .category-mini-meta {
+    color: #ffffff;
+}

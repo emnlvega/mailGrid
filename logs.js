@@ -245,15 +245,13 @@ function renderSentCampaignDetailModal(entry) {
                 ...(Array.isArray(entry.batchScheduleIds) ? entry.batchScheduleIds : [])
             ].map(x => String(x || '').trim()).filter(Boolean)
         );
-        const campTitleLower = String(entry.campaignName || entry.campaignTitle || '').trim().toLowerCase();
         const rawLogs = Array.isArray(APP_STATE.wixLogs) ? APP_STATE.wixLogs : [];
+
         return rawLogs.filter(l => {
             if (!l) return false;
             const lSchId = String(l.scheduleId || '').trim();
-            if (lSchId && schIds.has(lSchId)) return true;
-            const txt = String(l.message || l.msg || l.text || l.log || l.details || '').toLowerCase();
-            if (campTitleLower && txt.includes(campTitleLower)) return true;
-            return false;
+            if (!lSchId || !schIds.size) return false;
+            return schIds.has(lSchId);
         });
     })();
 
@@ -872,10 +870,11 @@ function resolveWebhookLogInfo(entry = {}, rawMsg = '') {
     }
 
     const rawPrefixSch = prefixMatch ? String(prefixMatch[1] || '').trim() : '';
-    const scheduleName = String(
-        (matchedSch && matchedSch.name) ||
-        (rawPrefixSch && rawPrefixSch.toLowerCase() !== 'sin schedule' ? rawPrefixSch : '') ||
-        (matchedSch ? `Schedule ${String(matchedSch.originalScheduleId || matchedSch._id).slice(0, 8)}` : 'Sin schedule')
+    const schRecordName = String((matchedSch && (matchedSch.name || matchedSch.Name || matchedSch.scheduleName)) || '').trim();
+    const scheduleName = (
+        schRecordName ||
+        (rawPrefixSch && !/^schedule\s+/i.test(rawPrefixSch) ? rawPrefixSch : '') ||
+        'Sin schedule'
     ).trim();
     const campaignName = String(
         (prefixMatch && prefixMatch[2]) ||
@@ -1695,19 +1694,19 @@ function buildDerivedSentCampaignLogs(
 function mergeSentCampaignLogs(backendLogs = [], schedules = [], campaigns = [], webhookEvents = APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []) {
     const derived = buildDerivedSentCampaignLogs(schedules, campaigns, webhookEvents);
     const rawMerged = [];
-    const seenKeys = new Set();
+    const seenIds = new Set();
 
     (Array.isArray(backendLogs) ? backendLogs : []).forEach(item => {
         if (!item || typeof item !== 'object') return;
-        const key = String(item.scheduleId || item._id || `${item.campaignId || ''}_${item.sentAt || ''}`);
-        seenKeys.add(key);
+        const key = String(item._id || `${item.scheduleId || ''}_${item.sentAt || ''}`);
+        seenIds.add(key);
         rawMerged.push(item);
     });
 
     derived.forEach(item => {
-        const key = String(item.scheduleId || item._id || '');
-        if (!seenKeys.has(key)) {
-            seenKeys.add(key);
+        const key = String(item._id || item.scheduleId || '');
+        if (!seenIds.has(key)) {
+            seenIds.add(key);
             rawMerged.push(item);
         }
     });
@@ -1891,14 +1890,18 @@ function isNoisyAutoHiddenWixLog(entry = {}, rawMsg = '') {
 }
 
 function getCampaignBatchGroupKey(entry = {}) {
+    const schId = String(entry.scheduleId || '').trim();
+    const batchIds = Array.isArray(entry.batchScheduleIds)
+        ? entry.batchScheduleIds.map(x => String(x || '').trim()).filter(Boolean)
+        : [];
+    const isTest = Boolean(entry.isTest) ? 'test' : 'real';
+    if (schId) return `sch_${schId}_${isTest}`;
+    if (batchIds.length) return `sch_${batchIds.slice().sort().join(',')}_${isTest}`;
+    const rawId = String(entry._id || '').trim();
+    if (rawId) return `id_${rawId}_${isTest}`;
     const campId = String(entry.campaignId || '').trim();
     const campTitle = String(entry.campaignName || entry.campaignTitle || '').replace(/^[^·]+·\s*/, '').trim().toLowerCase();
-    const schName = String(entry.scheduleName || '').replace(/\s*(?:\(|\[)?(?:lote|batch)\s*\d+.*$/i, '').trim().toLowerCase();
-    const isTest = Boolean(entry.isTest) ? 'test' : 'real';
-    if (campId) return `camp_${campId}_${isTest}`;
-    if (campTitle) return `title_${campTitle}_${isTest}`;
-    if (schName) return `sch_${schName}_${isTest}`;
-    return String(entry.scheduleId || entry._id || '');
+    return `fallback_${campId || campTitle}_${isTest}`;
 }
 
 
@@ -2278,14 +2281,30 @@ function renderFilteredWixLogs({
     }
     const expandedSet = new Set(APP_STATE.expandedWixLogIds);
 
-    if (typeof APP_STATE.wixLogSourceFilter !== 'string') {
-        APP_STATE.wixLogSourceFilter = 'all';
-    }
-    if (typeof APP_STATE.wixLogTypeFilter !== 'string') {
-        APP_STATE.wixLogTypeFilter = 'all';
-    }
+    const normalizeMultiFilter = (val, fallback) => {
+        const list = Array.isArray(val)
+            ? val
+            : (typeof val === 'string' && val.trim() ? val.split(',') : []);
+        const clean = list.map(s => String(s).trim().toLowerCase()).filter(Boolean);
+        if (!clean.length) return fallback ? [fallback] : ['all'];
+        if (clean.includes('all')) return ['all'];
+        return Array.from(new Set(clean));
+    };
+
+    APP_STATE.wixLogLevelFilters = normalizeMultiFilter(
+        APP_STATE.wixLogLevelFilters ?? levelFilter,
+        'all'
+    );
+    APP_STATE.wixLogTypeFilters = normalizeMultiFilter(
+        APP_STATE.wixLogTypeFilters ?? APP_STATE.wixLogTypeFilter,
+        'all'
+    );
+
     if (typeof APP_STATE.showHiddenNoisyWixLogs !== 'boolean') {
         APP_STATE.showHiddenNoisyWixLogs = false;
+    }
+    if (typeof APP_STATE.wixExecOpenPicker !== 'string') {
+        APP_STATE.wixExecOpenPicker = '';
     }
 
     const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
@@ -2318,14 +2337,31 @@ function renderFilteredWixLogs({
         const tB = new Date((b && (b.timestamp || b.dateIso || b.date || b._createdDate)) || 0).getTime() || 0;
         return tB - tA;
     });
-    const lvlFilter = String(levelFilter || 'all').toLowerCase();
-    const srcFilter = String(APP_STATE.wixLogSourceFilter || 'all').toLowerCase();
-    const typeFilter = String(APP_STATE.wixLogTypeFilter || 'all').toLowerCase();
+
+    const activeLevels = new Set(APP_STATE.wixLogLevelFilters);
+    const activeTypes = new Set(APP_STATE.wixLogTypeFilters);
     const q = String(searchQuery || '').trim().toLowerCase();
 
-    const sources = Array.from(new Set(
-        combinedLogs.map(e => String(e.source || e.origin || e.module || e.component || e.tag || 'WIX').trim()).filter(Boolean)
-    )).sort();
+    const levelOptions = [
+        { value: 'all', label: 'Todos', color: '#14b8a6' },
+        { value: 'info', label: 'INFO', color: '#64748b' },
+        { value: 'warning', label: 'WARNING', color: '#eab308' },
+        { value: 'error', label: 'ERROR', color: '#f43f5e' },
+        { value: 'ok', label: 'OK', color: '#10b981' }
+    ];
+
+    const typeOptions = [
+        { value: 'all', label: 'Todos', color: '#14b8a6' },
+        { value: 'open', label: 'OPEN', color: '#38bdf8' },
+        { value: 'click', label: 'CLICK', color: '#a855f7' },
+        { value: 'delivered', label: 'DELIVERED', color: '#34d399' },
+        { value: 'request', label: 'REQUEST', color: '#64748b' },
+        { value: 'bounce', label: 'BOUNCE', color: '#f97316' },
+        { value: 'unsub', label: 'UNSUB', color: '#f43f5e' },
+        { value: 'spam', label: 'SPAM', color: '#ec4899' },
+        { value: 'cron', label: 'CRON', color: '#eab308' },
+        { value: 'webhook', label: 'WEBHOOK', color: '#14b8a6' }
+    ];
 
     let hiddenNoisyCount = 0;
 
@@ -2339,15 +2375,14 @@ function renderFilteredWixLogs({
         }
 
         const sev = classifyLogSeverity(entry);
-        if (lvlFilter !== 'all' && sev.key !== lvlFilter && String(entry.level || '').toLowerCase() !== lvlFilter) {
+        const entryLvl = String(entry.level || '').toLowerCase();
+        if (!activeLevels.has('all') && !activeLevels.has(sev.key) && !activeLevels.has(entryLvl)) {
             return false;
         }
 
         const src = String(entry.source || entry.origin || entry.module || entry.component || entry.tag || 'WIX').toLowerCase();
-        if (srcFilter !== 'all' && src !== srcFilter) return false;
-
         const logType = resolveLogTypeStyle(entry, fullRawMsg);
-        if (typeFilter !== 'all' && logType.key !== typeFilter) return false;
+        if (!activeTypes.has('all') && !activeTypes.has(logType.key)) return false;
 
         if (!q) return true;
         const msg = fullRawMsg.toLowerCase();
@@ -2362,35 +2397,48 @@ function renderFilteredWixLogs({
 
     badge.textContent = `${totalItems} (Pág ${currentPage}/${totalPages})`;
 
+    const formatPickerSummary = (options, activeSet) => {
+        if (activeSet.has('all')) return 'Todos';
+        const labels = options
+            .filter(o => o.value !== 'all' && activeSet.has(o.value))
+            .map(o => o.label);
+        return labels.length ? labels.join(', ') : 'Todos';
+    };
+
+    const activeLevelLabel = formatPickerSummary(levelOptions, activeLevels);
+    const activeTypeLabel = formatPickerSummary(typeOptions, activeTypes);
+
+    const pickerOptions = APP_STATE.wixExecOpenPicker === 'level'
+        ? levelOptions
+        : APP_STATE.wixExecOpenPicker === 'type'
+            ? typeOptions
+            : null;
+    const pickerActiveSet = APP_STATE.wixExecOpenPicker === 'level' ? activeLevels : activeTypes;
+
+    const pickerGridHtml = pickerOptions
+        ? `<div data-wix-exec-picker-grid style="display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:0.35rem;flex-basis:100%;padding-top:0.35rem;border-top:1px solid var(--border);">${
+            pickerOptions.map(opt => {
+                const isSelected = pickerActiveSet.has(opt.value);
+                const c = opt.color || '#14b8a6';
+                const btnStyle = isSelected
+                    ? `border-color:${c};border-left:4px solid ${c};background:color-mix(in srgb, ${c} 22%, transparent);color:#fff;outline:1px solid ${c};`
+                    : `border-color:color-mix(in srgb, ${c} 55%, var(--border));border-left:4px solid ${c};background:color-mix(in srgb, ${c} 8%, transparent);`;
+                return `<button type="button" class="btn-teal btn-sm ${isSelected ? 'active-mode' : ''}" data-wix-exec-option="${escapeHtmlBasic(opt.value)}" style="${btnStyle}"><span>${escapeHtmlBasic(opt.label)}</span></button>`;
+            }).join('')
+        }</div>`
+        : '';
+
+    const eyeIconClass = APP_STATE.showHiddenNoisyWixLogs ? 'fa-eye-slash' : 'fa-eye';
+
     const filterBarHtml = `
         <div class="batch-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:0.45rem;margin-bottom:0.65rem;">
             <input type="search" data-wix-exec-search class="grid-input" placeholder="Buscar en execution logs..." value="${escapeHtmlBasic(searchQuery || '')}" style="flex:1;min-width:190px;padding:0.35rem 0.6rem;" />
-            <select data-wix-exec-level class="grid-input compact-select">
-                <option value="all" ${lvlFilter === 'all' ? 'selected' : ''}>Nivel: Todos</option>
-                <option value="info" ${lvlFilter === 'info' ? 'selected' : ''}>INFO</option>
-                <option value="warning" ${lvlFilter === 'warning' ? 'selected' : ''}>WARNING</option>
-                <option value="error" ${lvlFilter === 'error' ? 'selected' : ''}>ERROR</option>
-                <option value="ok" ${lvlFilter === 'ok' ? 'selected' : ''}>OK</option>
-            </select>
-            <select data-wix-exec-type class="grid-input compact-select">
-                <option value="all" ${typeFilter === 'all' ? 'selected' : ''}>Tipo: Todos</option>
-                <option value="open" ${typeFilter === 'open' ? 'selected' : ''}>OPEN</option>
-                <option value="click" ${typeFilter === 'click' ? 'selected' : ''}>CLICK</option>
-                <option value="delivered" ${typeFilter === 'delivered' ? 'selected' : ''}>DELIVERED</option>
-                <option value="request" ${typeFilter === 'request' ? 'selected' : ''}>REQUEST</option>
-                <option value="bounce" ${typeFilter === 'bounce' ? 'selected' : ''}>BOUNCE</option>
-                <option value="unsub" ${typeFilter === 'unsub' ? 'selected' : ''}>UNSUB</option>
-                <option value="spam" ${typeFilter === 'spam' ? 'selected' : ''}>SPAM</option>
-                <option value="cron" ${typeFilter === 'cron' ? 'selected' : ''}>CRON</option>
-                <option value="webhook" ${typeFilter === 'webhook' ? 'selected' : ''}>WEBHOOK</option>
-            </select>
-            <select data-wix-exec-source class="grid-input compact-select">
-                <option value="all" ${srcFilter === 'all' ? 'selected' : ''}>Origen: Todos</option>
-                ${sources.map(s => `<option value="${escapeHtmlBasic(s.toLowerCase())}" ${srcFilter === s.toLowerCase() ? 'selected' : ''}>${escapeHtmlBasic(s)}</option>`).join('')}
-            </select>
-            <button type="button" class="btn-teal btn-sm" data-wix-toggle-noisy>
-                <span>${APP_STATE.showHiddenNoisyWixLogs ? 'Ocultar ruido' : `Mostrar ocultos (${hiddenNoisyCount})`}</span>
-            </button>
+            <button type="button" class="btn-teal btn-sm ${APP_STATE.wixExecOpenPicker === 'level' ? 'active-mode' : ''}" data-wix-exec-toggle="level"><span>Nivel: ${escapeHtmlBasic(activeLevelLabel)}</span></button>
+            <button type="button" class="btn-teal btn-sm ${APP_STATE.wixExecOpenPicker === 'type' ? 'active-mode' : ''}" data-wix-exec-toggle="type"><span>Tipo: ${escapeHtmlBasic(activeTypeLabel)}</span></button>
+            <button type="button" class="btn-teal btn-sm" data-wix-toggle-noisy title="Ocultos: ${hiddenNoisyCount}"><i class="fa-solid ${eyeIconClass}"></i> <span>Todos</span></button>
+            <button type="button" class="btn-teal btn-sm" data-wix-refresh-logs><i class="fa-solid fa-rotate"></i> <span>Actualizar logs</span></button>
+            <span data-wix-refresh-slot style="display:inline-flex;align-items:center;"></span>
+            ${pickerGridHtml}
         </div>
     `;
 
@@ -2476,88 +2524,105 @@ function renderFilteredWixLogs({
     let barEl = container.querySelector('[data-wix-exec-bar]');
     let bodyEl = container.querySelector('[data-wix-exec-body]');
 
+    const toggleMultiVal = (currentArr, val) => {
+        if (val === 'all') return ['all'];
+        const next = new Set((currentArr || []).filter(x => x !== 'all'));
+        if (next.has(val)) next.delete(val);
+        else next.add(val);
+        return next.size ? Array.from(next) : ['all'];
+    };
+
     if (!barEl || !bodyEl) {
         container.innerHTML = `<div data-wix-exec-bar>${filterBarHtml}</div><div data-wix-exec-body>${listHtml}</div>`;
         barEl = container.querySelector('[data-wix-exec-bar]');
         bodyEl = container.querySelector('[data-wix-exec-body]');
 
-        const searchEl = barEl.querySelector('[data-wix-exec-search]');
-        searchEl?.addEventListener('input', ev => {
+        barEl.addEventListener('input', ev => {
+            if (!ev.target.matches('[data-wix-exec-search]')) return;
             APP_STATE.wixLogSearchQuery = ev.target.value || '';
             saveWixLogPage(1);
             renderFilteredWixLogs({
                 containerId,
                 badgeId,
                 logsList: APP_STATE.wixLogs || [],
-                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
+                levelFilter: APP_STATE.wixLogLevelFilters,
                 searchQuery: APP_STATE.wixLogSearchQuery
             });
         });
 
-        barEl.querySelector('[data-wix-exec-level]')?.addEventListener('change', ev => {
-            APP_STATE.wixLogLevelFilter = ev.target.value;
-            saveWixLogPage(1);
-            renderFilteredWixLogs({
-                containerId,
-                badgeId,
-                logsList: APP_STATE.wixLogs || [],
-                levelFilter: APP_STATE.wixLogLevelFilter,
-                searchQuery: APP_STATE.wixLogSearchQuery || ''
-            });
-        });
+        barEl.addEventListener('click', ev => {
+            const toggleBtn = ev.target.closest('[data-wix-exec-toggle]');
+            if (toggleBtn) {
+                const kind = toggleBtn.dataset.wixExecToggle;
+                APP_STATE.wixExecOpenPicker = APP_STATE.wixExecOpenPicker === kind ? '' : kind;
+                renderFilteredWixLogs({
+                    containerId,
+                    badgeId,
+                    logsList: APP_STATE.wixLogs || [],
+                    levelFilter: APP_STATE.wixLogLevelFilters,
+                    searchQuery: APP_STATE.wixLogSearchQuery || ''
+                });
+                return;
+            }
 
-        barEl.querySelector('[data-wix-exec-type]')?.addEventListener('change', ev => {
-            APP_STATE.wixLogTypeFilter = ev.target.value;
-            saveWixLogPage(1);
-            renderFilteredWixLogs({
-                containerId,
-                badgeId,
-                logsList: APP_STATE.wixLogs || [],
-                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
-                searchQuery: APP_STATE.wixLogSearchQuery || ''
-            });
-        });
+            const optBtn = ev.target.closest('[data-wix-exec-option]');
+            if (optBtn) {
+                const val = optBtn.dataset.wixExecOption;
+                if (APP_STATE.wixExecOpenPicker === 'level') {
+                    APP_STATE.wixLogLevelFilters = toggleMultiVal(APP_STATE.wixLogLevelFilters, val);
+                    APP_STATE.wixLogLevelFilter = APP_STATE.wixLogLevelFilters.length === 1 ? APP_STATE.wixLogLevelFilters[0] : 'all';
+                } else if (APP_STATE.wixExecOpenPicker === 'type') {
+                    APP_STATE.wixLogTypeFilters = toggleMultiVal(APP_STATE.wixLogTypeFilters, val);
+                    APP_STATE.wixLogTypeFilter = APP_STATE.wixLogTypeFilters.length === 1 ? APP_STATE.wixLogTypeFilters[0] : 'all';
+                }
+                saveWixLogPage(1);
+                renderFilteredWixLogs({
+                    containerId,
+                    badgeId,
+                    logsList: APP_STATE.wixLogs || [],
+                    levelFilter: APP_STATE.wixLogLevelFilters,
+                    searchQuery: APP_STATE.wixLogSearchQuery || ''
+                });
+                return;
+            }
 
-        barEl.querySelector('[data-wix-exec-source]')?.addEventListener('change', ev => {
-            APP_STATE.wixLogSourceFilter = ev.target.value;
-            saveWixLogPage(1);
-            renderFilteredWixLogs({
-                containerId,
-                badgeId,
-                logsList: APP_STATE.wixLogs || [],
-                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
-                searchQuery: APP_STATE.wixLogSearchQuery || ''
-            });
-        });
+            if (ev.target.closest('[data-wix-toggle-noisy]')) {
+                APP_STATE.showHiddenNoisyWixLogs = !APP_STATE.showHiddenNoisyWixLogs;
+                saveWixLogPage(1);
+                renderFilteredWixLogs({
+                    containerId,
+                    badgeId,
+                    logsList: APP_STATE.wixLogs || [],
+                    levelFilter: APP_STATE.wixLogLevelFilters,
+                    searchQuery: APP_STATE.wixLogSearchQuery || ''
+                });
+                return;
+            }
 
-        barEl.querySelector('[data-wix-toggle-noisy]')?.addEventListener('click', () => {
-            APP_STATE.showHiddenNoisyWixLogs = !APP_STATE.showHiddenNoisyWixLogs;
-            saveWixLogPage(1);
-            renderFilteredWixLogs({
-                containerId,
-                badgeId,
-                logsList: APP_STATE.wixLogs || [],
-                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
-                searchQuery: APP_STATE.wixLogSearchQuery || ''
-            });
+            if (ev.target.closest('[data-wix-refresh-logs]')) {
+                fetchWixLogs(true);
+            }
         });
     } else {
-        const noisyBtnSpan = barEl.querySelector('[data-wix-toggle-noisy] span');
-        if (noisyBtnSpan) {
-            noisyBtnSpan.textContent = APP_STATE.showHiddenNoisyWixLogs
-                ? 'Ocultar ruido'
-                : `Mostrar ocultos (${hiddenNoisyCount})`;
+        const batchBar = barEl.querySelector('.batch-bar');
+        if (batchBar) {
+            const refreshBtn = document.getElementById('refreshWixLogsButton');
+            const prevSlot = batchBar.querySelector('[data-wix-refresh-slot]');
+            if (refreshBtn && prevSlot && refreshBtn.parentElement === prevSlot) {
+                document.body.appendChild(refreshBtn);
+            }
+            batchBar.outerHTML = filterBarHtml;
         }
         const searchEl = barEl.querySelector('[data-wix-exec-search]');
         if (searchEl && document.activeElement !== searchEl && searchEl.value !== (searchQuery || '')) {
             searchEl.value = searchQuery || '';
         }
-        const levelEl = barEl.querySelector('[data-wix-exec-level]');
-        if (levelEl && document.activeElement !== levelEl) levelEl.value = lvlFilter;
-        const typeEl = barEl.querySelector('[data-wix-exec-type]');
-        if (typeEl && document.activeElement !== typeEl) typeEl.value = typeFilter;
-        const sourceEl = barEl.querySelector('[data-wix-exec-source]');
-        if (sourceEl && document.activeElement !== sourceEl) sourceEl.value = srcFilter;
+    }
+
+    const refreshBtn = document.getElementById('refreshWixLogsButton');
+    const refreshSlot = barEl.querySelector('[data-wix-refresh-slot]');
+    if (refreshBtn && refreshSlot && refreshBtn.parentElement !== refreshSlot) {
+        refreshSlot.appendChild(refreshBtn);
     }
 
     bodyEl.innerHTML = listHtml;
@@ -2600,7 +2665,7 @@ function renderFilteredWixLogs({
                 containerId,
                 badgeId,
                 logsList: APP_STATE.wixLogs || [],
-                levelFilter: APP_STATE.wixLogLevelFilter || 'all',
+                levelFilter: APP_STATE.wixLogLevelFilters,
                 searchQuery: APP_STATE.wixLogSearchQuery || ''
             });
         });

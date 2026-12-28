@@ -2920,11 +2920,16 @@ async function refreshGalleryGridAfterUpload(uploadedItem, target) {
 
     try {
         const listRes = await callBackend('api', {
-            entity: 'campaigns',
-            action: 'listImages'
+            entity: 'images',
+            action: 'list',
+            payload: {}
         });
         if (Array.isArray(listRes?.items)) {
-            state.items = listRes.items;
+            state.items = listRes.items.map(it => ({
+                ...it,
+                name: String(it.name || it.fileName || 'Imagen').trim(),
+                url: String(it.url || it.fileUrl || '').trim()
+            })).filter(it => it.url);
         } else if (Array.isArray(listRes)) {
             state.items = listRes;
         }

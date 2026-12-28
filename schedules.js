@@ -202,7 +202,73 @@ function getScheduleAudienceProgress(sch = {}) {
     return { total, sent, pending, pct, logInfo };
 }
 
+function syncBatchLimitWithRemaining(force = false) {
+    const batchInput = document.getElementById('scheduleBatchLimitInput');
+    if (!batchInput) return;
+    const { dailyLimit, remaining } = getDailyQuotaFrontendSummary();
+    if (dailyLimit <= 0 || !Number.isFinite(remaining)) return;
+    const targetVal = String(Math.max(0, Math.floor(remaining)));
+    if (force || document.activeElement !== batchInput) {
+        batchInput.value = targetVal;
+    }
+}
+
+function extractDailyLimitValue(res) {
+    const candidates = [
+        res?.dailyLimit,
+        res?.limitValue,
+        res?.LimitValue,
+        res?.value,
+        res?.limit,
+        res?.item?.limitValue,
+        res?.item?.dailyLimit,
+        res?.data?.dailyLimit,
+        res?.data?.limitValue,
+        res?.settings?.limitValue,
+        res?.settings?.dailyLimit
+    ];
+    for (const raw of candidates) {
+        if (raw === undefined || raw === null || raw === '') continue;
+        const num = Number(raw);
+        if (Number.isFinite(num) && num >= 0) return Math.floor(num);
+    }
+    return null;
+}
+
+function getDateKeyInZone(rawDate, timeZone) {
+    if (!rawDate) return '';
+    const dt = new Date(rawDate);
+    if (Number.isNaN(dt.getTime())) return '';
+    try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).formatToParts(dt);
+        const y = parts.find(p => p.type === 'year')?.value;
+        const m = parts.find(p => p.type === 'month')?.value;
+        const d = parts.find(p => p.type === 'day')?.value;
+        return y && m && d ? `${y}-${m}-${d}` : '';
+    } catch (_) {
+        return '';
+    }
+}
+
 async function loadDailyEmailLimitSetting() {
+    const cacheKey = 'mailgrid_daily_email_limit';
+    const overrideKey = 'mailgrid_daily_email_limit_override';
+    const cachedRaw = Number(localStorage.getItem(cacheKey));
+    const hasCached = Number.isFinite(cachedRaw) && cachedRaw >= 0;
+
+    let localOverride = null;
+    try {
+        const parsed = JSON.parse(localStorage.getItem(overrideKey) || 'null');
+        if (parsed && Number.isFinite(Number(parsed.value)) && Number(parsed.value) >= 0) {
+            localOverride = { value: Math.floor(Number(parsed.value)), ts: Number(parsed.ts || 0) };
+        }
+    } catch (_) {}
+
     const token = String(
         APP_STATE.token ||
         APP_STATE.sessionToken ||
@@ -213,17 +279,17 @@ async function loadDailyEmailLimitSetting() {
         ''
     ).trim();
 
-    if (!token) {
-        if (APP_STATE.dailyEmailLimit === undefined) {
-            APP_STATE.dailyEmailLimit = 300;
-        }
+    const applyValue = val => {
+        APP_STATE.dailyEmailLimit = Math.floor(val);
+        localStorage.setItem(cacheKey, String(APP_STATE.dailyEmailLimit));
         const input = document.getElementById('globalDailyLimitInput');
         if (input && document.activeElement !== input) input.value = String(APP_STATE.dailyEmailLimit);
-        const batchInput = document.getElementById('scheduleBatchLimitInput');
-        if (batchInput && document.activeElement !== batchInput) {
-            batchInput.value = String(APP_STATE.dailyEmailLimit);
-        }
         updateDailyQuotaFrontendUI();
+        syncBatchLimitWithRemaining(true);
+    };
+
+    if (!token) {
+        applyValue(localOverride ? localOverride.value : (hasCached ? cachedRaw : (APP_STATE.dailyEmailLimit ?? 300)));
         return;
     }
 
@@ -233,21 +299,28 @@ async function loadDailyEmailLimitSetting() {
             action: 'getDailyLimit',
             payload: {}
         });
-        const rawVal = res?.dailyLimit ?? res?.limitValue ?? res?.LimitValue ?? res?.item?.limitValue ?? res?.data?.dailyLimit ?? 300;
-        const val = Number(rawVal);
-        APP_STATE.dailyEmailLimit = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 300;
-    } catch (err) {
-        if (APP_STATE.dailyEmailLimit === undefined) {
-            APP_STATE.dailyEmailLimit = 300;
+        const backendVal = extractDailyLimitValue(res);
+        const backendValid = backendVal !== null;
+        const overrideFresh = localOverride && (Date.now() - localOverride.ts) < 24 * 60 * 60 * 1000;
+
+        if (overrideFresh && (!backendValid || backendVal !== localOverride.value)) {
+            applyValue(localOverride.value);
+            return;
         }
+
+        if (backendValid) {
+            if (localOverride && backendVal === localOverride.value) {
+                localStorage.removeItem(overrideKey);
+            }
+            applyValue(backendVal);
+        } else if (hasCached) {
+            applyValue(cachedRaw);
+        } else {
+            applyValue(APP_STATE.dailyEmailLimit ?? 300);
+        }
+    } catch (err) {
+        applyValue(localOverride ? localOverride.value : (hasCached ? cachedRaw : (APP_STATE.dailyEmailLimit ?? 300)));
     }
-    const input = document.getElementById('globalDailyLimitInput');
-    if (input && document.activeElement !== input) input.value = String(APP_STATE.dailyEmailLimit);
-    const batchInput = document.getElementById('scheduleBatchLimitInput');
-    if (batchInput && document.activeElement !== batchInput) {
-        batchInput.value = String(APP_STATE.dailyEmailLimit);
-    }
-    updateDailyQuotaFrontendUI();
 }
 
 async function saveDailyEmailLimitSetting() {
@@ -258,10 +331,13 @@ async function saveDailyEmailLimitSetting() {
         const res = await callBackend('api', {
             entity: 'systemSettings',
             action: 'setDailyLimit',
-            payload: { dailyLimit: cleanVal }
+            payload: { dailyLimit: cleanVal, limitValue: cleanVal }
         });
-        const savedLimit = Number(res.dailyLimit ?? cleanVal);
+        const backendSaved = extractDailyLimitValue(res);
+        const savedLimit = backendSaved !== null ? backendSaved : cleanVal;
         APP_STATE.dailyEmailLimit = savedLimit;
+        localStorage.setItem('mailgrid_daily_email_limit', String(savedLimit));
+        localStorage.setItem('mailgrid_daily_email_limit_override', JSON.stringify({ value: savedLimit, ts: Date.now() }));
         if (input) input.value = String(savedLimit);
         const batchInput = document.getElementById('scheduleBatchLimitInput');
         if (batchInput) batchInput.value = String(savedLimit);
@@ -288,6 +364,13 @@ function updateDailyQuotaFrontendUI() {
         remEl.title = `Enviados hoy: ${sentToday} · Restantes: ${dailyLimit > 0 ? remaining : 'ilimitado'}`;
     }
 
+    const input = document.getElementById('globalDailyLimitInput');
+    if (input && document.activeElement !== input) {
+        input.value = String(dailyLimit);
+    }
+
+    syncBatchLimitWithRemaining(false);
+
     const batchInput = document.getElementById('scheduleBatchLimitInput');
     const warnEl = document.getElementById('scheduleBatchQuotaWarning');
     if (!batchInput || !warnEl) return;
@@ -308,6 +391,192 @@ function updateDailyQuotaFrontendUI() {
         warnEl.textContent = '';
         warnEl.classList.add('hidden-view');
     }
+}
+
+const SCHEDULE_FIELD_HELP = {
+    name: {
+        title: 'Nombre del schedule',
+        summary: 'Etiqueta para identificar este envío en el calendario y en los registros. Si lo dejas vacío, se asigna uno automático.',
+        effect: 'Te ayuda a ubicarlo rápido al revisar el historial.',
+        demoType: 'name'
+    },
+    categories: {
+        title: 'Categorías destino',
+        summary: 'Filtra qué contactos activos recibirán el correo. Los bloqueados e inactivos nunca entran.',
+        effect: 'Solo se consideran los contactos que coincidan con las categorías elegidas.',
+        demoType: 'categories'
+    },
+    days: {
+        title: 'Días de la semana',
+        summary: 'Elige el día base de la semana seleccionada. Si queda lote pendiente, pasa al día siguiente.',
+        effect: 'Define cuándo toca el envío y reubica lo que no alcanzó a salir.',
+        demoType: 'days'
+    },
+    batch: {
+        title: 'Límite por lote',
+        summary: 'Tope máximo de correos para este envío en una tanda. También respeta el límite diario global.',
+        effect: 'Evita exceder tu cupo disponible en un solo turno.',
+        demoType: 'batch'
+    },
+    campaign: {
+        title: 'Campaña',
+        summary: 'Plantilla y asunto que se enviarán. El remitente sale de la empresa seleccionada.',
+        effect: 'Prepara el contenido y el enlace de baja para cada destinatario.',
+        demoType: 'campaign'
+    },
+    hours: {
+        title: 'Horas del día',
+        summary: 'Hora exacta en que el envío queda listo para salir.',
+        effect: 'Respeta la franja elegida y conserva la hora si el pendiente pasa de día.',
+        demoType: 'hours'
+    }
+};
+
+function closeScheduleFieldHelpModal() {
+    const existing = document.getElementById('scheduleFieldHelpModal');
+    if (existing) existing.remove();
+    document.removeEventListener('pointerdown', handleScheduleHelpOutsideClick, true);
+    document.removeEventListener('keydown', handleScheduleHelpEscKey);
+}
+
+function handleScheduleHelpOutsideClick(ev) {
+    const modal = document.getElementById('scheduleFieldHelpModal');
+    if (!modal) return;
+    if (ev.target.closest('#scheduleFieldHelpModal') || ev.target.closest('.schedule-help-btn')) return;
+    closeScheduleFieldHelpModal();
+}
+
+function handleScheduleHelpEscKey(ev) {
+    if (ev.key === 'Escape') closeScheduleFieldHelpModal();
+}
+
+function buildScheduleHelpDemo(type) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:0.35rem;padding:0.45rem;border-radius:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.2);';
+
+    if (type === 'name') {
+        wrap.innerHTML = '<span class="mono-tag" style="opacity:0.85;">Lote Lunes · Promo SolarK</span>';
+    } else if (type === 'categories') {
+        wrap.innerHTML = '<div style="display:flex;gap:0.3rem;flex-wrap:wrap;"><span class="mono-tag" style="border-color:#34d399;color:#34d399;">Clientes</span><span class="mono-tag" style="opacity:0.45;">Bloqueados (excluido)</span></div>';
+    } else if (type === 'days') {
+        wrap.innerHTML = '<div style="display:flex;gap:0.25rem;"><button type="button" class="grid-cell-btn is-picked" style="padding:0.15rem 0.35rem;pointer-events:none;">L</button><button type="button" class="grid-cell-btn" style="padding:0.15rem 0.35rem;pointer-events:none;">M</button><button type="button" class="grid-cell-btn" style="padding:0.15rem 0.35rem;pointer-events:none;">+1d</button></div>';
+    } else if (type === 'batch') {
+        wrap.innerHTML = '<div style="display:flex;justify-content:space-between;font-size:0.7rem;" class="mono-tag"><span>Lote: 100</span><span>Diario: 300</span></div><div style="height:6px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;"><div style="width:33%;height:100%;background:#34d399;"></div></div>';
+    } else if (type === 'campaign') {
+        wrap.innerHTML = '<div style="display:flex;align-items:center;gap:0.35rem;"><span class="company-dot" style="--company-color:#ffce03;"></span><span class="mono-tag">Asunto + HTML</span></div>';
+    } else {
+        wrap.innerHTML = '<div style="display:flex;gap:0.25rem;"><button type="button" class="grid-cell-btn is-picked" style="padding:0.15rem 0.35rem;pointer-events:none;">9:00am</button><button type="button" class="grid-cell-btn" style="padding:0.15rem 0.35rem;pointer-events:none;">PM</button></div>';
+    }
+    return wrap;
+}
+
+function openScheduleFieldHelpModal(key, anchorBtn) {
+    const info = SCHEDULE_FIELD_HELP[key];
+    if (!info || !anchorBtn) return;
+
+    const prevKey = document.getElementById('scheduleFieldHelpModal')?.dataset.helpKey;
+    closeScheduleFieldHelpModal();
+    if (prevKey === key) return;
+
+    const modal = document.createElement('div');
+    modal.id = 'scheduleFieldHelpModal';
+    modal.dataset.helpKey = key;
+    modal.style.cssText = 'position:fixed;z-index:2147483647;width:270px;max-width:calc(100vw - 16px);padding:0.65rem 0.72rem;border-radius:8px;background:#0b111a;border:1px solid rgba(148,163,184,0.38);box-shadow:0 14px 32px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:0.42rem;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.4rem;';
+
+    const title = document.createElement('strong');
+    title.textContent = info.title;
+    title.style.cssText = 'font-size:0.82rem;color:var(--text-main);';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-danger-sm';
+    closeBtn.setAttribute('aria-label', 'Cerrar ayuda');
+    closeBtn.style.cssText = 'padding:0.12rem 0.35rem;font-size:0.72rem;';
+    closeBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+    closeBtn.addEventListener('click', closeScheduleFieldHelpModal);
+
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+
+    const p1 = document.createElement('p');
+    p1.textContent = info.summary;
+    p1.style.cssText = 'margin:0;font-size:0.74rem;line-height:1.35;color:var(--text-main);';
+
+    const p2 = document.createElement('p');
+    p2.textContent = info.effect;
+    p2.style.cssText = 'margin:0;font-size:0.7rem;line-height:1.3;color:var(--text-muted);';
+
+    modal.appendChild(head);
+    modal.appendChild(p1);
+    modal.appendChild(buildScheduleHelpDemo(info.demoType));
+    modal.appendChild(p2);
+
+    document.body.appendChild(modal);
+
+    const rect = anchorBtn.getBoundingClientRect();
+    const mRect = modal.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - mRect.width - 8));
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - mRect.height - 8));
+    modal.style.left = `${Math.round(left)}px`;
+    modal.style.top = `${Math.round(top)}px`;
+
+    requestAnimationFrame(() => {
+        document.addEventListener('pointerdown', handleScheduleHelpOutsideClick, true);
+        document.addEventListener('keydown', handleScheduleHelpEscKey);
+    });
+}
+
+function createScheduleHelpButton(key, labelText) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'schedule-help-btn';
+    btn.dataset.helpKey = key;
+    btn.setAttribute('aria-label', `Información sobre ${labelText}`);
+    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:none;border-radius:999px;background:transparent;color:var(--text-muted);cursor:pointer;flex-shrink:0;';
+
+    const icon = document.createElement('i');
+    icon.className = 'fa-solid fa-circle-info';
+    icon.style.pointerEvents = 'auto';
+    btn.appendChild(icon);
+
+    btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const rect = icon.getBoundingClientRect();
+        const insideIcon =
+            ev.clientX >= rect.left &&
+            ev.clientX <= rect.right &&
+            ev.clientY >= rect.top &&
+            ev.clientY <= rect.bottom;
+        if (!insideIcon) return;
+        openScheduleFieldHelpModal(key, icon);
+    });
+    return btn;
+}
+
+function attachScheduleFieldHelpIcons() {
+    const pairs = [
+        { key: 'name', label: document.querySelector('#scheduleNameFieldWrap > label') },
+        { key: 'categories', label: document.getElementById('scheduleCategoryChips')?.closest('.compact-field')?.querySelector(':scope > label') },
+        { key: 'days', label: document.getElementById('scheduleDayGrid')?.closest('.compact-field, .schedule-days-pane')?.querySelector(':scope > label') },
+        { key: 'batch', label: document.querySelector('#scheduleBatchControlsRow label[for="scheduleBatchLimitInput"]') },
+        { key: 'campaign', label: document.getElementById('scheduleCampaignGrid')?.closest('.compact-field')?.querySelector(':scope > label') },
+        { key: 'hours', label: document.getElementById('scheduleHourGrid')?.closest('.compact-field')?.querySelector(':scope > label') }
+    ];
+
+    pairs.forEach(({ key, label }) => {
+        if (!label || label.querySelector('.schedule-help-btn')) return;
+        const text = String(label.textContent || '').trim();
+        label.style.display = 'inline-flex';
+        label.style.alignItems = 'center';
+        label.style.justifyContent = 'flex-start';
+        label.style.gap = '0.3rem';
+        label.style.width = 'auto';
+        label.appendChild(createScheduleHelpButton(key, text));
+    });
 }
 
 function ensureScheduleBatchControls() {
@@ -357,7 +626,7 @@ function ensureScheduleBatchControls() {
         row.className = 'compact-field';
         row.style.cssText = 'display:grid;grid-template-columns:max-content;gap:0.35rem;align-items:end;margin:0.55rem 0;';
         row.innerHTML = `
-            <div style="width:120px;">
+            <div style="width:140px;">
                 <label for="scheduleBatchLimitInput">Límite por lote</label>
                 <input type="number" id="scheduleBatchLimitInput" class="grid-input" min="0" step="10" value="${defaultLimit}" placeholder="300" style="width:100%;">
             </div>
@@ -377,19 +646,8 @@ function ensureScheduleBatchControls() {
         }
     }
 
+    attachScheduleFieldHelpIcons();
     updateDailyQuotaFrontendUI();
-
-    if (String(
-        APP_STATE.token ||
-        APP_STATE.sessionToken ||
-        APP_STATE.authToken ||
-        localStorage.getItem('sessionToken') ||
-        localStorage.getItem('token') ||
-        localStorage.getItem(APP_CONFIG?.sessionStorageKey || 'mailgrid_session_token') ||
-        ''
-    ).trim()) {
-        loadDailyEmailLimitSetting();
-    }
 }
 
 function computeCampaignProgressStats(matchedContacts = [], sentLogs = []) {
@@ -1110,6 +1368,7 @@ function ensureScheduleNameInput() {
             existingWrap.style.maxWidth = '320px';
             existingWrap.style.width = '100%';
         }
+        attachScheduleFieldHelpIcons();
         return existingInput;
     }
 
@@ -1143,6 +1402,7 @@ function ensureScheduleNameInput() {
         panel.prepend(wrap);
     }
 
+    attachScheduleFieldHelpIcons();
     return input;
 }
 
@@ -1159,11 +1419,10 @@ function resetFormValues(entity) {
         APP_STATE.pickedScheduleCategories = new Set();
         APP_STATE.pickedScheduleDays = new Set();
         APP_STATE.pickedScheduleHours = new Set();
-        const dailyDefault = String(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
-        const batchInput = document.getElementById('scheduleBatchLimitInput');
-        if (batchInput) batchInput.value = dailyDefault;
         renderScheduleCampaignPicker();
         renderScheduleSelectors();
+        syncBatchLimitWithRemaining(true);
+        updateDailyQuotaFrontendUI();
         updateScheduleTestButtonVisibility();
     }
 }
@@ -1251,20 +1510,54 @@ function renderScheduleSelectors() {
         syncPeriodToggleButtons(nextInfo.period);
     }
 
+    catWrap.className = 'csv-category-grid schedule-category-grid-compact';
+    catWrap.style.display = 'grid';
+    catWrap.style.gridTemplateColumns = 'repeat(auto-fill, minmax(140px, 1fr))';
+    catWrap.style.gap = '0.35rem';
+    catWrap.style.width = '100%';
+    catWrap.style.minWidth = '0';
+    catWrap.style.margin = '0';
     catWrap.innerHTML = '';
-    (APP_STATE.records.categories || []).forEach(cat => {
+
+    const contacts = APP_STATE.records.contacts || [];
+    const activeContacts = contacts.filter(c => c.active !== false);
+    const categories = (APP_STATE.records.categories || []).filter(cat => {
         const catId = String(cat._id || '').trim();
         const catNameLower = String(cat.name || '').trim().toLowerCase();
-        if (catId === '7938425d-b392-46d5-939c-02bdb475671a' || catNameLower === 'bloqueados' || catNameLower === 'blocked') {
-            return;
-        }
+        return catId !== '7938425d-b392-46d5-939c-02bdb475671a' && catNameLower !== 'bloqueados' && catNameLower !== 'blocked';
+    });
+
+    if (!categories.length) {
+        const emptyTag = document.createElement('span');
+        emptyTag.className = 'mono-tag';
+        emptyTag.style.gridColumn = '1 / -1';
+        emptyTag.textContent = 'No hay categorías disponibles';
+        catWrap.appendChild(emptyTag);
+    }
+
+    categories.forEach(cat => {
         const catColor = cat.color || '#5aa9d6';
+        const matchedCount = activeContacts.filter(c => {
+            const ids = getContactCategoryIds(c);
+            return ids.has(cat._id);
+        }).length;
+
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'grid-cell-btn category-chip-colored';
+        btn.className = 'category-mini-card';
         btn.style.setProperty('--cat-color', catColor);
-        btn.textContent = cat.name;
         if (APP_STATE.pickedScheduleCategories.has(cat._id)) btn.classList.add('is-picked');
+
+        btn.innerHTML = `
+            <span class="category-mini-top">
+                <span class="category-mini-dot"></span>
+                <span class="category-mini-title">${escapeHtmlBasic(cat.name || 'Sin nombre')}</span>
+            </span>
+            <span class="category-mini-footer">
+                <span class="category-mini-meta">${matchedCount} activos</span>
+            </span>
+        `;
+
         btn.addEventListener('mousedown', ev => {
             if (ev.button !== 0) return;
             const mode = APP_STATE.pickedScheduleCategories.has(cat._id) ? 'remove' : 'add';
@@ -1355,7 +1648,14 @@ function renderScheduleSelectors() {
             nameField.style.maxWidth = '100%';
             if (nameField.parentElement !== leftCol) leftCol.appendChild(nameField);
         }
-        if (catField && catField.parentElement !== leftCol) leftCol.appendChild(catField);
+        if (catField) {
+            catField.style.display = 'flex';
+            catField.style.flexDirection = 'column';
+            catField.style.gap = '0.35rem';
+            catField.style.width = '100%';
+            catField.style.minWidth = '0';
+            if (catField.parentElement !== leftCol) leftCol.appendChild(catField);
+        }
         if (daysPane.parentElement !== leftCol) leftCol.appendChild(daysPane);
         daysPane.style.width = '100%';
         daysPane.style.maxWidth = '100%';
@@ -1374,6 +1674,7 @@ function renderScheduleSelectors() {
     }
 
     relocateScheduleActionsBelowDays(dayWrap);
+    attachScheduleFieldHelpIcons();
 
     const displayHours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
     const activePeriod = APP_STATE.schedulePeriod || 'AM';
@@ -1438,8 +1739,6 @@ async function createSchedulesFromSelection() {
     }
 
     const camp = (APP_STATE.records.campaigns || []).find(c => String(c._id) === campaignId);
-    const campTitle = String(camp?.title || '').trim() || 'Campaña';
-    const scheduleName = rawScheduleName || `Schedule ${campTitle}`;
 
     const activeCount = countActiveContactsForCategories(catArray);
     if (!String(camp?.title || '').trim() || !String(camp?.htmlContent || '').trim()) {
@@ -1470,7 +1769,7 @@ async function createSchedulesFromSelection() {
 
     const scheduleData = {
         campaignId,
-        name: scheduleName,
+        name: rawScheduleName,
         categoryIds,
         batchLimit,
         autoNextDay,
@@ -1489,7 +1788,7 @@ async function createSchedulesFromSelection() {
             ...(existing || {}),
             _id: editId,
             ...scheduleData,
-            name: rawScheduleName || String(existing?.name || '').trim() || scheduleName,
+            name: rawScheduleName || String(existing?.name || '').trim(),
             status: nextStatus,
             sentLogs: preservedLogs
         });
@@ -1613,24 +1912,16 @@ async function clearEntireWeekSchedules() {
 
 function getLocalSentTodayCount() {
     const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+    const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Tijuana';
+    const todayLocalKey = getDateKeyInZone(now, localZone);
+    const todayTijuanaKey = getDateKeyInZone(now, 'America/Tijuana');
     const seenKeys = new Set();
     let total = 0;
 
-    const addFromLogs = (logs, sourceId, batchIsTest = false) => {
-        if (batchIsTest) return;
-        const list = Array.isArray(logs) ? logs : [];
-        list.forEach((entry, idx) => {
-            if (!entry || entry.isTest === true) return;
-            const ts = Date.parse(entry.sentAt || entry.date || entry.timestamp || entry.createdAt || '');
-            if (!Number.isFinite(ts) || ts < startOfDay) return;
-            const count = Number(entry.count ?? entry.sentCount ?? entry.totalSent ?? 1);
-            const cleanCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
-            const key = String(entry.batchId || entry.logId || entry._id || `${sourceId}:${ts}:${idx}`);
-            if (seenKeys.has(key)) return;
-            seenKeys.add(key);
-            total += cleanCount;
-        });
+    const isToday = rawDate => {
+        const keyLocal = getDateKeyInZone(rawDate, localZone);
+        const keyTj = getDateKeyInZone(rawDate, 'America/Tijuana');
+        return (todayLocalKey && keyLocal === todayLocalKey) || (todayTijuanaKey && keyTj === todayTijuanaKey);
     };
 
     const parseLogs = raw => {
@@ -1644,32 +1935,48 @@ function getLocalSentTodayCount() {
         return Array.isArray(raw) ? raw : [];
     };
 
+    const addFromLogs = (logs, sourceId, fallbackDate = '') => {
+        const list = Array.isArray(logs) ? logs : [];
+        list.forEach((entry, idx) => {
+            if (!entry || typeof entry !== 'object') return;
+            const status = String(entry.status || 'sent').trim().toLowerCase();
+            if (status && !['sent', 'delivered'].includes(status)) return;
+            const rawDate = entry.sentAt || entry.date || entry.timestamp || entry.createdAt || fallbackDate || '';
+            if (!isToday(rawDate)) return;
+            const count = Number(entry.count ?? entry.sentCount ?? entry.totalSent ?? 1);
+            const cleanCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
+            const key = String(entry.batchId || entry.logId || entry._id || `${sourceId}:${entry.email || ''}:${rawDate}:${idx}`);
+            if (seenKeys.has(key)) return;
+            seenKeys.add(key);
+            total += cleanCount;
+        });
+    };
+
     const schedules = Array.isArray(APP_STATE.records?.schedules) ? APP_STATE.records.schedules : [];
     schedules.forEach((sch, i) => {
-        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || `sch_${i}`, Boolean(sch?.isTest));
+        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || `sch_${i}`, sch?.scheduledAt || '');
     });
 
-    const deletedSchedules = Array.isArray(APP_STATE.records?.deletedSchedules)
-        ? APP_STATE.records.deletedSchedules
-        : (Array.isArray(APP_STATE.records?.DeletedSchedules) ? APP_STATE.records.DeletedSchedules : []);
+    const deletedSchedules = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : (Array.isArray(APP_STATE.deletedSchedules) ? APP_STATE.deletedSchedules : []);
     deletedSchedules.forEach((sch, i) => {
-        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || sch?.originalScheduleId || `del_${i}`, Boolean(sch?.isTest));
+        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || sch?.originalScheduleId || `del_${i}`, sch?.deletedAt || sch?.scheduledAt || '');
     });
 
-    const sentCampaignLogs = Array.isArray(APP_STATE.records?.sentCampaignLogs)
-        ? APP_STATE.records.sentCampaignLogs
-        : (Array.isArray(APP_STATE.records?.SentCampaignLogs) ? APP_STATE.records.SentCampaignLogs : []);
-    sentCampaignLogs.forEach((batch, i) => {
-        if (!batch || batch.isTest) return;
+    const campaignLogs = Array.isArray(APP_STATE.wixCampaignLogs)
+        ? APP_STATE.wixCampaignLogs
+        : (Array.isArray(APP_STATE.records?.sentCampaignLogs) ? APP_STATE.records.sentCampaignLogs : []);
+    campaignLogs.forEach((batch, i) => {
+        if (!batch) return;
         const recipients = parseLogs(batch.recipientLogs);
         if (recipients.length) {
-            addFromLogs(recipients, batch?._id || `batch_${i}`, false);
-        } else {
+            addFromLogs(recipients, batch?._id || `batch_${i}`, batch?.sentAt || '');
+        } else if (Number(batch.sentCount || 0) > 0) {
             addFromLogs([{
                 sentAt: batch.sentAt,
-                count: batch.sentCount,
-                isTest: false
-            }], batch?._id || `batch_sum_${i}`, false);
+                count: Number(batch.sentCount || 0)
+            }], batch?._id || `batch_sum_${i}`, batch?.sentAt || '');
         }
     });
 
@@ -2698,14 +3005,15 @@ async function sendTestAdminButtonClick() {
             subject: camp.title
         }));
 
-        if (sentLogs.length > 0) {
+        const sentCount = Number(res.sentCount ?? sentLogs.length);
+        if (sentCount === 0 && sentLogs.length > 0) {
             const testEntry = {
                 _id: `test-${campaignId}-${Date.now()}`,
                 campaignId,
                 name: scheduleName,
                 categoryIds: JSON.stringify(adminCatIds),
                 scheduledAt: nowIso,
-                status: 'sent',
+                status: 'pending',
                 isTestCampaign: true,
                 sentLogs: JSON.stringify(sentLogs)
             };
@@ -2722,7 +3030,7 @@ async function sendTestAdminButtonClick() {
             renderStatsSection();
         }
 
-        notifyStatus(`Enviados: ${res.sentCount ?? sentLogs.length} / ${res.contactsMatched || adminContacts.length} ADMIN`);
+        notifyStatus(`Enviados: ${sentCount} / ${res.contactsMatched || adminContacts.length} ADMIN`);
         await fetchWixLogs(false);
     } catch (err) {
         notifyStatus('ERROR');

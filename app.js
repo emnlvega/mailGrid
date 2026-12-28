@@ -403,8 +403,8 @@ function enhanceSidebarNavTiles() {
     const meta = {
         schedules: { sub: 'Calendario y lotes', glow: 'rgba(16, 185, 129, 0.28)', fill: 'rgba(16, 185, 129, 0.09)', ring: 'rgba(52, 211, 153, 0.52)', iconColor: '#34d399' },
         campaigns: { sub: 'Constructor HTML', glow: 'rgba(245, 158, 11, 0.26)', fill: 'rgba(245, 158, 11, 0.08)', ring: 'rgba(251, 191, 36, 0.48)', iconColor: '#fbbf24' },
-        categories: { sub: 'Segmentos CMS', glow: 'rgba(14, 165, 233, 0.28)', fill: 'rgba(14, 165, 233, 0.09)', ring: 'rgba(56, 189, 248, 0.52)', iconColor: '#38bdf8' },
         contacts: { sub: 'Directorio y CSV', glow: 'rgba(132, 204, 22, 0.25)', fill: 'rgba(132, 204, 22, 0.08)', ring: 'rgba(163, 230, 53, 0.48)', iconColor: '#a3e635' },
+        categories: { sub: 'Segmentos CMS', glow: 'rgba(14, 165, 233, 0.28)', fill: 'rgba(14, 165, 233, 0.09)', ring: 'rgba(56, 189, 248, 0.52)', iconColor: '#38bdf8' },
         stats: { sub: 'Métricas y envíos', glow: 'rgba(20, 184, 166, 0.26)', fill: 'rgba(20, 184, 166, 0.08)', ring: 'rgba(45, 212, 191, 0.5)', iconColor: '#2dd4bf' },
         wixlogs: { sub: 'Diagnóstico API', glow: 'rgba(168, 85, 247, 0.25)', fill: 'rgba(168, 85, 247, 0.08)', ring: 'rgba(192, 132, 252, 0.48)', iconColor: '#c084fc' }
     };
@@ -619,6 +619,10 @@ async function syncRecord(modelName, operation, payload = {}) {
         if (modelName === 'schedules' || modelName === 'campaigns' || modelName === 'categories') {
             renderWeeklyTimeline();
         }
+        if (modelName === 'schedules') {
+            updateDailyQuotaFrontendUI();
+            syncBatchLimitWithRemaining(false);
+        }
         renderStatsSection();
         return response;
     }
@@ -678,6 +682,7 @@ async function loadAllRecords() {
         APP_STATE.records.webhookEvents = Array.isArray(whRes.items) ? whRes.items : [];
         APP_STATE.DeletedSchedules = rawDeleted;
         APP_STATE.deletedSchedules = rawDeleted;
+        APP_STATE.records.deletedSchedules = rawDeleted;
         setDeletedCampaignsList(rawDeletedCampaigns);
         APP_STATE.wixLogs = Array.isArray(payload.logs) ? payload.logs : [];
         APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
@@ -686,15 +691,20 @@ async function loadAllRecords() {
             APP_STATE.records.campaigns || [],
             APP_STATE.records.webhookEvents || []
         );
+        APP_STATE.records.sentCampaignLogs = APP_STATE.wixCampaignLogs;
     } catch (err) {
         APP_STATE.records.webhookEvents = [];
         APP_STATE.DeletedSchedules = [];
         APP_STATE.deletedSchedules = [];
+        APP_STATE.records.deletedSchedules = [];
         setDeletedCampaignsList([]);
     }
     refreshSelectorOptions();
     renderScheduleCampaignPicker();
     renderScheduleSelectors();
+    await loadDailyEmailLimitSetting();
+    updateDailyQuotaFrontendUI();
+    syncBatchLimitWithRemaining(true);
     renderWeeklyTimeline();
     renderBuilderCanvas();
     renderStatsSection();
@@ -715,7 +725,12 @@ function collectFormValues(modelName) {
 
     for (const [field, elId] of Object.entries(model.formIds)) {
         const el = document.getElementById(elId);
-        if (el && el.value !== '') {
+        if (!el) continue;
+        if (modelName === 'contacts' && field === 'categoryId') {
+            data.categoryId = String(el.value || '').trim();
+            continue;
+        }
+        if (el.value !== '') {
             data[field] = el.value;
         }
     }
@@ -734,6 +749,12 @@ function collectFormValues(modelName) {
         data.email = normalizeEmail(data.email);
         data.active = true;
         data.status = data.status || 'active';
+        const cleanCat = String(data.categoryId || '').trim();
+        data.categoryId = cleanCat;
+        data.category_id = cleanCat;
+        data.categoriaId = cleanCat;
+        data.category = cleanCat;
+        data.categoryIds = cleanCat ? [cleanCat] : [];
         const rawTags = document.getElementById('contactTagsInput')?.value || '';
         data.tags = Array.from(
             new Set(
@@ -1392,21 +1413,27 @@ function refreshSelectorOptions() {
     const catOptions = `<option value="">-- Sin categoría --</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
 
     const contactCatSel = document.getElementById('contactCategorySelect');
-    const prevContactCat = contactCatSel.value;
-    contactCatSel.innerHTML = catOptions;
-    if (prevContactCat) contactCatSel.value = prevContactCat;
-    syncCustomDropdownFromSelect(contactCatSel);
+    if (contactCatSel) {
+        const prevContactCat = contactCatSel.value;
+        contactCatSel.innerHTML = catOptions;
+        if (prevContactCat) contactCatSel.value = prevContactCat;
+        syncCustomDropdownFromSelect(contactCatSel);
+    }
 
     const batchCatSel = document.getElementById('batchCategorySelect');
-    const prevBatchCat = batchCatSel.value;
-    batchCatSel.innerHTML = categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
-    if (prevBatchCat) batchCatSel.value = prevBatchCat;
-    syncCustomDropdownFromSelect(batchCatSel);
+    if (batchCatSel) {
+        const prevBatchCat = batchCatSel.value;
+        batchCatSel.innerHTML = categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
+        if (prevBatchCat) batchCatSel.value = prevBatchCat;
+        syncCustomDropdownFromSelect(batchCatSel);
+    }
 
     const filterCatSel = document.getElementById('filterCategorySelect');
-    filterCatSel.innerHTML = `<option value="">Todas las categorías</option><option value="__none__">Sin categoría</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
-    filterCatSel.value = APP_STATE.selectedFilterCategory;
-    syncCustomDropdownFromSelect(filterCatSel);
+    if (filterCatSel) {
+        filterCatSel.innerHTML = `<option value="">Todas las categorías</option><option value="__none__">Sin categoría</option>` + categories.map(c => `<option value="${c._id}">${c.name}</option>`).join('');
+        filterCatSel.value = APP_STATE.selectedFilterCategory;
+        syncCustomDropdownFromSelect(filterCatSel);
+    }
 
     const logLevelSel = document.getElementById('wixLogLevelFilter');
     if (logLevelSel) {
@@ -1874,6 +1901,12 @@ async function saveRecordClick(modelName) {
             if (currentContact) {
                 const canProceed = await confirmAndUnblockContactsIfNeeded([currentContact], 'asignarle esta categoría');
                 if (!canProceed) return;
+                const cleanCat = String(values.categoryId || '').trim();
+                values.categoryId = cleanCat;
+                values.category_id = cleanCat;
+                values.categoriaId = cleanCat;
+                values.category = cleanCat;
+                values.categoryIds = cleanCat ? [cleanCat] : [];
             }
         }
         if (errEl) errEl.textContent = '';

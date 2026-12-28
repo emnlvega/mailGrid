@@ -50,13 +50,13 @@
                         <i class="fa-solid fa-envelope"></i>
                         <span>Campaigns</span>
                     </button>
-                    <button type="button" class="nav-pill" data-section="categories">
-                        <i class="fa-solid fa-tags"></i>
-                        <span>Categories</span>
-                    </button>
                     <button type="button" class="nav-pill" data-section="contacts">
                         <i class="fa-solid fa-address-book"></i>
                         <span>Contacts</span>
+                    </button>
+                    <button type="button" class="nav-pill" data-section="categories">
+                        <i class="fa-solid fa-tags"></i>
+                        <span>Categories</span>
                     </button>
                     <button type="button" class="nav-pill" data-section="stats">
                         <i class="fa-solid fa-chart-column"></i>
@@ -406,7 +406,7 @@
                         </label>
 
                         <div id="csvMapperBox" class="mapper-box hidden-view">
-                            <div class="mapper-card">
+
                                 <div class="mapper-row">
                                     <span class="mapper-target"><i class="fa-solid fa-envelope"></i> email</span>
                                     <i class="fa-solid fa-arrow-right mapper-arrow"></i>
@@ -422,7 +422,6 @@
                                     <i class="fa-solid fa-arrow-right mapper-arrow"></i>
                                     <select id="mapCategorySelect" class="grid-input"></select>
                                 </div>
-                            </div>
 
                             <div id="csvPreviewBox" class="preview-table-wrap"></div>
 
@@ -601,21 +600,6 @@
             </section>
 
             <section id="section-wixlogs" class="view-panel">
-                <div class="panel-head">
-                    <div class="action-row">
-                        <select id="wixLogLevelFilter" class="grid-input compact-select">
-                            <option value="all">Todos los niveles</option>
-                            <option value="error">Error</option>
-                            <option value="warning">Warning</option>
-                            <option value="info">Info</option>
-                        </select>
-                        <input type="text" id="wixLogSearchInput" class="grid-input compact-select" placeholder="Filtrar origen o mensaje...">
-                        <button type="button" id="refreshWixLogsButton" class="btn-gold btn-sm">
-                            <i class="fa-solid fa-rotate"></i>
-                            <span>Actualizar Logs</span>
-                        </button>
-                    </div>
-                </div>
 
                 <div class="grid-panel panel-pad">
                     <div class="panel-bar">

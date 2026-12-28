@@ -146,7 +146,7 @@ async function unblockContactsToUncategorized(contactsList) {
             const remainingIds = Array.from(getContactCategoryIds(contact)).filter(
                 id => !blockedIds.has(String(id).trim().toLowerCase())
             );
-            const nextCatId = remainingIds[0] || '';
+            const nextCatId = '';
             return callBackend('api', {
                 entity: 'contacts',
                 action: 'save',
@@ -172,7 +172,7 @@ async function unblockContactsToUncategorized(contactsList) {
     APP_STATE.records.contacts = (APP_STATE.records.contacts || []).map(c => {
         if (!clearedIds.has(String(c._id))) return c;
         const rem = Array.from(getContactCategoryIds(c)).filter(id => !blockedSet.has(String(id).trim().toLowerCase()));
-        const nextCat = rem[0] || '';
+        const nextCat = '';
         return {
             ...c,
             categoryId: nextCat,
@@ -250,6 +250,118 @@ async function refreshContactsFromBackend() {
     }
 }
 
+function getSelectedFilterCategories() {
+    if (!Array.isArray(APP_STATE.selectedFilterCategories)) {
+        APP_STATE.selectedFilterCategories = [];
+        const legacy = String(APP_STATE.selectedFilterCategory || '').trim();
+        if (legacy && legacy !== BLOCKED_CATEGORY_ID && legacy.toLowerCase() !== 'bloqueados') {
+            APP_STATE.selectedFilterCategories = [legacy];
+        }
+    }
+    return APP_STATE.selectedFilterCategories;
+}
+
+function syncSubscriberCategoryButtonsState() {
+    const selected = new Set(getSelectedFilterCategories().map(v => String(v)));
+    const container = document.getElementById('subscriberCategoryFilterRow');
+    if (!container) return;
+    container.querySelectorAll('[data-filter-cat]').forEach(btn => {
+        const val = String(btn.dataset.filterCat || '');
+        const isActive = val === '__all__' ? selected.size === 0 : selected.has(val);
+        btn.classList.toggle('is-picked', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
+    });
+}
+
+function renderSubscriberCategoryFilterRow(row) {
+    if (!row) return;
+    ensureSubscriberCategoryFilterStyles();
+
+    const removeSelectControl = el => {
+        if (!el) return;
+        const wrap = el.closest('.custom-select-wrap, .dropdown, .select-wrap, .field-group, label');
+        if (wrap && wrap !== row && !wrap.contains(row)) {
+            wrap.remove();
+        } else {
+            el.remove();
+        }
+    };
+
+    const catSelect = document.getElementById('filterCategorySelect');
+    const tagSelect = document.getElementById('filterContactTagSelect');
+    removeSelectControl(catSelect);
+    removeSelectControl(tagSelect);
+    row.querySelectorAll('[data-for="filterCategorySelect"], [data-for="filterContactTagSelect"]').forEach(el => el.remove());
+
+    let topRow = row.querySelector('.subscribers-filters-top-row');
+    if (!topRow) {
+        topRow = document.createElement('div');
+        topRow.className = 'subscribers-filters-top-row';
+        const existingChildren = Array.from(row.children).filter(el => el.id !== 'subscriberCategoryFilterRow');
+        existingChildren.forEach(el => topRow.appendChild(el));
+        row.prepend(topRow);
+    }
+
+    const sortSelect = document.getElementById('contactSortSelect');
+    const sortWrap = sortSelect?.closest('.custom-select-wrap, .dropdown, .select-wrap') || sortSelect;
+    if (sortWrap && sortWrap.parentElement !== topRow) {
+        topRow.appendChild(sortWrap);
+    }
+
+    let container = document.getElementById('subscriberCategoryFilterRow');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'subscriberCategoryFilterRow';
+        container.className = 'subscribers-cat-pills-row';
+        row.appendChild(container);
+    }
+
+    const categories = getVisibleCategories();
+
+    const makeBtn = (val, label, color) => {
+        const fullLabel = String(label || 'Categoría');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.filterCat = val;
+        btn.className = 'sub-cat-pill';
+        btn.title = fullLabel;
+        if (color) btn.style.setProperty('--cat-color', color);
+        btn.innerHTML = `<span class="sub-cat-pill-label">${fullLabel}</span>`;
+        btn.addEventListener('click', () => {
+            APP_STATE.showBlockedContacts = false;
+            if (APP_STATE.selectedFilterCategory === BLOCKED_CATEGORY_ID) {
+                APP_STATE.selectedFilterCategory = '';
+            }
+            const current = new Set(getSelectedFilterCategories().map(v => String(v)));
+            if (val === '__all__') {
+                current.clear();
+            } else if (current.has(val)) {
+                current.delete(val);
+            } else {
+                current.add(val);
+            }
+            APP_STATE.selectedFilterCategories = Array.from(current);
+            APP_STATE.selectedFilterCategory = APP_STATE.selectedFilterCategories.length === 1
+                ? APP_STATE.selectedFilterCategories[0]
+                : '';
+            APP_STATE.contactsPage = 1;
+            syncBlockedContactsButtonState();
+            syncSubscriberCategoryButtonsState();
+            renderRecordList('contacts');
+        });
+        return btn;
+    };
+
+    container.innerHTML = '';
+    container.appendChild(makeBtn('__all__', 'Todas', '#94a3b8'));
+    container.appendChild(makeBtn('__none__', 'Sin categoría', '#64748b'));
+    categories.forEach(cat => {
+        container.appendChild(makeBtn(String(cat._id), cat.name || 'Categoría', cat.color || '#5aa9d6'));
+    });
+
+    syncSubscriberCategoryButtonsState();
+}
+
 function replaceProblematicWithBlockedButton() {
     const probBtn = document.querySelector('[data-contact-status-filter="problematic"]');
     const row = probBtn?.parentElement || document.querySelector('.subscribers-filters-row');
@@ -265,14 +377,11 @@ function replaceProblematicWithBlockedButton() {
         btn.addEventListener('click', () => {
             const next = !isBlockedContactsFilterActive();
             APP_STATE.showBlockedContacts = next;
+            APP_STATE.selectedFilterCategories = [];
             APP_STATE.selectedFilterCategory = next ? BLOCKED_CATEGORY_ID : '';
-            const filterSel = document.getElementById('filterCategorySelect');
-            if (filterSel) {
-                filterSel.value = APP_STATE.selectedFilterCategory;
-                syncCustomDropdownFromSelect(filterSel);
-            }
             APP_STATE.contactsPage = 1;
             syncBlockedContactsButtonState();
+            syncSubscriberCategoryButtonsState();
             renderRecordList('contacts');
             scheduleContactsRefresh(0);
         });
@@ -286,6 +395,7 @@ function replaceProblematicWithBlockedButton() {
     } else if (!btn.parentElement) {
         row.appendChild(btn);
     }
+    renderSubscriberCategoryFilterRow(row);
     syncBlockedContactsButtonState();
 }
 
@@ -293,12 +403,102 @@ function ensureBlockedContactsButton() {
     replaceProblematicWithBlockedButton();
 }
 
+function ensureSubscriberCategoryFilterStyles() {
+    if (document.getElementById('subscriberCategoryFilterStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'subscriberCategoryFilterStyles';
+    style.textContent = `
+        .subscribers-filters-row {
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 0.45rem;
+        }
+        .subscribers-filters-top-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.35rem;
+            width: 100%;
+        }
+        .subscribers-filters-top-row > .custom-select-wrap,
+        .subscribers-filters-top-row > .dropdown,
+        .subscribers-filters-top-row > .select-wrap,
+        .subscribers-filters-top-row > select {
+            margin-left: auto;
+        }
+        .subscribers-cat-pills-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.3rem;
+            width: 100%;
+            min-width: 0;
+        }
+        .sub-cat-pill {
+            display: inline-flex;
+            align-items: center;
+            height: 24px;
+            max-width: 155px;
+            padding: 0 0.55rem;
+            border-radius: var(--radius-sm, 6px);
+            border: 1px solid color-mix(in srgb, var(--cat-color, #5aa9d6) 65%, transparent);
+            background: color-mix(in srgb, var(--cat-color, #5aa9d6) 14%, transparent);
+            color: var(--text-main);
+            font-family: var(--font-mono);
+            font-size: 0.69rem;
+            font-weight: 500;
+            line-height: 1;
+            cursor: pointer;
+            transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+        .sub-cat-pill:hover {
+            border-color: var(--cat-color, #5aa9d6);
+            background: color-mix(in srgb, var(--cat-color, #5aa9d6) 24%, transparent);
+        }
+        .sub-cat-pill.is-picked {
+            border-color: var(--cat-color, #5aa9d6);
+            background: color-mix(in srgb, var(--cat-color, #5aa9d6) 36%, transparent);
+            color: #ffffff;
+            font-weight: 700;
+            box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cat-color, #5aa9d6) 75%, transparent);
+        }
+        .sub-cat-pill-label {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
 function getFilteredSortedContacts() {
     let items = [...(APP_STATE.records.contacts || [])];
     const blockedMode = isBlockedContactsFilterActive();
+    const selectedCats = getSelectedFilterCategories();
 
     if (blockedMode) {
         items = items.filter(c => isContactInBlockedCategory(c));
+    } else if (selectedCats.length) {
+        const includeNone = selectedCats.includes('__none__');
+        const targetIds = selectedCats.filter(v => v !== '__none__').map(v => String(v));
+        const targetNames = new Set(
+            targetIds
+                .map(id => (APP_STATE.records.categories || []).find(c => String(c._id) === id))
+                .filter(Boolean)
+                .map(c => String(c.name || '').trim().toLowerCase())
+        );
+        items = items.filter(c => {
+            if (isContactInBlockedCategory(c)) return false;
+            if (includeNone && !resolveCategoryForContact(c)) return true;
+            const ids = getContactCategoryIds(c);
+            if (targetIds.some(id => ids.has(id))) return true;
+            for (const v of ids) {
+                if (targetNames.has(v.toLowerCase())) return true;
+            }
+            return false;
+        });
     } else if (APP_STATE.selectedFilterCategory === '__none__') {
         items = items.filter(c => !resolveCategoryForContact(c) && !isContactInBlockedCategory(c));
     } else if (APP_STATE.selectedFilterCategory) {
@@ -567,7 +767,80 @@ function parseCsvContent(rawText) {
     return { headers, rows };
 }
 
+function extractEmailsFromRowValues(row) {
+    if (!row || typeof row !== 'object') return [];
+    const emailRegex = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+    const found = [];
+    const seen = new Set();
 
+    Object.values(row).forEach(val => {
+        const text = String(val ?? '');
+        if (!text.includes('@')) return;
+        const matches = text.match(emailRegex) || [];
+        matches.forEach(raw => {
+            const normalized = normalizeEmail(raw);
+            if (!normalized || !isValidEmail(normalized) || seen.has(normalized)) return;
+            seen.add(normalized);
+            found.push({ email: normalized, raw: String(raw).trim() });
+        });
+    });
+
+    return found;
+}
+
+function renderCategoryGridSelector({ containerId, selectedValue, onSelect, includeAddNew = false }) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+
+    const categories = getVisibleCategories();
+    const currentVal = String(selectedValue || '');
+    container.className = 'csv-category-grid';
+    container.innerHTML = '';
+
+    const getCategoryCount = catId => {
+        const key = String(catId || '').trim();
+        if (!key) return 0;
+        return (APP_STATE.records.contacts || []).filter(c => getContactCategoryIds(c).has(key)).length;
+    };
+
+    const buildCard = (val, title, metaText, color, isAddNew = false) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'category-mini-card';
+        if (color) btn.style.setProperty('--cat-color', color);
+        if (isAddNew) btn.classList.add('is-add-new');
+        if (String(val) === currentVal) btn.classList.add('is-picked');
+        btn.innerHTML = `
+            <div class="category-mini-top">
+                <span class="category-mini-dot"></span>
+                <span class="category-mini-title">${title}</span>
+            </div>
+            <div class="category-mini-footer">
+                <span class="category-mini-meta">${metaText}</span>
+            </div>
+        `;
+        btn.addEventListener('click', () => onSelect(val));
+        container.appendChild(btn);
+    };
+
+    const uncategorizedCount = (APP_STATE.records.contacts || []).filter(c => !resolveCategoryForContact(c) && !isContactInBlockedCategory(c)).length;
+    buildCard('', 'Sin categoría', `${uncategorizedCount} cont.`, '#64748b', false);
+
+    categories.forEach(cat => {
+        const count = getCategoryCount(cat._id);
+        buildCard(
+            String(cat._id),
+            cat.name || 'Categoría',
+            `${count} ${count === 1 ? 'cont.' : 'cont.'}`,
+            cat.color || '#5aa9d6',
+            false
+        );
+    });
+
+    if (includeAddNew) {
+        buildCard('__add_new__', '+ Nueva categoría', 'Crear', '#f59e0b', true);
+    }
+}
 
 function getNameExtractorConfig() {
     const sourceColEl = document.getElementById('csvNameSourceColumn');
@@ -577,21 +850,31 @@ function getNameExtractorConfig() {
     const customDelimEl = document.getElementById('csvNameCustomDelimiter');
     const useCustomEl = document.getElementById('csvNameDelimCustom');
 
+    const atEl = document.getElementById('csvNameDelimAt');
+    const dotEl = document.getElementById('csvNameDelimDot');
+    const underEl = document.getElementById('csvNameDelimUnderscore');
+    const hyphenEl = document.getElementById('csvNameDelimHyphen');
+
+    const hasDelimControls = Boolean(atEl || dotEl || underEl || hyphenEl || useCustomEl);
     const delimiters = [];
-    if (document.getElementById('csvNameDelimAt')?.checked) delimiters.push('@');
-    if (document.getElementById('csvNameDelimDot')?.checked) delimiters.push('.');
-    if (document.getElementById('csvNameDelimUnderscore')?.checked) delimiters.push('_');
-    if (document.getElementById('csvNameDelimHyphen')?.checked) delimiters.push('-');
-    if (useCustomEl?.checked && customDelimEl?.value) {
-        for (const ch of customDelimEl.value) {
-            if (!delimiters.includes(ch)) delimiters.push(ch);
+    if (!hasDelimControls) {
+        delimiters.push('@', '.', '_', '-');
+    } else {
+        if (atEl?.checked) delimiters.push('@');
+        if (dotEl?.checked) delimiters.push('.');
+        if (underEl?.checked) delimiters.push('_');
+        if (hyphenEl?.checked) delimiters.push('-');
+        if (useCustomEl?.checked && customDelimEl?.value) {
+            for (const ch of customDelimEl.value) {
+                if (!delimiters.includes(ch)) delimiters.push(ch);
+            }
         }
     }
 
     return {
         sourceColIndex: sourceColEl ? sourceColEl.value : '__email__',
         delimiters,
-        casing: casingEl ? casingEl.value : 'preserve',
+        casing: casingEl ? casingEl.value : 'title',
         stripNumbers: stripNumsEl ? Boolean(stripNumsEl.checked) : false,
         firstTokenOnly: firstOnlyEl ? Boolean(firstOnlyEl.checked) : false
     };
@@ -623,7 +906,7 @@ function deriveNameFromFieldValue(rawValue, emailFallback, config = getNameExtra
     const cfg = {
         sourceColIndex: '__email__',
         delimiters: ['@', '.', '_', '-'],
-        casing: 'preserve',
+        casing: 'title',
         stripNumbers: false,
         firstTokenOnly: false,
         ...config
@@ -681,7 +964,7 @@ function resolveContactNameForRow(row, nCol, eCol, config = getNameExtractorConf
         ? APP_STATE.csvHeaders[Number(fallbackCfg.sourceColIndex)] || ''
         : eCol;
     const rawSource = srcCol ? row[srcCol] : '';
-    const rawEmail = eCol ? row[eCol] : '';
+    const rawEmail = eCol ? row[eCol] : (extractEmailsFromRowValues(row)[0]?.email || '');
     return deriveNameFromFieldValue(rawSource, rawEmail, fallbackCfg);
 }
 
@@ -784,10 +1067,12 @@ function syncContactsTopPanelsHeight() {
 }
 
 function syncNameExtractorVisibility() {
+    const activeSheet = getActiveXlsxSheet();
+    const mode = activeSheet?.extractMode || 'auto';
     const nameSel = document.getElementById('mapNameSelect');
     const panel = document.getElementById('csvNameExtractorBox');
     if (!panel) return;
-    const show = nameSel?.value === '' || nameSel?.value === '__extract__';
+    const show = mode === 'manual' || nameSel?.value === '' || nameSel?.value === '__extract__';
     panel.classList.toggle('hidden-view', !show);
     syncContactsTopPanelsHeight();
 }
@@ -810,6 +1095,7 @@ function applyContactCardScale(scaleValue) {
 }
 
 function ensureContactsTopGridAndQuickCreator() {
+    initContactFieldHelpObserver();
     const section = document.getElementById('section-contacts');
     if (!section) return;
 
@@ -900,10 +1186,322 @@ function ensureContactsTopGridAndQuickCreator() {
             </div>
             <div id="csvQuickCategoryColorPresets" class="color-presets-row"></div>
         `;
-        mapperBox.appendChild(quickBox);
+        const catGroup = document.getElementById('mapCategorySelect')?.closest('.mapper-row') || mapperBox;
+        catGroup.appendChild(quickBox);
         initColorPresets('csvQuickCategoryColorPresets', 'csvQuickCategoryColor', CATEGORY_COLOR_PRESETS);
 
         document.getElementById('csvQuickCategorySaveBtn')?.addEventListener('click', quickCreateCategoryFromCsv);
+    }
+
+    attachContactFieldHelpIcons();
+}
+
+const CONTACT_FIELD_HELP = {
+    extractMode: {
+        title: 'Modo de extracción',
+        summary: 'Elige si el importador detecta correos y nombres automáticamente o si tú defines las columnas.',
+        effect: 'En automático escanea el archivo; en manual respeta las columnas elegidas.',
+        demoType: 'extractMode'
+    },
+    nameCol: {
+        title: 'Columna nombre',
+        summary: 'Indica de qué columna tomar el nombre o si se extrae con delimitadores.',
+        effect: 'Si queda vacía, se arma el nombre desde el campo origen.',
+        demoType: 'nameCol'
+    },
+    emailCol: {
+        title: 'Columna correo',
+        summary: 'Columna principal donde se buscan las direcciones de correo en modo manual.',
+        effect: 'Valida formato y detecta duplicados antes de importar.',
+        demoType: 'emailCol'
+    },
+    category: {
+        title: 'Categoría destino',
+        summary: 'Asigna una categoría a los contactos importados o crea una nueva al instante.',
+        effect: 'Agrupa los registros para filtrarlos y programar envíos.',
+        demoType: 'category'
+    },
+    extractor: {
+        title: 'Extractor de nombre',
+        summary: 'Separa y limpia el texto antes de la arroba o del campo elegido usando delimitadores.',
+        effect: 'Aplica formato, quita números o conserva solo el primer bloque.',
+        demoType: 'extractor'
+    },
+    tagsNotes: {
+        title: 'Etiquetas y notas',
+        summary: 'Agrega etiquetas separadas por coma y una nota común para todo el lote.',
+        effect: 'Se guardan en cada contacto nuevo o actualizado.',
+        demoType: 'tagsNotes'
+    },
+    preview: {
+        title: 'Vista previa',
+        summary: 'Muestra filas iniciales y aleatorias con el resultado final antes de confirmar.',
+        effect: 'Permite detectar columnas cruzadas o formatos raros.',
+        demoType: 'preview'
+    },
+    dupAction: {
+        title: 'Acción para duplicados',
+        summary: 'Define qué hacer cuando un correo ya existe en tu lista.',
+        effect: 'Puedes omitir, mover, actualizar, reemplazar o agregar de nuevo.',
+        demoType: 'dupAction'
+    },
+    contactName: {
+        title: 'Nombre del contacto',
+        summary: 'Nombre visible para identificar al suscriptor en listas y envíos.',
+        effect: 'Se guarda junto con el correo en el registro individual.',
+        demoType: 'nameCol'
+    },
+    contactEmail: {
+        title: 'Correo del contacto',
+        summary: 'Dirección única para identificar y enviar campañas al contacto.',
+        effect: 'Se normaliza al guardar y se revisa contra duplicados.',
+        demoType: 'emailCol'
+    },
+    contactCategory: {
+        title: 'Categoría del contacto',
+        summary: 'Clasifica el contacto individual dentro de un grupo de envío.',
+        effect: 'Facilita segmentar listas y lotes.',
+        demoType: 'category'
+    },
+    contactTags: {
+        title: 'Etiquetas del contacto',
+        summary: 'Palabras clave separadas por coma para filtrar o agrupar suscriptores.',
+        effect: 'Aparecen en el buscador y en los filtros de contactos.',
+        demoType: 'tagsNotes'
+    },
+    contactNotes: {
+        title: 'Notas del contacto',
+        summary: 'Contexto interno o recordatorio ligado al suscriptor.',
+        effect: 'Queda disponible al editar o revisar el registro.',
+        demoType: 'tagsNotes'
+    },
+    subscribersSearch: {
+        title: 'Buscar suscriptores',
+        summary: 'Filtra por nombre, correo, dominio, categoría, estado o etiquetas.',
+        effect: 'Actualiza la lista y la paginación al instante.',
+        demoType: 'preview'
+    },
+    subscribersFilters: {
+        title: 'Filtros y orden',
+        summary: 'Separa activos, pausados, bloqueados, sin categoría o por etiqueta y orden.',
+        effect: 'Define qué registros entran en la selección masiva.',
+        demoType: 'category'
+    },
+    subscribersBatch: {
+        title: 'Acciones en lote',
+        summary: 'Asigna o quita categorías, cambia estado o elimina los contactos seleccionados.',
+        effect: 'Aplica a todos los elementos marcados en la selección actual.',
+        demoType: 'dupAction'
+    }
+};
+
+function closeContactFieldHelpModal() {
+    const existing = document.getElementById('contactFieldHelpModal');
+    if (existing) existing.remove();
+    document.removeEventListener('pointerdown', handleContactHelpOutsideClick, true);
+    document.removeEventListener('keydown', handleContactHelpEscKey);
+}
+
+function handleContactHelpOutsideClick(ev) {
+    const modal = document.getElementById('contactFieldHelpModal');
+    if (!modal) return;
+    if (ev.target.closest('#contactFieldHelpModal') || ev.target.closest('.contact-help-btn')) return;
+    closeContactFieldHelpModal();
+}
+
+function handleContactHelpEscKey(ev) {
+    if (ev.key === 'Escape') closeContactFieldHelpModal();
+}
+
+function buildContactHelpDemo(type) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:0.35rem;padding:0.45rem;border-radius:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.2);';
+
+    if (type === 'extractMode') {
+        wrap.innerHTML = '<div style="display:flex;gap:0.3rem;"><span class="mono-tag" style="border-color:#34d399;color:#34d399;">Auto</span><span class="mono-tag" style="opacity:0.65;">Manual</span></div>';
+    } else if (type === 'extractor') {
+        wrap.innerHTML = '<span class="mono-tag" style="opacity:0.85;">ana.lopez@empresa.mx -> Ana Lopez</span>';
+    } else if (type === 'category') {
+        wrap.innerHTML = '<div style="display:flex;gap:0.3rem;flex-wrap:wrap;"><span class="mono-tag" style="border-color:#34d399;color:#34d399;">Clientes</span><span class="mono-tag">+ Nueva</span></div>';
+    } else if (type === 'tagsNotes') {
+        wrap.innerHTML = '<span class="mono-tag" style="opacity:0.85;">vip, tijuana · Feria 2026</span>';
+    } else if (type === 'dupAction') {
+        wrap.innerHTML = '<span class="mono-tag" style="opacity:0.85;">Omitir · Mover · Actualizar</span>';
+    } else if (type === 'preview') {
+        wrap.innerHTML = '<span class="mono-tag" style="opacity:0.85;">3 primeras + 3 al azar</span>';
+    } else {
+        wrap.innerHTML = '<span class="mono-tag" style="opacity:0.85;">nombre@dominio.com</span>';
+    }
+    return wrap;
+}
+
+function openContactFieldHelpModal(key, anchorEl) {
+    const info = CONTACT_FIELD_HELP[key];
+    if (!info || !anchorEl) return;
+
+    const prevKey = document.getElementById('contactFieldHelpModal')?.dataset.helpKey;
+    closeContactFieldHelpModal();
+    if (prevKey === key) return;
+
+    const modal = document.createElement('div');
+    modal.id = 'contactFieldHelpModal';
+    modal.dataset.helpKey = key;
+    modal.style.cssText = 'position:fixed;z-index:2147483647;width:270px;max-width:calc(100vw - 16px);padding:0.65rem 0.72rem;border-radius:8px;background:#0b111a;border:1px solid rgba(148,163,184,0.38);box-shadow:0 14px 32px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:0.42rem;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.4rem;';
+
+    const title = document.createElement('strong');
+    title.textContent = info.title;
+    title.style.cssText = 'font-size:0.82rem;color:var(--text-main);';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-danger-sm';
+    closeBtn.setAttribute('aria-label', 'Cerrar ayuda');
+    closeBtn.style.cssText = 'padding:0.12rem 0.35rem;font-size:0.72rem;';
+    closeBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+    closeBtn.addEventListener('click', closeContactFieldHelpModal);
+
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+
+    const p1 = document.createElement('p');
+    p1.textContent = info.summary;
+    p1.style.cssText = 'margin:0;font-size:0.74rem;line-height:1.35;color:var(--text-main);';
+
+    const p2 = document.createElement('p');
+    p2.textContent = info.effect;
+    p2.style.cssText = 'margin:0;font-size:0.7rem;line-height:1.3;color:var(--text-muted);';
+
+    modal.appendChild(head);
+    modal.appendChild(p1);
+    modal.appendChild(buildContactHelpDemo(info.demoType));
+    modal.appendChild(p2);
+
+    document.body.appendChild(modal);
+
+    const rect = anchorEl.getBoundingClientRect();
+    const mRect = modal.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - mRect.width - 8));
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - mRect.height - 8));
+    modal.style.left = `${Math.round(left)}px`;
+    modal.style.top = `${Math.round(top)}px`;
+
+    requestAnimationFrame(() => {
+        document.addEventListener('pointerdown', handleContactHelpOutsideClick, true);
+        document.addEventListener('keydown', handleContactHelpEscKey);
+    });
+}
+
+function createContactHelpButton(key, labelText) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'contact-help-btn';
+    btn.dataset.helpKey = key;
+    btn.setAttribute('aria-label', `Información sobre ${labelText}`);
+    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:none;border-radius:999px;background:transparent;color:var(--text-muted);cursor:pointer;flex-shrink:0;';
+
+    const icon = document.createElement('i');
+    icon.className = 'fa-solid fa-circle-info';
+    icon.style.pointerEvents = 'auto';
+    btn.appendChild(icon);
+
+    btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const rect = icon.getBoundingClientRect();
+        const insideIcon =
+            ev.clientX >= rect.left &&
+            ev.clientX <= rect.right &&
+            ev.clientY >= rect.top &&
+            ev.clientY <= rect.bottom;
+        if (!insideIcon) return;
+        openContactFieldHelpModal(key, icon);
+    });
+    return btn;
+}
+
+function appendContactHelpToTarget(target, key) {
+    if (!target || target.querySelector('.contact-help-btn')) return;
+    const text = String(target.textContent || '').trim();
+    target.style.display = 'inline-flex';
+    target.style.alignItems = 'center';
+    target.style.justifyContent = 'flex-start';
+    target.style.gap = '0.3rem';
+    target.style.width = 'auto';
+    target.appendChild(createContactHelpButton(key, text));
+}
+
+function initContactFieldHelpObserver() {
+    if (window.__contactHelpInitDone) return;
+    window.__contactHelpInitDone = true;
+
+    const run = () => attachContactFieldHelpIcons();
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', run, { once: true });
+    } else {
+        run();
+    }
+
+    const section = document.getElementById('section-contacts') || document.body;
+    const observer = new MutationObserver(() => {
+        if (observer._raf) return;
+        observer._raf = requestAnimationFrame(() => {
+            observer._raf = null;
+            run();
+        });
+    });
+    observer.observe(section, { childList: true, subtree: true });
+}
+
+function attachContactFieldHelpIcons() {
+    const emailInput = document.getElementById(RECORD_MODELS?.contacts?.formIds?.email || 'contactEmailInput');
+    const nameInput = document.getElementById(RECORD_MODELS?.contacts?.formIds?.name || 'contactNameInput');
+    const singlePanel = document.getElementById('saveContactButton')?.closest('.grid-panel') || document.querySelector('.single-contact-panel');
+    const subscribersPanel = document.getElementById('contactsListContainer')?.closest('.grid-panel');
+
+    const findLabelFor = input => {
+        if (!input) return null;
+        if (input.id) {
+            const byFor = document.querySelector(`label[for="${input.id}"]`);
+            if (byFor) return byFor;
+        }
+        const wrap = input.closest('.field-group, .compact-field, .form-group, div');
+        return wrap?.querySelector(':scope > label') || wrap?.previousElementSibling?.tagName === 'LABEL' ? wrap.previousElementSibling : null;
+    };
+
+    const targets = [
+        { key: 'extractMode', el: document.querySelector('#csvExtractModeBar .badge-teal') },
+        { key: 'nameCol', el: document.querySelector('label[for="mapNameSelect"]') },
+        { key: 'emailCol', el: document.querySelector('label[for="mapEmailSelect"]') },
+        { key: 'category', el: document.querySelector('label[for="mapCategorySelect"]') },
+        { key: 'extractor', el: document.querySelector('#csvNameExtractorBox .badge-gold') },
+        { key: 'tagsNotes', el: document.querySelector('#csvTagsNotesSection .badge-teal') },
+        { key: 'contactName', el: findLabelFor(nameInput) },
+        { key: 'contactEmail', el: findLabelFor(emailInput) },
+        { key: 'contactCategory', el: document.querySelector('label[for="contactCategorySelect"]') || document.getElementById('contactCategorySelect')?.closest('.field-group, .compact-field, div')?.querySelector(':scope > label') },
+        { key: 'contactTags', el: document.querySelector('label[for="contactTagsInput"]') || findLabelFor(document.getElementById('contactTagsInput')) },
+        { key: 'contactNotes', el: document.querySelector('label[for="contactNotesInput"]') || findLabelFor(document.getElementById('contactNotesInput')) },
+        { key: 'subscribersSearch', el: document.getElementById('contactSearchInput')?.closest('.field-group, .compact-field, div')?.querySelector(':scope > label') || subscribersPanel?.querySelector('.subscribers-toolbar .badge-teal, .subscribers-search-label') },
+        { key: 'subscribersFilters', el: subscribersPanel?.querySelector('.subscribers-filters-row')?.previousElementSibling },
+        { key: 'subscribersBatch', el: document.getElementById('batchAssignCategoryButton')?.closest('.batch-actions-bar, .subscribers-batch-bar, .action-row')?.querySelector('.badge-gold, .badge-teal') }
+    ];
+
+    targets.forEach(({ key, el }) => appendContactHelpToTarget(el, key));
+
+    if (singlePanel) {
+        const heading = singlePanel.querySelector('h2, h3, .panel-title, .badge-gold, .badge-teal');
+        if (heading && !heading.querySelector('.contact-help-btn')) {
+            appendContactHelpToTarget(heading, 'contactEmail');
+        }
+    }
+    if (subscribersPanel) {
+        const heading = subscribersPanel.querySelector('h2, h3, .panel-title, .badge-gold, .badge-teal');
+        if (heading && !heading.querySelector('.contact-help-btn')) {
+            appendContactHelpToTarget(heading, 'subscribersSearch');
+        }
     }
 }
 
@@ -911,6 +1509,124 @@ function ensureNameExtractorControls() {
     ensureContactsTopGridAndQuickCreator();
     const mapperBox = document.getElementById('csvMapperBox');
     if (!mapperBox) return;
+
+    const activeSheet = getActiveXlsxSheet();
+    const mode = activeSheet?.extractMode || 'auto';
+
+    let modeBar = document.getElementById('csvExtractModeBar');
+    if (!modeBar) {
+        modeBar = document.createElement('div');
+        modeBar.id = 'csvExtractModeBar';
+        modeBar.className = 'csv-extract-mode-bar';
+        modeBar.innerHTML = `
+            <span class="badge-teal">MODO DE EXTRACCIÓN</span>
+            <div class="csv-mode-toggle-group" role="group" aria-label="Modo de extracción">
+                <button type="button" id="csvModeAutoBtn" class="btn-sm ${mode === 'auto' ? 'btn-gold is-active' : 'btn-teal'}">Automático</button>
+                <button type="button" id="csvModeManualBtn" class="btn-sm ${mode === 'manual' ? 'btn-gold is-active' : 'btn-teal'}">Manual</button>
+            </div>
+        `;
+        const sheetsBar = document.getElementById('xlsxSheetTabsBar');
+        if (sheetsBar && sheetsBar.parentElement === mapperBox) {
+            sheetsBar.insertAdjacentElement('afterend', modeBar);
+        } else {
+            mapperBox.prepend(modeBar);
+        }
+
+        const setMode = nextMode => {
+            const sheet = getActiveXlsxSheet();
+            if (sheet) sheet.extractMode = nextMode;
+            renderCsvMapper();
+        };
+        document.getElementById('csvModeAutoBtn')?.addEventListener('click', () => setMode('auto'));
+        document.getElementById('csvModeManualBtn')?.addEventListener('click', () => setMode('manual'));
+    } else {
+        const autoBtn = document.getElementById('csvModeAutoBtn');
+        const manualBtn = document.getElementById('csvModeManualBtn');
+        if (autoBtn) {
+            autoBtn.className = `btn-sm ${mode === 'auto' ? 'btn-gold is-active' : 'btn-teal'}`;
+        }
+        if (manualBtn) {
+            manualBtn.className = `btn-sm ${mode === 'manual' ? 'btn-gold is-active' : 'btn-teal'}`;
+        }
+    }
+
+    let horizStrip = document.getElementById('csvHorizontalFieldsStrip');
+    const nameSel = document.getElementById('mapNameSelect');
+    const emailSel = document.getElementById('mapEmailSelect');
+    const catSel = document.getElementById('mapCategorySelect');
+    if (nameSel && emailSel && catSel) {
+        const nameGroup = nameSel.closest('.field-group') || nameSel.parentElement;
+        const emailGroup = emailSel.closest('.field-group') || emailSel.parentElement;
+        const catMapperRow = catSel.closest('.mapper-row');
+        const catGroup = catMapperRow || catSel.closest('.field-group') || catSel.parentElement;
+
+        if (!horizStrip) {
+            horizStrip = document.createElement('div');
+            horizStrip.id = 'csvHorizontalFieldsStrip';
+            horizStrip.className = 'csv-horizontal-fields-strip';
+            modeBar.insertAdjacentElement('afterend', horizStrip);
+        }
+
+        if (nameGroup && horizStrip !== nameGroup.parentElement) horizStrip.appendChild(nameGroup);
+        if (emailGroup && horizStrip !== emailGroup.parentElement) horizStrip.appendChild(emailGroup);
+        if (catGroup && horizStrip !== catGroup.parentElement) horizStrip.appendChild(catGroup);
+
+        if (catMapperRow) {
+            catMapperRow.style.display = 'flex';
+            catMapperRow.style.flexDirection = 'column';
+            catMapperRow.style.gridTemplateColumns = '1fr';
+            catMapperRow.querySelectorAll('.mapper-target, .mapper-arrow').forEach(el => {
+                el.style.display = 'none';
+            });
+        }
+        catSel.style.display = 'none';
+        catSel.parentElement?.querySelectorAll(`.mg-dropdown[data-for="${catSel.id}"]`).forEach(dd => dd.remove());
+
+        if (nameGroup) nameGroup.classList.toggle('hidden-view', mode !== 'manual');
+        if (emailGroup) emailGroup.classList.toggle('hidden-view', mode !== 'manual');
+
+        if (catGroup) {
+            catGroup.classList.add('csv-category-grid-group');
+            let gridEl = document.getElementById('csvCategoryGridSelector');
+            if (!gridEl) {
+                gridEl = document.createElement('div');
+                gridEl.id = 'csvCategoryGridSelector';
+                catGroup.appendChild(gridEl);
+            }
+
+            const quickCatPanel = document.getElementById('csvQuickCategoryPanel');
+            if (quickCatPanel) {
+                gridEl.insertAdjacentElement('afterend', quickCatPanel);
+            }
+
+            const onCategoryGridSelect = val => {
+                catSel.value = val;
+                const sheet = getActiveXlsxSheet();
+                if (sheet && val !== '__add_new__') sheet.categoryId = val;
+                const contactCatSel = document.getElementById('contactCategorySelect');
+                if (contactCatSel && val !== '__add_new__') {
+                    contactCatSel.value = val;
+                    syncCustomDropdownFromSelect(contactCatSel);
+                }
+                renderCategoryGridSelector({
+                    containerId: 'csvCategoryGridSelector',
+                    selectedValue: val,
+                    includeAddNew: true,
+                    onSelect: onCategoryGridSelect
+                });
+                syncQuickCategoryCreatorVisibility();
+                renderCsvPreview();
+                syncContactsTopPanelsHeight();
+            };
+
+            renderCategoryGridSelector({
+                containerId: 'csvCategoryGridSelector',
+                selectedValue: catSel.value,
+                includeAddNew: true,
+                onSelect: onCategoryGridSelect
+            });
+        }
+    }
 
     const colOptions = [`<option value="__email__">Columna correo (antes de @)</option>`]
         .concat(APP_STATE.csvHeaders.map((h, idx) => `<option value="${idx}">${h}</option>`))
@@ -978,12 +1694,6 @@ function ensureNameExtractorControls() {
             mapperBox.appendChild(card);
         }
 
-        const quickCatPanel = document.getElementById('csvQuickCategoryPanel');
-        const tagsNotesSec = document.getElementById('csvTagsNotesSection');
-        if (quickCatPanel && tagsNotesSec) {
-            card.insertBefore(quickCatPanel, tagsNotesSec);
-        }
-
         [
             'csvNameSourceColumn',
             'csvNameCasing',
@@ -1017,14 +1727,9 @@ function ensureNameExtractorControls() {
             casingSel.value = 'title';
             casingSel.dataset.initializedTitle = '1';
         }
-        const card = document.getElementById('csvNameExtractorCard');
-        const quickCatPanel = document.getElementById('csvQuickCategoryPanel');
-        const tagsNotesSec = document.getElementById('csvTagsNotesSection');
-        if (card && quickCatPanel && tagsNotesSec && quickCatPanel.parentElement !== card) {
-            card.insertBefore(quickCatPanel, tagsNotesSec);
-        }
     }
 
+    attachContactFieldHelpIcons();
     syncNameExtractorVisibility();
     syncQuickCategoryCreatorVisibility();
 }
@@ -1091,6 +1796,23 @@ function renderCsvMapper() {
             contactCatSel.value = catSel.value;
             syncCustomDropdownFromSelect(contactCatSel);
         }
+        renderCategoryGridSelector({
+            containerId: 'csvCategoryGridSelector',
+            selectedValue: catSel.value,
+            includeAddNew: true,
+            onSelect: val => {
+                catSel.value = val;
+                syncCustomDropdownFromSelect(catSel);
+                if (activeSheet && val !== '__add_new__') activeSheet.categoryId = val;
+                if (contactCatSel && val !== '__add_new__') {
+                    contactCatSel.value = val;
+                    syncCustomDropdownFromSelect(contactCatSel);
+                }
+                syncQuickCategoryCreatorVisibility();
+                renderCsvPreview();
+                syncContactsTopPanelsHeight();
+            }
+        });
         syncQuickCategoryCreatorVisibility();
         renderCsvPreview();
         syncContactsTopPanelsHeight();
@@ -1108,13 +1830,17 @@ function renderCsvPreview() {
     syncQuickCategoryCreatorVisibility();
 
     const previewBox = document.getElementById('csvPreviewBox');
+    const activeSheet = getActiveXlsxSheet();
+    const isAuto = (activeSheet?.extractMode || 'auto') === 'auto';
     const eIdx = document.getElementById('mapEmailSelect').value;
     const nIdx = document.getElementById('mapNameSelect').value;
     const cVal = document.getElementById('mapCategorySelect').value;
 
     const eCol = eIdx !== '' ? APP_STATE.csvHeaders[Number(eIdx)] : '';
-    const nCol = (nIdx !== '' && nIdx !== '__extract__') ? APP_STATE.csvHeaders[Number(nIdx)] : '';
-    const extractorCfg = getNameExtractorConfig();
+    const nCol = (!isAuto && nIdx !== '' && nIdx !== '__extract__') ? APP_STATE.csvHeaders[Number(nIdx)] : '';
+    const extractorCfg = isAuto
+        ? { sourceColIndex: '__email__', delimiters: ['@', '.', '_', '-'], casing: 'title', stripNumbers: false, firstTokenOnly: false }
+        : getNameExtractorConfig();
 
     const catObj = (APP_STATE.records.categories || []).find(c => String(c._id) === String(cVal));
     const catLabel = cVal === '__add_new__'
@@ -1138,20 +1864,41 @@ function renderCsvPreview() {
     }
     const sampleRows = firstThree.concat(APP_STATE.csvRandomSampleRows);
 
-    const rowsHtml = sampleRows.map(r => {
+    const previewEntries = [];
+    sampleRows.forEach(r => {
+        const scannedEmails = extractEmailsFromRowValues(r);
+        if (isAuto) {
+            if (!scannedEmails.length) return;
+            scannedEmails.forEach(hit => {
+                previewEntries.push({
+                    name: deriveNameFromFieldValue(hit.email, hit.email, extractorCfg),
+                    email: hit.email
+                });
+            });
+            return;
+        }
+        const emailPreview = eCol ? (r[eCol] || scannedEmails[0]?.email || '-') : '-';
         const resolvedName = resolveContactNameForRow(r, nCol, eCol, extractorCfg);
-        return `
+        previewEntries.push({
+            name: resolvedName || '-',
+            email: emailPreview
+        });
+    });
+
+    const rowsHtml = previewEntries.map(entry => `
         <tr>
-            <td>${resolvedName || '-'}</td>
-            <td>${eCol ? (r[eCol] || '-') : '-'}</td>
+            <td>${entry.name || '-'}</td>
+            <td>${entry.email}</td>
             <td>${catLabel}</td>
             <td>${tagsPreview || '-'}</td>
             <td>${notesPreview || '-'}</td>
         </tr>
-    `;
-    }).join('');
+    `).join('');
 
     previewBox.innerHTML = `
+        <div class="csv-extractor-header" style="margin-bottom:0.4rem;">
+            <span class="badge-teal" id="csvPreviewHelpBadge">VISTA PREVIA</span>
+        </div>
         <table class="preview-table">
             <thead>
                 <tr>
@@ -1165,6 +1912,7 @@ function renderCsvPreview() {
             <tbody>${rowsHtml}</tbody>
         </table>
     `;
+    appendContactHelpToTarget(document.getElementById('csvPreviewHelpBadge'), 'preview');
     syncContactsTopPanelsHeight();
 }
 
@@ -1204,12 +1952,113 @@ function clearCsvImportProgress(key) {
     }
 }
 
+function analyzeSheetImportRows(sheet, categoriesById, existingByEmail, fallbackCatId, seenAcrossSheets = null) {
+    const isAuto = (sheet.extractMode || 'auto') === 'auto';
+    const eIdx = sheet.emailCol;
+    const nIdx = sheet.nameCol;
+    const eCol = (!isAuto && eIdx !== '' && eIdx !== undefined) ? sheet.headers[Number(eIdx)] : '';
+    const nCol = (!isAuto && nIdx !== '' && nIdx !== undefined && nIdx !== '__extract__') ? sheet.headers[Number(nIdx)] : '';
+    const targetCatId = (sheet.categoryId && sheet.categoryId !== '__add_new__')
+        ? sheet.categoryId
+        : (fallbackCatId || '');
+    const sheetTags = Array.from(new Set(
+        String(sheet.tags || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean)
+    ));
+    const sheetNotes = String(sheet.notes || '').trim();
+    const cfg = isAuto
+        ? { sourceColIndex: '__email__', delimiters: ['@', '.', '_', '-'], casing: 'title', stripNumbers: false, firstTokenOnly: false }
+        : (sheet.extractor || getNameExtractorConfig());
+
+    const lastRowByEmail = new Map();
+    const invalid = [];
+
+    (sheet.rows || []).forEach((row, idx) => {
+        const scanned = extractEmailsFromRowValues(row);
+        if (isAuto) {
+            if (!scanned.length) return;
+            scanned.forEach(hit => {
+                const name = deriveNameFromFieldValue(hit.email, hit.email, cfg);
+                const entry = {
+                    email: hit.email,
+                    name,
+                    categoryId: targetCatId,
+                    tags: sheetTags,
+                    notes: sheetNotes,
+                    active: true,
+                    _rowIndex: idx + 2,
+                    _rawEmail: hit.raw,
+                    _sheetName: sheet.sheetName
+                };
+                lastRowByEmail.set(hit.email, entry);
+            });
+            return;
+        }
+
+        const rawEmail = eCol ? String(row[eCol] || '').trim() : '';
+        if (!rawEmail.includes('@')) return;
+        const email = normalizeEmail(rawEmail);
+        const name = resolveContactNameForRow(row, nCol, eCol, cfg);
+        const entry = {
+            email,
+            name,
+            categoryId: targetCatId,
+            tags: sheetTags,
+            notes: sheetNotes,
+            active: true,
+            _rowIndex: idx + 2,
+            _rawEmail: rawEmail,
+            _sheetName: sheet.sheetName
+        };
+        if (!isValidEmail(email)) {
+            invalid.push(entry);
+            return;
+        }
+        lastRowByEmail.set(email, entry);
+    });
+
+    const valid = [];
+    const duplicates = [];
+
+    lastRowByEmail.forEach((entry, email) => {
+        if (existingByEmail.has(email)) {
+            const ex = existingByEmail.get(email) || null;
+            const exCatId = String(ex?.categoryId || ex?.category_id || '').trim();
+            const exCatName = exCatId ? (categoriesById.get(exCatId) || exCatId) : 'Sin categoría';
+            duplicates.push({ ...entry, _existing: ex, _existingCatName: exCatName, _dupSource: 'backend' });
+            if (seenAcrossSheets && !seenAcrossSheets.has(email)) {
+                seenAcrossSheets.set(email, { sheetName: sheet.sheetName, source: 'backend' });
+            }
+            return;
+        }
+
+        if (seenAcrossSheets && seenAcrossSheets.has(email)) {
+            const prev = seenAcrossSheets.get(email);
+            duplicates.push({
+                ...entry,
+                _existing: null,
+                _existingCatName: `Hoja previa: ${prev.sheetName}`,
+                _dupSource: 'sheet',
+                _firstSheetName: prev.sheetName
+            });
+            return;
+        }
+
+        valid.push(entry);
+        if (seenAcrossSheets) {
+            seenAcrossSheets.set(email, { sheetName: sheet.sheetName, source: 'sheet' });
+        }
+    });
+
+    return { valid, duplicates, invalid, targetCatId };
+}
+
 async function processMappedCsvImport() {
     saveCurrentMapperIntoActiveSheet();
     const allSheets = (APP_STATE.xlsxSheets || []).filter(s => (s.rows || []).length > 0);
-    const selectedSheets = allSheets.length
-        ? allSheets.filter(s => s.selected)
-        : [createSheetTabState('CSV', APP_STATE.csvHeaders || [], APP_STATE.csvRows || [], 0, true)];
+    const requiresSheetSelection = allSheets.length > 1;
+    const selectedSheets = !allSheets.length
+        ? [createSheetTabState('CSV', APP_STATE.csvHeaders || [], APP_STATE.csvRows || [], 0, true)]
+        : (requiresSheetSelection ? allSheets.filter(s => s.selected) : allSheets);
 
     if (!selectedSheets.length) {
         notifyStatus('Selecciona al menos una hoja');
@@ -1223,10 +2072,11 @@ async function processMappedCsvImport() {
         (APP_STATE.records.contacts || []).map(c => [normalizeEmail(c.email), c])
     );
     const fallbackCatId = document.getElementById('contactCategorySelect')?.value || '';
+    const seenAcrossSheets = new Map();
 
     const analyses = selectedSheets.map(sheet => ({
         sheet,
-        ...analyzeSheetImportRows(sheet, categoriesById, existingByEmail, fallbackCatId)
+        ...analyzeSheetImportRows(sheet, categoriesById, existingByEmail, fallbackCatId, seenAcrossSheets)
     }));
 
     const totals = analyses.reduce((acc, a) => {
@@ -1342,6 +2192,8 @@ async function processMappedCsvImport() {
             </div>
         `;
 
+        appendContactHelpToTarget(document.querySelector('label[for="csvDupActionSelect"]'), 'dupAction');
+
         const dupSel = document.getElementById('csvDupActionSelect');
         if (dupSel) {
             dupSel.value = current.sheet.dupAction || 'skip';
@@ -1409,6 +2261,20 @@ async function processMappedCsvImport() {
             });
 
             a.duplicates.forEach(d => {
+                if (d._dupSource === 'sheet') {
+                    if (dupAction === 'add_anyway') {
+                        insertItems.push({
+                            email: d.email,
+                            name: d.name || '',
+                            categoryId: catId,
+                            tags: d.tags || [],
+                            notes: d.notes || '',
+                            active: true
+                        });
+                    }
+                    return;
+                }
+
                 if (dupAction === 'replace_old') {
                     if (d._existing?._id) removeTargets.push(d._existing);
                     insertItems.push({
@@ -1552,10 +2418,11 @@ function ensureXlsxLibrary() {
 }
 
 function analyzeSheetImportRows(sheet, categoriesById, existingByEmail, fallbackCatId) {
+    const isAuto = (sheet.extractMode || 'auto') === 'auto';
     const eIdx = sheet.emailCol;
     const nIdx = sheet.nameCol;
-    const eCol = (eIdx !== '' && eIdx !== undefined) ? sheet.headers[Number(eIdx)] : '';
-    const nCol = (nIdx !== '' && nIdx !== undefined && nIdx !== '__extract__') ? sheet.headers[Number(nIdx)] : '';
+    const eCol = (!isAuto && eIdx !== '' && eIdx !== undefined) ? sheet.headers[Number(eIdx)] : '';
+    const nCol = (!isAuto && nIdx !== '' && nIdx !== undefined && nIdx !== '__extract__') ? sheet.headers[Number(nIdx)] : '';
     const targetCatId = (sheet.categoryId && sheet.categoryId !== '__add_new__')
         ? sheet.categoryId
         : (fallbackCatId || '');
@@ -1563,12 +2430,35 @@ function analyzeSheetImportRows(sheet, categoriesById, existingByEmail, fallback
         String(sheet.tags || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean)
     ));
     const sheetNotes = String(sheet.notes || '').trim();
-    const cfg = sheet.extractor || getNameExtractorConfig();
+    const cfg = isAuto
+        ? { sourceColIndex: '__email__', delimiters: ['@', '.', '_', '-'], casing: 'title', stripNumbers: false, firstTokenOnly: false }
+        : (sheet.extractor || getNameExtractorConfig());
 
     const lastRowByEmail = new Map();
     const invalid = [];
 
     (sheet.rows || []).forEach((row, idx) => {
+        const scanned = extractEmailsFromRowValues(row);
+        if (isAuto) {
+            if (!scanned.length) return;
+            scanned.forEach(hit => {
+                const name = deriveNameFromFieldValue(hit.email, hit.email, cfg);
+                const entry = {
+                    email: hit.email,
+                    name,
+                    categoryId: targetCatId,
+                    tags: sheetTags,
+                    notes: sheetNotes,
+                    active: true,
+                    _rowIndex: idx + 2,
+                    _rawEmail: hit.raw,
+                    _sheetName: sheet.sheetName
+                };
+                lastRowByEmail.set(hit.email, entry);
+            });
+            return;
+        }
+
         const rawEmail = eCol ? String(row[eCol] || '').trim() : '';
         if (!rawEmail.includes('@')) return;
         const email = normalizeEmail(rawEmail);
@@ -1683,6 +2573,7 @@ function createSheetTabState(sheetName, headers, rows, index = 0, isFirstNonEmpt
         headers,
         rows,
         selected: Boolean(isFirstNonEmpty),
+        extractMode: 'auto',
         emailCol: eIdx,
         nameCol: nIdx >= 0 ? String(nIdx) : '__extract__',
         categoryId: '',
@@ -1713,6 +2604,7 @@ function saveCurrentMapperIntoActiveSheet() {
     const eSel = document.getElementById('mapEmailSelect');
     const nSel = document.getElementById('mapNameSelect');
     const cSel = document.getElementById('mapCategorySelect');
+    if (!sheet.extractMode) sheet.extractMode = 'auto';
     if (eSel) sheet.emailCol = eSel.value;
     if (nSel) sheet.nameCol = nSel.value;
     if (cSel && cSel.value !== '__add_new__') sheet.categoryId = cSel.value;
@@ -1761,7 +2653,24 @@ async function runImportStepWithRetry(label, fn, updateProgress, maxRetries = 4)
 
 function renderXlsxSheetTabsBar() {
     const mapperBox = document.getElementById('csvMapperBox');
-    const sheets = (APP_STATE.xlsxSheets || []).filter(s => (s.rows || []).length > 0);
+    const categoriesById = new Map(
+        (APP_STATE.records.categories || []).map(cat => [String(cat._id), cat.name || ''])
+    );
+    const existingByEmail = new Map(
+        (APP_STATE.records.contacts || []).map(c => [normalizeEmail(c.email), c])
+    );
+    const fallbackCatId = document.getElementById('contactCategorySelect')?.value || '';
+    const seenAcrossSheets = new Map();
+
+    const sheets = (APP_STATE.xlsxSheets || [])
+        .filter(s => (s.rows || []).length > 0)
+        .map(s => {
+            const analysis = analyzeSheetImportRows(s, categoriesById, existingByEmail, fallbackCatId, seenAcrossSheets);
+            const detectedCount = analysis.valid.length + analysis.duplicates.length + analysis.invalid.length;
+            return { sheet: s, detectedCount };
+        })
+        .filter(item => item.detectedCount > 0);
+
     if (!mapperBox || sheets.length <= 1) {
         document.getElementById('xlsxSheetTabsBar')?.remove();
         return;
@@ -1775,7 +2684,7 @@ function renderXlsxSheetTabsBar() {
     }
 
     bar.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:0.45rem;align-items:stretch;margin-bottom:0.85rem;';
-    const allSelected = sheets.every(s => s.selected);
+    const allSelected = sheets.every(item => item.sheet.selected);
 
     const toggleHtml = `
         <button type="button" id="xlsxToggleAllSheetsBtn" class="btn-teal btn-sm" style="height:36px;justify-content:center;white-space:nowrap;">
@@ -1783,7 +2692,7 @@ function renderXlsxSheetTabsBar() {
         </button>
     `;
 
-    const tabsHtml = sheets.map(s => {
+    const tabsHtml = sheets.map(({ sheet: s, detectedCount }) => {
         const isActive = s.id === APP_STATE.activeXlsxSheetId;
         const isSelected = Boolean(s.selected);
         const bgStyle = isSelected
@@ -1794,7 +2703,7 @@ function renderXlsxSheetTabsBar() {
             <div data-sheet-id="${s.id}" style="display:flex;align-items:center;justify-content:space-between;gap:0.35rem;height:36px;padding:0 0.5rem;border:1px solid;border-radius:var(--radius-sm,6px);cursor:pointer;min-width:0;${bgStyle}${activeRing}">
                 <span style="font-family:var(--font-mono);font-size:0.78rem;color:${isActive ? '#ffffff' : (isSelected ? '#86efac' : 'var(--text-main)')};font-weight:${isSelected || isActive ? '700' : '500'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s.sheetName}</span>
                 <div style="display:flex;align-items:center;gap:0.3rem;flex:0 0 auto;">
-                    <span class="mono-tag" style="padding:0.1rem 0.35rem;font-size:0.72rem;border-color:${isActive ? '#ffffff' : 'var(--border-subtle,#334155)'};color:${isActive ? '#ffffff' : 'var(--text-muted)'};">${s.rows.length}</span>
+                    <span class="mono-tag" title="${s.rows.length} filas" style="padding:0.1rem 0.35rem;font-size:0.72rem;border-color:${isActive ? '#ffffff' : 'var(--border-subtle,#334155)'};color:${isActive ? '#ffffff' : 'var(--text-muted)'};">${detectedCount}</span>
                     <button type="button" class="btn-teal btn-sm xlsx-inspect-btn" data-inspect-sheet="${s.id}" aria-label="Inspeccionar ${s.sheetName}" style="padding:0.2rem 0.45rem;height:26px;${isActive ? 'border-color:#ffffff;color:#ffffff;' : ''}">
                         <i class="fa-solid fa-eye"></i>
                     </button>
@@ -1816,15 +2725,15 @@ function renderXlsxSheetTabsBar() {
     };
 
     document.getElementById('xlsxToggleAllSheetsBtn')?.addEventListener('click', () => {
-        const next = !sheets.every(s => s.selected);
-        sheets.forEach(s => { s.selected = next; });
+        const next = !sheets.every(item => item.sheet.selected);
+        sheets.forEach(item => { item.sheet.selected = next; });
         renderXlsxSheetTabsBar();
     });
 
     bar.querySelectorAll('[data-sheet-id]').forEach(pill => {
         const id = pill.getAttribute('data-sheet-id');
         pill.addEventListener('click', () => {
-            const target = sheets.find(s => s.id === id);
+            const target = sheets.find(item => item.sheet.id === id)?.sheet;
             if (!target || !target.rows.length) return;
             if (target.selected) {
                 target.selected = false;
@@ -1840,11 +2749,12 @@ function renderXlsxSheetTabsBar() {
         btn.addEventListener('click', ev => {
             ev.stopPropagation();
             const id = btn.getAttribute('data-inspect-sheet');
-            const target = sheets.find(s => s.id === id);
+            const target = sheets.find(item => item.sheet.id === id)?.sheet;
             inspectSheet(target);
         });
     });
 }
+
 async function loadSpreadsheetFile(file) {
     if (!file) return;
     document.getElementById('csvFileMeta').textContent = `${file.name} (${Math.round(file.size / 1024)} KB)`;
@@ -1901,7 +2811,7 @@ function loadCsvFile(file) {
     const reader = new FileReader();
     reader.onload = e => {
         const parsed = parseCsvContent(String(e.target.result || ''));
-        const singleSheet = createSheetTabState(file.name, parsed.headers, parsed.rows, 0);
+        const singleSheet = createSheetTabState(file.name, parsed.headers, parsed.rows, 0, parsed.rows.length > 0);
         APP_STATE.xlsxSheets = [singleSheet];
         APP_STATE.activeXlsxSheetId = singleSheet.id;
         APP_STATE.csvHeaders = parsed.headers;
@@ -1987,12 +2897,14 @@ async function batchRemoveContactsCategory() {
     await runBatchWithProgress({
         title: 'QUITANDO CATEGORÍA',
         items: refreshedContacts,
-        concurrency: 8,
+        concurrency: 2,
+        chunkDelayMs: 700,
+        maxRetries: 5,
         getLabel: contact => contact.email || contact.name || contact._id,
         worker: contact => callBackend('api', {
             entity: 'contacts',
             action: 'save',
-            payload: { ...contact, categoryId: '', category_id: '', categoryIds: [] }
+            payload: { ...contact, categoryId: '', category_id: '', categoriaId: '', category: '', categoryIds: [] }
         })
     });
 
@@ -2137,3 +3049,5 @@ document.getElementById('filterCategorySelect').addEventListener('change', () =>
     APP_STATE.contactsPage = 1;
     filterCategoryChange();
 });
+
+initContactFieldHelpObserver();
