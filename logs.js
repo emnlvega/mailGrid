@@ -2073,6 +2073,7 @@ function isNoisyAutoHiddenWixLog(entry = {}, rawMsg = '') {
         text.includes('rebote') ||
         text.includes('deferred') ||
         text.includes('abierto') ||
+        text.includes('clic') ||
         (text.includes('soft_bounce') && text.includes('webhook:')) ||
         (text.includes('hard_bounce') && text.includes('webhook:'))
     );

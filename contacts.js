@@ -2911,7 +2911,7 @@ function isBlockContactsButton(el) {
     const actionsWrap = el.closest('.rich-tile-actions');
     if (actionsWrap) {
         const btns = Array.from(actionsWrap.querySelectorAll('button'));
-        return btns.indexOf(el) === 1;
+        return btns.indexOf(el) === 2;
     }
     return false;
 }

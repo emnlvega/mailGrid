@@ -1423,6 +1423,36 @@ function renderRecordList(modelName) {
         actions.className = 'rich-tile-actions';
 
         if (modelName === 'contacts') {
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'btn-danger-sm';
+            copyBtn.title = 'Copiar correo';
+            copyBtn.setAttribute('aria-label', `Copiar correo de ${infoData.title}`);
+            copyBtn.innerHTML = '<i class="fa-solid fa-copy"></i>';
+            copyBtn.addEventListener('click', async ev => {
+                ev.stopPropagation();
+                const emailText = String(item.email || '').trim();
+                if (!emailText) return;
+                try {
+                    if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(emailText);
+                    } else {
+                        const tmp = document.createElement('textarea');
+                        tmp.value = emailText;
+                        tmp.style.position = 'fixed';
+                        tmp.style.opacity = '0';
+                        document.body.appendChild(tmp);
+                        tmp.select();
+                        document.execCommand('copy');
+                        tmp.remove();
+                    }
+                    notifyStatus('Correo copiado');
+                } catch (_) {
+                    notifyStatus('ERROR');
+                }
+            });
+            actions.appendChild(copyBtn);
+
             const isActive = item.active !== false;
             const toggleBtn = document.createElement('button');
             toggleBtn.type = 'button';
