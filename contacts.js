@@ -134,36 +134,28 @@ async function unblockContactsToUncategorized(contactsList) {
     if (!items.length) return;
 
     const blockedIds = getBlockedCategoryIds();
-
-    await runBatchWithProgress({
+    await runContactsBatchAction({
         title: 'DESBLOQUEANDO',
         items,
-        concurrency: 2,
+        action: 'bulkUpdate',
         chunkDelayMs: 700,
-        maxRetries: 5,
-        getLabel: contact => contact.email || contact.name || contact._id,
-        worker: contact => {
+        buildItemPayload: contact => {
             const remainingIds = Array.from(getContactCategoryIds(contact)).filter(
                 id => !blockedIds.has(String(id).trim().toLowerCase())
             );
-            const nextCatId = '';
-            return callBackend('api', {
-                entity: 'contacts',
-                action: 'save',
-                payload: {
-                    ...contact,
-                    _id: contact._id,
-                    categoryId: nextCatId,
-                    category_id: nextCatId,
-                    categoriaId: nextCatId,
-                    category: nextCatId,
-                    categoryIds: remainingIds,
-                    blocked: false,
-                    isBlocked: false,
-                    active: true,
-                    status: 'active'
-                }
-            });
+            return {
+                ...contact,
+                _id: contact._id,
+                categoryId: '',
+                category_id: '',
+                categoriaId: '',
+                category: '',
+                categoryIds: remainingIds,
+                blocked: false,
+                isBlocked: false,
+                active: true,
+                status: 'active'
+            };
         }
     });
 
@@ -172,13 +164,12 @@ async function unblockContactsToUncategorized(contactsList) {
     APP_STATE.records.contacts = (APP_STATE.records.contacts || []).map(c => {
         if (!clearedIds.has(String(c._id))) return c;
         const rem = Array.from(getContactCategoryIds(c)).filter(id => !blockedSet.has(String(id).trim().toLowerCase()));
-        const nextCat = '';
         return {
             ...c,
-            categoryId: nextCat,
-            category_id: nextCat,
-            categoriaId: nextCat,
-            category: nextCat,
+            categoryId: '',
+            category_id: '',
+            categoriaId: '',
+            category: '',
             categoryIds: rem,
             blocked: false,
             isBlocked: false,
@@ -2846,6 +2837,35 @@ async function confirmAndUnblockContactsIfNeeded(contactsList, actionDescription
     return true;
 }
 
+async function runContactsBatchAction({ title, items, action, chunkSize = 25, chunkDelayMs = 650, maxRetries = 5, buildItemPayload }) {
+    const list = (Array.isArray(items) ? items : []).filter(Boolean);
+    if (!list.length) return [];
+
+    const chunks = [];
+    for (let i = 0; i < list.length; i += chunkSize) {
+        chunks.push(list.slice(i, i + chunkSize));
+    }
+
+    const isRemove = action === 'bulkRemove';
+    const apiAction = isRemove ? 'bulkRemove' : 'bulkUpdate';
+
+    return runBatchWithProgress({
+        title,
+        items: chunks,
+        concurrency: 1,
+        chunkDelayMs,
+        maxRetries,
+        getLabel: chunk => `${chunk[0]?.email || chunk[0]?._id || ''} (${chunk.length})`,
+        worker: chunk => callBackend('api', {
+            entity: 'contacts',
+            action: apiAction,
+            payload: isRemove
+                ? { ids: chunk.map(contact => contact._id) }
+                : { items: chunk.map(buildItemPayload) }
+        })
+    });
+}
+
 async function batchAssignContactsCategory() {
     const targetCatId = document.getElementById('batchCategorySelect').value;
     const ids = Array.from(APP_STATE.selectedIds.contacts);
@@ -2856,18 +2876,19 @@ async function batchAssignContactsCategory() {
     if (!canProceed) return;
 
     const refreshedTargets = getSelectedContactsScope(ids);
-
-    await runBatchWithProgress({
+    await runContactsBatchAction({
         title: 'ASIGNANDO CATEGORÍA',
         items: refreshedTargets,
-        concurrency: 2,
+        action: 'bulkUpdate',
         chunkDelayMs: 700,
-        maxRetries: 5,
-        getLabel: contact => contact.email || contact.name || contact._id,
-        worker: contact => callBackend('api', {
-            entity: 'contacts',
-            action: 'save',
-            payload: { ...contact, categoryId: targetCatId, category_id: targetCatId, categoryIds: [targetCatId] }
+        buildItemPayload: contact => ({
+            ...contact,
+            _id: contact._id,
+            categoryId: targetCatId,
+            category_id: targetCatId,
+            categoriaId: targetCatId,
+            category: targetCatId,
+            categoryIds: [targetCatId]
         })
     });
 
@@ -2902,14 +2923,12 @@ async function blockContactsToBlockedCategory(contactsList) {
     const blockedId = String(BLOCKED_CATEGORY_ID || '').trim();
     if (!blockedId) return;
 
-    await runBatchWithProgress({
+    await runContactsBatchAction({
         title: 'BLOQUEANDO',
         items,
-        concurrency: 2,
+        action: 'bulkUpdate',
         chunkDelayMs: 700,
-        maxRetries: 5,
-        getLabel: contact => contact.email || contact.name || contact._id,
-        worker: contact => syncRecord('contacts', 'save', {
+        buildItemPayload: contact => ({
             ...contact,
             _id: contact._id,
             categoryId: blockedId,
@@ -3001,70 +3020,158 @@ function bindContactBlockControls() {
     }, true);
 }
 
-async function batchRemoveContactsCategory() {
-    const ids = Array.from(APP_STATE.selectedIds.contacts);
-    if (!ids.length) return;
+async function batchRemoveContactsCategory(targetCategoryIds = null, options = {}) {
+    const isCategoryCleanup = Array.isArray(targetCategoryIds) && targetCategoryIds.length > 0;
+    const targetCatSet = isCategoryCleanup
+        ? new Set(targetCategoryIds.map(id => String(id || '').trim().toLowerCase()).filter(Boolean))
+        : null;
 
-    const contacts = getSelectedContactsScope(ids);
+    const contacts = isCategoryCleanup
+        ? (APP_STATE.records.contacts || []).filter(c => {
+            const ids = getContactCategoryIds(c);
+            for (const id of ids) {
+                if (targetCatSet.has(String(id || '').trim().toLowerCase())) return true;
+            }
+            return false;
+        })
+        : getSelectedContactsScope(Array.from(APP_STATE.selectedIds.contacts));
 
-    if (isBlockedContactsFilterActive()) {
+    if (!contacts.length) return;
+
+    if (!isCategoryCleanup && isBlockedContactsFilterActive()) {
         APP_STATE.selectedIds.contacts.clear();
         await unblockContactsToUncategorized(contacts);
         return;
     }
 
-    const canProceed = await confirmAndUnblockContactsIfNeeded(contacts, 'quitarles la categoría');
-    if (!canProceed) return;
+    if (!isCategoryCleanup) {
+        const canProceed = await confirmAndUnblockContactsIfNeeded(contacts, 'quitarles la categoría');
+        if (!canProceed) return;
+    }
 
-    const refreshedContacts = getSelectedContactsScope(ids);
+    const refreshedContacts = isCategoryCleanup
+        ? contacts
+        : getSelectedContactsScope(Array.from(APP_STATE.selectedIds.contacts));
 
-    await runBatchWithProgress({
-        title: 'QUITANDO CATEGORÍA',
-        items: refreshedContacts,
-        concurrency: 2,
-        chunkDelayMs: 700,
-        maxRetries: 5,
-        getLabel: contact => contact.email || contact.name || contact._id,
-        worker: contact => callBackend('api', {
-            entity: 'contacts',
-            action: 'save',
-            payload: { ...contact, categoryId: '', category_id: '', categoriaId: '', category: '', categoryIds: [] }
-        })
-    });
+    const deleteContactsMode = Boolean(options.deleteContacts);
 
-    APP_STATE.selectedIds.contacts.clear();
-    await syncRecord('contacts', 'list');
-    await syncRecord('categories', 'list');
-    notifyStatus('Categoría removida en lote');
+    if (deleteContactsMode) {
+        await runContactsBatchAction({
+            title: 'ELIMINANDO CONTACTOS',
+            items: refreshedContacts,
+            action: 'bulkRemove'
+        });
+    } else {
+        await runContactsBatchAction({
+            title: 'QUITANDO CATEGORÍA',
+            items: refreshedContacts,
+            action: 'bulkUpdate',
+            buildItemPayload: contact => {
+                const remainingIds = targetCatSet
+                    ? Array.from(getContactCategoryIds(contact)).filter(
+                        id => !targetCatSet.has(String(id || '').trim().toLowerCase())
+                    )
+                    : [];
+                const nextCatId = remainingIds[0] || '';
+                return {
+                    ...contact,
+                    _id: contact._id,
+                    categoryId: nextCatId,
+                    category_id: nextCatId,
+                    categoriaId: nextCatId,
+                    category: nextCatId,
+                    categoryIds: remainingIds
+                };
+            }
+        });
+    }
+
+    if (!isCategoryCleanup) {
+        APP_STATE.selectedIds.contacts.clear();
+        await syncRecord('contacts', 'list');
+        await syncRecord('categories', 'list');
+        notifyStatus(deleteContactsMode ? 'Contactos eliminados en lote' : 'Categoría removida en lote');
+    }
 }
 
 async function batchDeleteSelected(entity) {
     const ids = Array.from(APP_STATE.selectedIds[entity]);
     if (!ids.length) return;
 
-    const dialogResult = await showAppDialog({
-        variant: 'delete',
-        title: 'Confirmar eliminación',
-        message: `¿Eliminar ${ids.length} elemento(s) seleccionados?`,
-        confirmLabel: 'Sí, borrar',
-        cancelLabel: 'Cancelar'
-    });
-    if (dialogResult !== 'ok') return;
-
     const byId = new Map((APP_STATE.records[entity] || []).map(r => [String(r._id), r]));
+    let categoryContactAction = 'detach';
+
+    if (entity === 'categories') {
+        const catKeys = ids.flatMap(id => {
+            const rec = byId.get(String(id));
+            return [String(id || '').trim(), String(rec?.name || '').trim()].filter(Boolean);
+        });
+        const catSet = new Set(catKeys.map(k => k.toLowerCase()));
+        const affectedContacts = (APP_STATE.records.contacts || []).filter(c => {
+            for (const id of getContactCategoryIds(c)) {
+                if (catSet.has(String(id || '').trim().toLowerCase())) return true;
+            }
+            return false;
+        });
+
+        if (affectedContacts.length) {
+            const choice = await showAppDialog({
+                variant: 'warning',
+                title: 'Contactos en categorías',
+                message: `Hay ${affectedContacts.length} contacto(s) en las categorías seleccionadas antes de borrarlas. ¿Qué deseas hacer?`,
+                actions: [
+                    { id: 'cancel', label: 'Cancelar', value: 'cancel', variant: 'teal' },
+                    { id: 'detach', label: 'Dejar sin categoría', value: 'detach', variant: 'teal' },
+                    { id: 'delete_contacts', label: 'Eliminar contactos', value: 'delete_contacts', variant: 'gold' }
+                ]
+            });
+            if (choice !== 'detach' && choice !== 'delete_contacts') return;
+            categoryContactAction = choice;
+        } else {
+            const dialogResult = await showAppDialog({
+                variant: 'delete',
+                title: 'Confirmar eliminación',
+                message: `¿Eliminar ${ids.length} categoría(s) seleccionadas?`,
+                confirmLabel: 'Sí, borrar',
+                cancelLabel: 'Cancelar'
+            });
+            if (dialogResult !== 'ok') return;
+        }
+
+        await batchRemoveContactsCategory(catKeys, {
+            deleteContacts: categoryContactAction === 'delete_contacts'
+        });
+    } else {
+        const dialogResult = await showAppDialog({
+            variant: 'delete',
+            title: 'Confirmar eliminación',
+            message: `¿Eliminar ${ids.length} elemento(s) seleccionados?`,
+            confirmLabel: 'Sí, borrar',
+            cancelLabel: 'Cancelar'
+        });
+        if (dialogResult !== 'ok') return;
+    }
+
+    const chunkSize = 25;
+    const chunks = [];
+    for (let i = 0; i < ids.length; i += chunkSize) {
+        chunks.push(ids.slice(i, i + chunkSize));
+    }
 
     await runBatchWithProgress({
         title: 'ELIMINANDO',
-        items: ids,
-        concurrency: 8,
-        getLabel: id => {
-            const rec = byId.get(String(id));
-            return rec?.email || rec?.name || id;
+        items: chunks,
+        concurrency: 1,
+        chunkDelayMs: 650,
+        maxRetries: 5,
+        getLabel: chunk => {
+            const rec = byId.get(String(chunk[0]));
+            return `${rec?.email || rec?.name || chunk[0]} (${chunk.length})`;
         },
-        worker: id => callBackend('api', {
+        worker: chunk => callBackend('api', {
             entity,
-            action: 'remove',
-            payload: { _id: id }
+            action: 'bulkRemove',
+            payload: { ids: chunk }
         })
     });
 
@@ -3073,6 +3180,30 @@ async function batchDeleteSelected(entity) {
     refreshSelectorOptions();
     notifyStatus('Elementos eliminados');
 }
+
+async function batchToggleActiveContactsClick() {
+    const ids = Array.from(APP_STATE.selectedIds.contacts);
+    if (!ids.length) return;
+
+    const targets = getSelectedContactsScope(ids);
+    await runContactsBatchAction({
+        title: 'CAMBIANDO ESTADO',
+        items: targets,
+        action: 'bulkUpdate',
+        chunkDelayMs: 650,
+        buildItemPayload: contact => ({
+            ...contact,
+            _id: contact._id,
+            active: contact.active === false
+        })
+    });
+
+    APP_STATE.selectedIds.contacts.clear();
+    await syncRecord('contacts', 'list');
+    updateSelectionCounters();
+}
+
+document.getElementById('batchToggleActiveContactsButton')?.addEventListener('click', batchToggleActiveContactsClick);
 
 document.getElementById('contactSearchInput').addEventListener('input', ev => {
     APP_STATE.contactSearchQuery = ev.target.value;

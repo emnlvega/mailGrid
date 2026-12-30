@@ -33,6 +33,10 @@ function sanitizeCampaignHtmlForIframe(rawHtml) {
 }
 
 function getAllStatsSchedulesSource(schedules = []) {
+    if (typeof getSchedule === 'function') {
+        const pooled = getSchedule({ includeDeleted: true, skipActiveOverlap: false });
+        if (Array.isArray(pooled) && pooled.length) return pooled;
+    }
     const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
         ? APP_STATE.DeletedSchedules
         : Array.isArray(APP_STATE.deletedSchedules)
@@ -53,6 +57,380 @@ function getAllStatsSchedulesSource(schedules = []) {
         combined.push(sch);
     });
     return combined;
+}
+function normalizeUnsubReason(rawReason, bucketHint) {
+    const raw = String(rawReason || '').trim();
+    const low = raw.toLowerCase();
+    if (!low || low === 'no data to show') {
+        if (bucketHint === 'hardBounce') return 'Hard bounce';
+        if (bucketHint === 'softBounce') return 'Soft bounce';
+        if (bucketHint === 'spam') return 'Spam';
+        return 'No data to show';
+    }
+    if (low.includes('brevo')) return 'Brevo unsubscribe';
+    if (low.includes('footer') || low.includes('unsubscribe')) return 'Footer unsubscribe';
+    if (low.includes('spam') || low.includes('complaint')) return 'Spam';
+    if (
+        low.includes('timeout') ||
+        low.includes('overquota') ||
+        low.includes('out of storage') ||
+        low.includes('mailbox is full') ||
+        low.includes('try again') ||
+        low.includes('temporar') ||
+        low.includes('421 ') ||
+        low.includes('450 ') ||
+        low.includes('451 ') ||
+        low.includes('452 ')
+    ) {
+        return 'Soft bounce';
+    }
+    if (
+        low.includes('550') ||
+        low.includes('552') ||
+        low.includes('554') ||
+        low.includes('5.1.1') ||
+        low.includes('5.1.0') ||
+        low.includes('5.4.1') ||
+        low.includes('5.5.0') ||
+        low.includes('5.7.1') ||
+        low.includes('no such user') ||
+        low.includes('does not exist') ||
+        low.includes('recipient address rejected') ||
+        low.includes('recipient rejected') ||
+        low.includes('recipient not found') ||
+        low.includes('mailbox unavailable') ||
+        low.includes('mailbox is disabled') ||
+        low.includes('unable to find mx') ||
+        low.includes('unrouteable') ||
+        low.includes('user isn\'t located') ||
+        low.includes('relay access denied') ||
+        low.includes('bounce')
+    ) {
+        return 'Hard bounce';
+    }
+    if (bucketHint === 'hardBounce') return 'Hard bounce';
+    if (bucketHint === 'softBounce') return 'Soft bounce';
+    if (bucketHint === 'spam') return 'Spam';
+    return 'Footer unsubscribe';
+}
+
+function classifyReasonCategory(reason, fallbackBucket) {
+    return normalizeUnsubReason(reason, fallbackBucket);
+}
+
+function getStatsEntries(schedules, campaigns, categories, contacts, rawWebhookEvents) {
+    const pooledSchedules = typeof getSchedule === 'function'
+        ? getSchedule({ includeDeleted: true, skipActiveOverlap: false })
+        : getAllStatsSchedulesSource(schedules);
+    const activeContacts = Array.isArray(contacts) ? contacts : (APP_STATE.records?.contacts || []);
+    const activeCampaigns = Array.isArray(campaigns) ? campaigns : (APP_STATE.records?.campaigns || []);
+    const activeCategories = Array.isArray(categories) ? categories : (APP_STATE.records?.categories || []);
+    const activeEvents = Array.isArray(rawWebhookEvents)
+        ? rawWebhookEvents
+        : (APP_STATE.records?.webhookEvents || APP_STATE.webhookEvents || []);
+
+    const hasPrecomputedStats = pooledSchedules.some(s => s && s.stats && s.recipientReport);
+    if (hasPrecomputedStats) {
+        const dedupedEvents = deduplicateWebhookEvents(activeEvents);
+        const events = collapseOpenBurstEvents(dedupedEvents, OPEN_BURST_WINDOW_MS);
+        const globalBuckets = {
+            delivered: 0, open: 0, uniqueOpen: 0, click: 0,
+            spam: 0, unsub: 0, hardBounce: 0, softBounce: 0, blocked: 0
+        };
+        const unsubEmailsFromEvents = new Set();
+        const reasonCountsGlobal = new Map();
+        const reasonEmailsGlobal = new Map();
+        events.forEach(ev => {
+            const info = classifyWebhookBucket(ev._typeKey);
+            if (globalBuckets[info.bucket] !== undefined) globalBuckets[info.bucket]++;
+            if (info.bucket === 'unsub' && ev._emailKey) unsubEmailsFromEvents.add(ev._emailKey);
+            if (info.bucket === 'unsub' || info.bucket === 'spam' || info.bucket === 'softBounce' || info.bucket === 'hardBounce') {
+                const rsn = classifyReasonCategory(ev.reason, info.bucket);
+                const key = `${info.bucket}:${ev._emailKey || ev.messageId || Math.random()}`;
+                if (!reasonEmailsGlobal.has(rsn)) reasonEmailsGlobal.set(rsn, new Set());
+                if (!reasonEmailsGlobal.get(rsn).has(key)) {
+                    reasonEmailsGlobal.get(rsn).add(key);
+                    reasonCountsGlobal.set(rsn, (reasonCountsGlobal.get(rsn) || 0) + 1);
+                }
+            }
+        });
+        const contactUnsubEmails = activeContacts
+            .filter(c => String(c?.status || '').trim().toLowerCase() === 'unsubscribed')
+            .map(c => String(c?.email || '').trim().toLowerCase())
+            .filter(em => em && !unsubEmailsFromEvents.has(em));
+        globalBuckets.unsub += contactUnsubEmails.length;
+
+        const companySent = { solark: 0, grupo6: 0 };
+        let totalSent = 0;
+
+        const entryMeta = pooledSchedules.map(sch => {
+            const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null) || {};
+            const st = sch.stats || {};
+            const rep = sch.recipientReport || {
+                sentList: st.sentList || [],
+                pendingList: st.pendingList || [],
+                total: Number(st.total || 0),
+                sentCount: Number(st.sentCount || 0),
+                pendingCount: Number(st.pendingCount || 0),
+                pct: Number(st.pct || 0)
+            };
+            const isTest = Boolean(sch.isTestCampaign || sch.isTest);
+            const catIds = parseJsonArraySafe(sch.categoryIds).map(String);
+            const catNames = catIds.map(id => activeCategories.find(cat => String(cat._id) === id)?.name).filter(Boolean);
+            const scheduleName = String(sch.name || '').trim();
+            const campaignName = String(camp.title || 'Sin asunto').trim();
+            const resolvedCompany = String(camp.company || sch.company || 'grupo6').trim().toLowerCase();
+            const count = Number(rep.sentCount || 0);
+
+            if (isTest || String(sch.status || '').toLowerCase() === 'sent' || count > 0) {
+                totalSent += count;
+                if (isSolarkCompany(resolvedCompany)) companySent.solark += count;
+                else companySent.grupo6 += count;
+            }
+
+            const sentEmailsSet = new Set(
+                (rep.sentList || []).map(u => String(u?.email || '').trim().toLowerCase()).filter(Boolean)
+            );
+            const matchedContacts = activeContacts.filter(c => {
+                const cCats = Array.from(getContactCategoryIds(c)).map(String);
+                return catIds.some(id => cCats.includes(id));
+            });
+            const matchedEmailSet = new Set(
+                matchedContacts.map(c => String(c?.email || '').trim().toLowerCase()).filter(Boolean)
+            );
+
+            return {
+                sch,
+                camp,
+                st,
+                rep,
+                isTest,
+                catNames,
+                scheduleName,
+                campaignName,
+                campTitleLower: campaignName.toLowerCase(),
+                resolvedCompany,
+                count,
+                sentEmailsSet,
+                matchedEmailSet
+            };
+        });
+
+        const eventsByScheduleId = new Map();
+        entryMeta.forEach(m => eventsByScheduleId.set(String(m.sch._id || ''), []));
+
+        events.forEach(ev => {
+            if (!ev._emailKey) return;
+            const evSchId = String(ev.scheduleId || '').trim();
+            if (evSchId && eventsByScheduleId.has(evSchId)) {
+                eventsByScheduleId.get(evSchId).push(ev);
+                return;
+            }
+            const evSubj = String(ev.subject || '').trim().toLowerCase();
+            const candidates = entryMeta.filter(m => {
+                if (!m.sentEmailsSet.has(ev._emailKey) && !m.matchedEmailSet.has(ev._emailKey)) return false;
+                if (evSubj && m.campTitleLower && evSubj !== m.campTitleLower) return false;
+                return true;
+            });
+            if (!candidates.length) return;
+            const chosen = candidates.find(m => m.sentEmailsSet.has(ev._emailKey)) || candidates[0];
+            eventsByScheduleId.get(String(chosen.sch._id || '')).push(ev);
+        });
+
+        const sentEntries = entryMeta.map(ctx => {
+            const { sch, camp, st, rep, isTest, catNames, scheduleName, campaignName, resolvedCompany, count, sentEmailsSet } = ctx;
+            const schEvents = eventsByScheduleId.get(String(sch._id || '')) || [];
+
+            const softReasons = new Map();
+            const unsubReasons = new Map();
+            const deliveredMap = new Map(
+                (rep.sentList || [])
+                    .filter(u => u.status === 'delivered')
+                    .map(u => [String(u.email || '').trim().toLowerCase(), { email: u.email, name: u.name || '', last: u.date || '' }])
+            );
+            const openMap = new Map();
+            const clickMap = new Map();
+            const bounceMap = new Map();
+            const issueMap = new Map();
+
+            let evOpens = 0;
+            let evUniqueOpens = 0;
+            let evClicks = 0;
+            let evSpam = 0;
+            let evUnsub = 0;
+            let evSoft = 0;
+            let evHard = 0;
+            let evBlocked = 0;
+
+            schEvents.forEach(ev => {
+                const info = classifyWebhookBucket(ev._typeKey);
+                const email = ev._emailKey || 'sin-correo';
+                const timeStr = ev._tsMs ? formatTijuanaLogTimestamp(ev._tsMs) : '';
+
+                if (info.bucket === 'delivered') {
+                    deliveredMap.set(email, { email, name: deliveredMap.get(email)?.name || '', last: timeStr || deliveredMap.get(email)?.last || '' });
+                }
+                if (info.bucket === 'open' || info.bucket === 'uniqueOpen') {
+                    if (!deliveredMap.has(email)) deliveredMap.set(email, { email, name: '', last: timeStr });
+                    if (!openMap.has(email)) openMap.set(email, { email, name: '', count: 0, last: timeStr });
+                    const uo = openMap.get(email);
+                    if (info.bucket === 'open') uo.count++;
+                    else if (uo.count === 0) uo.count = 1;
+                    uo.last = timeStr || uo.last;
+                }
+                if (info.bucket === 'click') {
+                    if (!deliveredMap.has(email)) deliveredMap.set(email, { email, name: '', last: timeStr });
+                    if (!clickMap.has(email)) clickMap.set(email, { email, name: '', count: 0, links: new Set(), buttons: new Set(), last: timeStr });
+                    const uc = clickMap.get(email);
+                    uc.count++;
+                    if (ev.link) uc.links.add(ev.link);
+                    const btnLabel = extractWebhookButtonLabel(ev, parseRawPayloadSafe(ev.rawPayload || ev.raw_payload));
+                    if (btnLabel) uc.buttons.add(btnLabel);
+                    uc.last = timeStr || uc.last;
+                }
+                if (info.bucket === 'softBounce') {
+                    evSoft++;
+                    const rsn = classifyReasonCategory(ev.reason, 'softBounce');
+                    softReasons.set(rsn, (softReasons.get(rsn) || 0) + 1);
+                    if (!bounceMap.has(email)) bounceMap.set(email, { email, type: 'Soft bounce', reason: rsn, last: timeStr });
+                }
+                if (info.bucket === 'hardBounce') {
+                    evHard++;
+                    const rsn = classifyReasonCategory(ev.reason, 'hardBounce');
+                    if (!bounceMap.has(email)) bounceMap.set(email, { email, type: 'Hard bounce', reason: rsn, last: timeStr });
+                }
+                if (info.bucket === 'blocked') {
+                    evBlocked++;
+                    const rsn = classifyReasonCategory(ev.reason, 'hardBounce');
+                    if (!bounceMap.has(email)) bounceMap.set(email, { email, type: 'Blocked', reason: rsn, last: timeStr });
+                }
+                if (info.bucket === 'unsub') {
+                    evUnsub++;
+                    const rsn = classifyReasonCategory(ev.reason, 'unsub');
+                    unsubReasons.set(rsn, (unsubReasons.get(rsn) || 0) + 1);
+                    if (!issueMap.has(email)) issueMap.set(email, { email, type: 'Unsubscribe', reason: rsn, last: timeStr });
+                }
+                if (info.bucket === 'spam') {
+                    evSpam++;
+                    const rsn = classifyReasonCategory(ev.reason, 'spam');
+                    if (!issueMap.has(email)) issueMap.set(email, { email, type: 'Spam', reason: rsn, last: timeStr });
+                }
+            });
+
+            contactUnsubEmails.forEach(em => {
+                if (!sentEmailsSet.has(em) || issueMap.has(em)) return;
+                evUnsub++;
+                const rsn = classifyReasonCategory('Footer unsubscribe', 'unsub');
+                unsubReasons.set(rsn, (unsubReasons.get(rsn) || 0) + 1);
+                issueMap.set(em, { email: em, type: 'Unsubscribe', reason: rsn, last: '' });
+            });
+
+            const openUsers = Array.from(openMap.values());
+            const clickUsers = Array.from(clickMap.values());
+            const bounceUsers = Array.from(bounceMap.values());
+            const issueUsers = Array.from(issueMap.values());
+            const deliveredUsers = Array.from(deliveredMap.values());
+
+            evUniqueOpens = openUsers.length;
+            evOpens = openUsers.reduce((acc, u) => acc + Math.max(1, u.count), 0);
+            evClicks = clickUsers.reduce((acc, u) => acc + Math.max(1, u.count), 0);
+
+            const metrics = {
+                sentTo: count,
+                delivered: Math.max(Number(st.delivered || 0), deliveredUsers.length),
+                opens: Math.max(Number(st.opens || 0), evOpens),
+                uniqueOpens: Math.max(Number(st.uniqueOpens || 0), evUniqueOpens),
+                clicks: Math.max(Number(st.clicks || 0), evClicks),
+                unsubscribes: Math.max(Number(st.unsubscribes || 0), evUnsub),
+                spam: Math.max(Number(st.spam || 0), evSpam),
+                softBounces: Math.max(Number(st.softBounces || 0), evSoft),
+                hardBounces: Math.max(Number(st.hardBounces || 0), evHard),
+                blocked: Math.max(Number(st.blocked || 0), evBlocked)
+            };
+
+            return {
+                scheduleId: sch._id,
+                scheduleName,
+                campaignName,
+                campaignId: sch.campaignId,
+                htmlContent: camp.htmlContent || '',
+                isDeletedCampaign: Boolean(camp.__isDeletedCampaign),
+                isTest,
+                title: `${isTest ? '[PRUEBA] ' : ''}${scheduleName ? `${scheduleName} · ` : ''}${campaignName}`,
+                color: camp.color || '#34d399',
+                company: resolvedCompany,
+                status: sch.status || 'pending',
+                scheduledAt: sch.scheduledAt,
+                catNames: catNames.length ? catNames : ['All contacts'],
+                audienceCount: rep.total || 0,
+                recipientReport: rep,
+                metrics,
+                effectiveOpens: metrics.opens,
+                deliveryRate: st.deliveryRate || formatPct(metrics.delivered, Math.max(metrics.sentTo, 1)),
+                openRate: st.openRate || formatPct(metrics.opens, Math.max(metrics.delivered, 1)),
+                clickRate: st.clickRate || formatPct(metrics.clicks, Math.max(metrics.delivered, 1)),
+                ctor: st.ctor || formatPct(metrics.clicks, Math.max(metrics.opens, 1)),
+                unsubRate: st.unsubRate || formatPct(metrics.unsubscribes, Math.max(metrics.delivered, 1)),
+                spamRate: st.spamRate || formatPct(metrics.spam, Math.max(metrics.delivered, 1)),
+                softBounceRate: formatPct(metrics.softBounces, Math.max(metrics.delivered, metrics.sentTo, 1)),
+                hardBounceRate: formatPct(metrics.hardBounces, Math.max(metrics.delivered, metrics.sentTo, 1)),
+                blockedRate: formatPct(metrics.blocked, Math.max(metrics.delivered, metrics.sentTo, 1)),
+                softReasons: Array.from(softReasons.entries()),
+                unsubReasons: Array.from(unsubReasons.entries()),
+                deliveredUsers,
+                openUsers,
+                clickUsers,
+                bounceUsers,
+                issueUsers
+            };
+        });
+
+        const globalOpens = Math.max(globalBuckets.open, globalBuckets.uniqueOpen);
+        const globalIssues = globalBuckets.spam + globalBuckets.unsub + globalBuckets.hardBounce + globalBuckets.softBounce + globalBuckets.blocked;
+
+        return {
+            totalSent,
+            companySent,
+            globalBuckets,
+            globalOpens,
+            globalIssues,
+            globalOpenRate: formatPct(globalOpens, Math.max(globalBuckets.delivered, 1)),
+            globalClickRate: formatPct(globalBuckets.click, Math.max(globalBuckets.delivered, 1)),
+            sentEntries
+        };
+    }
+
+    return buildGlobalAndScheduleStats(pooledSchedules, activeCampaigns, activeCategories, activeContacts, activeEvents);
+}
+
+function buildGlobalStatsSummary() {
+    const bundle = getStatsEntries();
+    const entries = bundle.sentEntries || [];
+    const totalSchedules = entries.length;
+    let totalRecipients = 0;
+    let totalSent = 0;
+    let totalPending = 0;
+
+    entries.forEach(entry => {
+        const rep = entry.recipientReport || {};
+        totalRecipients += Number(rep.total || 0);
+        totalSent += Number(rep.sentCount || 0);
+        totalPending += Number(rep.pendingCount || 0);
+    });
+
+    return {
+        totalSchedules,
+        totalRecipients,
+        totalSent,
+        totalPending,
+        totalDelivered: bundle.globalBuckets.delivered,
+        totalBounced: bundle.globalBuckets.hardBounce + bundle.globalBuckets.softBounce + bundle.globalBuckets.blocked,
+        totalOpens: bundle.globalOpens,
+        totalClicks: bundle.globalBuckets.click,
+        totalUnsubscribes: bundle.globalBuckets.unsub,
+        totalSpam: bundle.globalBuckets.spam,
+        contacts: []
+    };
 }
 
 
@@ -1139,97 +1517,6 @@ function moveSchedulesAboveCategoriesBlock(rootEl) {
     }
 }
 
-function buildGlobalStatsSummary() {
-    const entries = (typeof getStatsEntries === 'function'
-        ? getStatsEntries()
-        : buildGlobalAndScheduleStats(
-            APP_STATE.records.schedules || [],
-            APP_STATE.records.campaigns || [],
-            APP_STATE.records.categories || [],
-            APP_STATE.records.contacts || [],
-            APP_STATE.records.webhookEvents || APP_STATE.webhookEvents || []
-        ).sentEntries) || [];
-    const totalSchedules = entries.length;
-    let totalRecipients = 0;
-    let totalSent = 0;
-    let totalPending = 0;
-    let totalDelivered = 0;
-    let totalBounced = 0;
-    let totalOpens = 0;
-    let totalClicks = 0;
-    let totalUnsubscribes = 0;
-    let totalSpam = 0;
-
-    const contactMap = new Map();
-
-    entries.forEach(entry => {
-        const campTitle = entry.title || 'Campaña';
-        const campColor = entry.color || '#34d399';
-        const rep = entry.recipientReport || {};
-        totalRecipients += Number(rep.total || 0);
-        totalSent += Number(rep.sentCount || 0);
-        totalPending += Number(rep.pendingCount || 0);
-
-        const deliv = entry.deliverability || {};
-        const metrics = entry.metrics || {};
-        totalDelivered += Number(deliv.delivered ?? metrics.delivered ?? 0);
-        totalBounced += Number(deliv.bounced ?? ((metrics.hardBounces || 0) + (metrics.softBounces || 0) + (metrics.blocked || 0)));
-
-        const eng = entry.engagement || {};
-        totalOpens += Number(eng.opens ?? entry.effectiveOpens ?? metrics.opens ?? 0);
-        totalClicks += Number(eng.clicks ?? metrics.clicks ?? 0);
-
-        const unsub = entry.unsubscribes || {};
-        totalUnsubscribes += Number(unsub.unsubscribes ?? metrics.unsubscribes ?? 0);
-        totalSpam += Number(unsub.spam ?? metrics.spam ?? 0);
-
-        const list = Array.isArray(rep.recipients) ? rep.recipients : (Array.isArray(entry.recipients) ? entry.recipients : []);
-        list.forEach((item, idx) => {
-            const email = String((item && (item.email || item.recipient || item.address)) || `contacto_${idx + 1}`).trim();
-            const name = String((item && (item.name || item.fullName)) || email).trim();
-            const opensCount = Number((item && (item.opens ?? item.openCount ?? item.totalOpens)) || 0);
-            const clicksCount = Number((item && (item.clicks ?? item.clickCount ?? item.totalClicks)) || 0);
-            const status = String((item && item.status) || '').trim();
-
-            if (!contactMap.has(email)) {
-                contactMap.set(email, {
-                    email,
-                    name,
-                    totalOpens: 0,
-                    totalClicks: 0,
-                    campaigns: []
-                });
-            }
-            const agg = contactMap.get(email);
-            agg.totalOpens += opensCount;
-            agg.totalClicks += clicksCount;
-            agg.campaigns.push({
-                title: campTitle,
-                color: campColor,
-                opens: opensCount,
-                clicks: clicksCount,
-                status
-            });
-        });
-    });
-
-    const contacts = Array.from(contactMap.values()).sort((a, b) => b.totalOpens - a.totalOpens || a.email.localeCompare(b.email));
-
-    return {
-        totalSchedules,
-        totalRecipients,
-        totalSent,
-        totalPending,
-        totalDelivered,
-        totalBounced,
-        totalOpens,
-        totalClicks,
-        totalUnsubscribes,
-        totalSpam,
-        contacts
-    };
-}
-
 function findContactByEmailCaseInsensitive(email, contacts = APP_STATE.records.contacts || []) {
     const target = String(email || '').trim().toLowerCase();
     if (!target) return null;
@@ -1922,128 +2209,196 @@ function resolveStatsIssueContacts(emails = []) {
     return normalized.map(email => ensureContactRecordForAction(email)).filter(Boolean);
 }
 
-function syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails = []) {
-    if (!hostEl) return;
-    const selected = getStatsIssueSelectionSet(scheduleId);
-    const normalizedAll = Array.from(new Set(
-        (allEmails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
-    ));
-
-    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
-        const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
-        const isChecked = selected.has(em);
-        btn.classList.toggle('is-checked', isChecked);
-        btn.setAttribute('aria-pressed', isChecked ? 'true' : 'false');
-        const row = btn.closest('.stat-row-item');
-        if (row) row.classList.toggle('is-issue-selected', isChecked);
+function syncStatsIssueSelectionUi(container) {
+    const scope = container || document;
+    const rows = Array.from(scope.querySelectorAll('.stats-issue-row'));
+    const selectedSet = new Set(Array.isArray(APP_STATE.statsSelectedIssueEmails) ? APP_STATE.statsSelectedIssueEmails : []);
+    const allChecked = rows.length > 0 && rows.every(r => selectedSet.has(String(r.dataset.email || '').toLowerCase()));
+    const selectAll = scope.querySelector('#statsIssueSelectAll');
+    if (selectAll) selectAll.checked = allChecked;
+    rows.forEach(r => {
+        const cb = r.querySelector('.stats-issue-check');
+        if (cb) cb.checked = selectedSet.has(String(r.dataset.email || '').toLowerCase());
     });
-
-    const selectAllBtn = hostEl.querySelector('#statsIssueSelectAllCb');
-    if (selectAllBtn) {
-        const allChecked = normalizedAll.length > 0 && normalizedAll.every(em => selected.has(em));
-        selectAllBtn.classList.toggle('is-checked', allChecked);
-        selectAllBtn.setAttribute('aria-pressed', allChecked ? 'true' : 'false');
-    }
-
-    const countEl = hostEl.querySelector('#statsIssueSelectedCount');
-    if (countEl) {
-        countEl.textContent = `${selected.size} sel.`;
-    }
-
-    const moveBtn = hostEl.querySelector('#btnMoveIssueBlocked');
-    if (moveBtn) {
-        const targetEmails = getStatsIssueTargetEmails(scheduleId, normalizedAll);
-        const state = getStatsIssueBlockActionState(targetEmails);
-        const iconEl = moveBtn.querySelector('i');
-        const labelEl = moveBtn.querySelector('span');
-        if (iconEl) iconEl.className = `fa-solid ${state.icon}`;
-        if (labelEl) labelEl.textContent = state.label;
-        moveBtn.disabled = targetEmails.length === 0;
-    }
+    const badge = scope.querySelector('#statsIssueSelectedCount');
+    if (badge) badge.textContent = String(selectedSet.size);
+    const bulkBtn = scope.querySelector('#statsBulkUnsubSelectedBtn');
+    if (bulkBtn) bulkBtn.disabled = selectedSet.size === 0;
 }
 
-function bindStatsIssueListControls(hostEl, current, issueUsers = []) {
-    if (!hostEl) return;
-    const scheduleId = current?.scheduleId || 'global';
-    const allEmails = (issueUsers || []).map(u => String(u.email || '').trim().toLowerCase()).filter(Boolean);
+function bindStatsIssueListControls(container, scopeOrUsers, allUsersOrCompany) {
+    const scope = container || document;
+    const isLegacyCall = Array.isArray(scopeOrUsers);
+    const scopeId = isLegacyCall
+        ? 'global'
+        : String((scopeOrUsers && scopeOrUsers.scheduleId) || 'global');
+    const allUsers = isLegacyCall ? scopeOrUsers : (Array.isArray(allUsersOrCompany) ? allUsersOrCompany : []);
+    const allEmails = Array.from(new Set(
+        allUsers.map(u => String((u && u.email) || u || '').trim().toLowerCase()).filter(Boolean)
+    ));
 
-    syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+    const getSelectedSet = () => getStatsIssueSelectionSet(scopeId);
+    const setSelectedSet = nextSet => setStatsIssueSelectionSet(scopeId, nextSet);
 
-    hostEl.querySelector('#statsIssueSelectAllCb')?.addEventListener('click', () => {
-        const currentSelected = getStatsIssueSelectionSet(scheduleId);
-        const allChecked = allEmails.length > 0 && allEmails.every(em => currentSelected.has(em));
-        const nextSet = allChecked ? new Set() : new Set(allEmails);
-        setStatsIssueSelectionSet(scheduleId, nextSet);
-        syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
-    });
+    const syncUi = () => {
+        const selectedSet = getSelectedSet();
+        const rows = Array.from(scope.querySelectorAll('[data-issue-email]'));
+        const rowEmails = Array.from(new Set(
+            rows.map(el => String(el.dataset.issueEmail || '').trim().toLowerCase()).filter(Boolean)
+        ));
+        const pool = rowEmails.length ? rowEmails : allEmails;
+        const allChecked = pool.length > 0 && pool.every(em => selectedSet.has(em));
 
-    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        const selectAllBtn = scope.querySelector('#statsIssueSelectAllCb');
+        if (selectAllBtn) {
+            selectAllBtn.classList.toggle('is-checked', allChecked);
+            selectAllBtn.setAttribute('aria-pressed', String(allChecked));
+        }
+        const selectAllInput = scope.querySelector('#statsIssueSelectAll');
+        if (selectAllInput) selectAllInput.checked = allChecked;
+
+        rows.forEach(el => {
+            const em = String(el.dataset.issueEmail || '').trim().toLowerCase();
+            const checked = selectedSet.has(em);
+            if (el.classList.contains('stats-issue-check')) {
+                el.classList.toggle('is-checked', checked);
+                el.setAttribute('aria-pressed', String(checked));
+                const rowItem = el.closest('.stat-row-item');
+                if (rowItem) rowItem.classList.toggle('is-issue-selected', checked);
+            } else if (el.type === 'checkbox') {
+                el.checked = checked;
+            }
+        });
+
+        const badge = scope.querySelector('#statsIssueSelectedCount');
+        if (badge) badge.textContent = `${selectedSet.size} sel.`;
+
+        const targetsForAction = selectedSet.size ? Array.from(selectedSet) : allEmails;
+        const actionState = getStatsIssueBlockActionState(targetsForAction);
+        const blockBtn = scope.querySelector('#btnMoveIssueBlocked');
+        if (blockBtn) {
+            blockBtn.disabled = targetsForAction.length === 0;
+            const iconEl = blockBtn.querySelector('i');
+            const labelEl = blockBtn.querySelector('span');
+            if (iconEl) iconEl.className = `fa-solid ${actionState.icon}`;
+            if (labelEl) labelEl.textContent = actionState.label;
+        }
+
+        const delBtn = scope.querySelector('#btnDeleteIssueContacts');
+        if (delBtn) delBtn.disabled = targetsForAction.length === 0;
+    };
+
+    const selectAllBtn = scope.querySelector('#statsIssueSelectAllCb');
+    if (selectAllBtn) {
+        selectAllBtn.onclick = ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const rows = Array.from(scope.querySelectorAll('.stats-issue-check[data-issue-email]'));
+            const pool = rows.length
+                ? Array.from(new Set(rows.map(r => String(r.dataset.issueEmail || '').trim().toLowerCase()).filter(Boolean)))
+                : allEmails;
+            const current = getSelectedSet();
+            const allChecked = pool.length > 0 && pool.every(em => current.has(em));
+            if (allChecked) {
+                pool.forEach(em => current.delete(em));
+            } else {
+                pool.forEach(em => current.add(em));
+            }
+            setSelectedSet(current);
+            syncUi();
+        };
+    }
+
+    const selectAllInput = scope.querySelector('#statsIssueSelectAll');
+    if (selectAllInput) {
+        selectAllInput.onchange = () => {
+            const current = getSelectedSet();
+            if (selectAllInput.checked) allEmails.forEach(em => current.add(em));
+            else allEmails.forEach(em => current.delete(em));
+            setSelectedSet(current);
+            syncUi();
+        };
+    }
+
+    scope.querySelectorAll('.stats-issue-check[data-issue-email]').forEach(btn => {
+        btn.onclick = ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
             const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
-            const nextSet = getStatsIssueSelectionSet(scheduleId);
-            if (nextSet.has(em)) nextSet.delete(em);
-            else nextSet.add(em);
-            setStatsIssueSelectionSet(scheduleId, nextSet);
-            syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
-        });
+            if (!em) return;
+            const current = getSelectedSet();
+            if (current.has(em)) current.delete(em);
+            else current.add(em);
+            setSelectedSet(current);
+            syncUi();
+        };
     });
 
-    hostEl.querySelector('#btnMoveIssueBlocked')?.addEventListener('click', async () => {
-        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
-        if (!targetEmails.length) return;
-        const state = getStatsIssueBlockActionState(targetEmails);
+    const blockBtn = scope.querySelector('#btnMoveIssueBlocked');
+    if (blockBtn) {
+        blockBtn.onclick = async () => {
+            const selected = Array.from(getSelectedSet());
+            const emails = selected.length ? selected : allEmails;
+            if (!emails.length) return;
+            const targets = resolveStatsIssueContacts(emails);
+            if (!targets.length) return;
+            const actionState = getStatsIssueBlockActionState(emails);
+            const dialogResult = await showAppDialog({
+                variant: 'warning',
+                title: actionState.allBlocked ? 'Desbloquear contactos' : 'Bloquear contactos',
+                message: actionState.allBlocked
+                    ? `¿Desbloquear ${targets.length} contacto(s) seleccionados?`
+                    : `¿Bloquear ${targets.length} contacto(s) seleccionados?`,
+                confirmLabel: actionState.allBlocked ? 'Sí, desbloquear' : 'Sí, bloquear',
+                cancelLabel: 'Cancelar'
+            });
+            if (dialogResult !== 'ok') return;
 
-        if (state.allBlocked) {
-            await unblockContactsToUncategorized(state.targets);
-        } else {
-            await blockContactsToBlockedCategory(state.targets);
-        }
+            const current = getSelectedSet();
+            targets.forEach(c => current.delete(String(c.email || '').trim().toLowerCase()));
+            setSelectedSet(current);
 
-        setStatsIssueSelectionSet(scheduleId, new Set());
-        renderStatsSection();
-    });
+            if (actionState.allBlocked && typeof unblockContactsToUncategorized === 'function') {
+                await unblockContactsToUncategorized(targets);
+            } else if (typeof blockContactsToBlockedCategory === 'function') {
+                await blockContactsToBlockedCategory(targets);
+            } else {
+                handleMoveEmailsToBlockedCategory(emails, 'unsubscribed');
+            }
+            renderStatsSection();
+        };
+    }
 
-    hostEl.querySelector('#btnDeleteIssueContacts')?.addEventListener('click', async () => {
-        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
-        if (!targetEmails.length) return;
-        const targets = resolveStatsIssueContacts(targetEmails);
-        const ids = targets.map(c => c._id).filter(Boolean);
-        if (!ids.length) {
-            handleRemoveEmailsFromContacts(targetEmails);
-            return;
-        }
+    const delBtn = scope.querySelector('#btnDeleteIssueContacts');
+    if (delBtn) {
+        delBtn.onclick = async () => {
+            const selected = Array.from(getSelectedSet());
+            const emails = selected.length ? selected : allEmails;
+            if (!emails.length) return;
+            const targets = resolveStatsIssueContacts(emails);
+            if (!targets.length) return;
+            const dialogResult = await showAppDialog({
+                variant: 'delete',
+                title: 'Confirmar eliminación',
+                message: `¿Eliminar ${targets.length} contacto(s) seleccionados?`,
+                confirmLabel: 'Sí, borrar',
+                cancelLabel: 'Cancelar'
+            });
+            if (dialogResult !== 'ok') return;
 
-        const dialogResult = await showAppDialog({
-            variant: 'delete',
-            title: 'Confirmar eliminación',
-            message: `¿Eliminar ${ids.length} contacto(s) seleccionados?`,
-            confirmLabel: 'Sí, borrar',
-            cancelLabel: 'Cancelar'
-        });
-        if (dialogResult !== 'ok') return;
+            const prevSelected = APP_STATE.selectedIds.contacts;
+            APP_STATE.selectedIds.contacts = new Set(targets.map(c => c._id));
+            try {
+                await batchDeleteSelected('contacts');
+            } finally {
+                APP_STATE.selectedIds.contacts = prevSelected;
+            }
+            setSelectedSet(new Set());
+            renderStatsSection();
+        };
+    }
 
-        await runBatchWithProgress({
-            title: 'ELIMINANDO',
-            items: targets,
-            concurrency: 4,
-            getLabel: c => c.email || c.name || c._id,
-            worker: c => callBackend('api', {
-                entity: 'contacts',
-                action: 'remove',
-                payload: { _id: c._id }
-            })
-        });
-
-        const removedSet = new Set(targetEmails);
-        APP_STATE.records.contacts = (APP_STATE.records.contacts || []).filter(
-            c => !removedSet.has(String(c.email || '').trim().toLowerCase())
-        );
-        setStatsIssueSelectionSet(scheduleId, new Set());
-        await syncRecord('contacts', 'list');
-        refreshSelectorOptions();
-        renderStatsSection();
-        notifyStatus('Contactos eliminados');
-    });
+    syncUi();
 }
 
 function getStatsIssueTargetEmails(scheduleId, allEmails = []) {
@@ -2065,128 +2420,214 @@ function getStatsIssueBlockActionState(emails = []) {
     };
 }
 
-function syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails = []) {
-    if (!hostEl) return;
-    const selected = getStatsIssueSelectionSet(scheduleId);
-    const normalizedAll = Array.from(new Set(
-        (allEmails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
-    ));
+function getSchedulesPoolForGrid(options = {}) {
+    const activeFilters = new Set(
+        Array.isArray(APP_STATE.scheduleStatusFilters) && APP_STATE.scheduleStatusFilters.length
+            ? APP_STATE.scheduleStatusFilters.map(s => String(s).toLowerCase())
+            : ['all']
+    );
+    const showAll = activeFilters.has('all');
+    const companyFilter = String(APP_STATE.scheduleCompanyFilter || 'all').toLowerCase();
+    const testFilter = String(APP_STATE.scheduleTestFilter || 'all').toLowerCase();
+    const q = String(APP_STATE.scheduleSearchQuery || '').trim().toLowerCase();
 
-    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
-        const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
-        const isChecked = selected.has(em);
-        btn.classList.toggle('is-checked', isChecked);
-        btn.setAttribute('aria-pressed', isChecked ? 'true' : 'false');
-        const row = btn.closest('.stat-row-item');
-        if (row) row.classList.toggle('is-issue-selected', isChecked);
-    });
+    const activeSchedules = getSchedule();
+    const deletedSchedules = getSchedule({ onlyDeleted: true, skipActiveOverlap: false });
 
-    const selectAllBtn = hostEl.querySelector('#statsIssueSelectAllCb');
-    if (selectAllBtn) {
-        const allChecked = normalizedAll.length > 0 && normalizedAll.every(em => selected.has(em));
-        selectAllBtn.classList.toggle('is-checked', allChecked);
-        selectAllBtn.setAttribute('aria-pressed', allChecked ? 'true' : 'false');
+    const pool = [];
+    const seen = new Set();
+    const pushUnique = sch => {
+        if (!sch) return;
+        const key = String(sch._id || sch.originalScheduleId || '').trim();
+        if (key && seen.has(key)) return;
+        if (key) seen.add(key);
+        pool.push(sch);
+    };
+
+    if (showAll || activeFilters.has('active')) {
+        activeSchedules.forEach(s => { if (!s.__wasSent) pushUnique(s); });
+    }
+    if (showAll || activeFilters.has('sent')) {
+        activeSchedules.forEach(s => { if (s.__wasSent) pushUnique(s); });
+    }
+    if (showAll || activeFilters.has('deleted') || options.includeDeletedAlways) {
+        deletedSchedules.forEach(d => pushUnique(d));
     }
 
-    const countEl = hostEl.querySelector('#statsIssueSelectedCount');
-    if (countEl) {
-        countEl.textContent = `${selected.size} sel.`;
-    }
+    return pool
+        .filter(item => {
+            const camp = resolveCampaignWithSnapshot(item.campaignId, item.campaignTitle || item.name || '', item.campaignSnapshot || null);
+            const comp = String((camp && camp.company) || item.company || 'grupo6').toLowerCase();
+            if (companyFilter !== 'all' && comp !== companyFilter) return false;
 
-    const moveBtn = hostEl.querySelector('#btnMoveIssueBlocked');
-    if (moveBtn) {
-        const targetEmails = getStatsIssueTargetEmails(scheduleId, normalizedAll);
-        const state = getStatsIssueBlockActionState(targetEmails);
-        const iconEl = moveBtn.querySelector('i');
-        const labelEl = moveBtn.querySelector('span');
-        if (iconEl) iconEl.className = `fa-solid ${state.icon}`;
-        if (labelEl) labelEl.textContent = state.label;
-        moveBtn.disabled = targetEmails.length === 0;
-    }
+            const isTest = Boolean(item.isTestCampaign || item.isTest);
+            if (testFilter === 'test' && !isTest) return false;
+            if (testFilter === 'real' && isTest) return false;
+
+            if (!q) return true;
+            const nameStr = String(item.name || '').toLowerCase();
+            const campTitle = String((camp && camp.title) || '').toLowerCase();
+            const statusStr = String(item.status || '').toLowerCase();
+            return nameStr.includes(q) || campTitle.includes(q) || statusStr.includes(q) || String(item._id || '').toLowerCase().includes(q);
+        })
+        .sort((a, b) => getScheduleCreationTime(b) - getScheduleCreationTime(a));
 }
 
-function bindStatsIssueListControls(hostEl, current, issueUsers = []) {
-    if (!hostEl) return;
-    const scheduleId = current?.scheduleId || 'global';
-    const allEmails = (issueUsers || []).map(u => String(u.email || '').trim().toLowerCase()).filter(Boolean);
+function buildScheduleGridTile(sch, categoryById, opts = {}) {
+    const compact = Boolean(opts.compact);
+    const isPicked = Boolean(opts.isPicked);
+    const dt = new Date(sch.scheduledAt);
+    const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
+    const campColor = (camp && camp.color) || '#34d399';
+    const comp = getCompanyMeta(camp && camp.company);
+    const catIds = parseJsonArraySafe(sch.categoryIds);
+    const catNames = catIds
+        .map(id => categoryById.get(String(id).trim()))
+        .filter(Boolean)
+        .map(c => c.name)
+        .filter(Boolean)
+        .join(', ');
+    const failedEmails = getFailedScheduleEmails(sch);
+    const batchCfg = getScheduleBatchConfig(sch);
+    const prog = getScheduleAudienceProgress(sch);
+    const stMetrics = sch.stats || prog.stats || {};
+    const isTest = Boolean(sch.isTestCampaign || sch.isTest);
+    const isDeleted = Boolean(sch.__isDeleted);
+    const wasSent = Boolean(sch.__wasSent);
+    const statusRaw = String(sch.status || 'pending').toLowerCase();
+    const statusLabel = isDeleted
+        ? (wasSent ? 'enviado' : 'eliminado')
+        : statusRaw === 'pending'
+            ? 'pendiente'
+            : (sch.status || 'pending');
+    const statusColor = isDeleted
+        ? (wasSent ? '#eab308' : '#cbd5e1')
+        : statusRaw === 'sent'
+            ? '#34d399'
+            : statusRaw === 'paused'
+                ? '#fbbf24'
+                : '#60a5fa';
+    const accentColor = isDeleted ? statusColor : campColor;
+    const backdropHtml = buildCampaignBackdropHtml(camp || (camp && camp.htmlContent), accentColor);
+    const customName = String(sch.name || '').trim();
+    const campTitle = camp ? camp.title : 'Campaña';
 
-    syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+    const row = document.createElement('div');
+    row.className = `rich-tile${isPicked ? ' is-selected' : ''}`;
+    row.dataset.pickSchedule = sch.originalScheduleId || sch._id;
+    row.style.setProperty('--accent-color', accentColor);
+    row.style.cssText += `position:relative;overflow:hidden;cursor:pointer;height:100%;margin:0;padding:${compact ? '0.45rem 0.55rem' : '0.6rem 0.65rem'};display:flex;flex-direction:column;justify-content:space-between;gap:${compact ? '0.22rem' : '0.35rem'};`;
+    if (isDeleted && wasSent) row.style.background = 'rgba(234, 179, 8, 0.1)';
+    else if (isDeleted) row.style.filter = 'grayscale(100%)';
+    if (backdropHtml) row.insertAdjacentHTML('afterbegin', backdropHtml);
 
-    hostEl.querySelector('#statsIssueSelectAllCb')?.addEventListener('click', () => {
-        const currentSelected = getStatsIssueSelectionSet(scheduleId);
-        const allChecked = allEmails.length > 0 && allEmails.every(em => currentSelected.has(em));
-        const nextSet = allChecked ? new Set() : new Set(allEmails);
-        setStatsIssueSelectionSet(scheduleId, nextSet);
-        syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
-    });
-
-    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
-            const nextSet = getStatsIssueSelectionSet(scheduleId);
-            if (nextSet.has(em)) nextSet.delete(em);
-            else nextSet.add(em);
-            setStatsIssueSelectionSet(scheduleId, nextSet);
-            syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
-        });
-    });
-
-    hostEl.querySelector('#btnMoveIssueBlocked')?.addEventListener('click', async () => {
-        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
-        if (!targetEmails.length) return;
-        const state = getStatsIssueBlockActionState(targetEmails);
-
-        if (state.allBlocked) {
-            await unblockContactsToUncategorized(state.targets);
-        } else {
-            await blockContactsToBlockedCategory(state.targets);
-        }
-
-        setStatsIssueSelectionSet(scheduleId, new Set());
-        renderStatsSection();
-    });
-
-    hostEl.querySelector('#btnDeleteIssueContacts')?.addEventListener('click', async () => {
-        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
-        if (!targetEmails.length) return;
-        const targets = resolveStatsIssueContacts(targetEmails);
-        const ids = targets.map(c => c._id).filter(Boolean);
-        if (!ids.length) {
-            handleRemoveEmailsFromContacts(targetEmails);
+    row.addEventListener('click', ev => {
+        if (ev.target.closest('button')) return;
+        const targetId = sch.originalScheduleId || sch._id;
+        APP_STATE.statsSelectedScheduleId = targetId;
+        APP_STATE.statsCategoryTab = 'recipients';
+        if (typeof opts.onInspect === 'function') {
+            opts.onInspect(targetId, sch);
             return;
         }
-
-        const dialogResult = await showAppDialog({
-            variant: 'delete',
-            title: 'Confirmar eliminación',
-            message: `¿Eliminar ${ids.length} contacto(s) seleccionados?`,
-            confirmLabel: 'Sí, borrar',
-            cancelLabel: 'Cancelar'
-        });
-        if (dialogResult !== 'ok') return;
-
-        await runBatchWithProgress({
-            title: 'ELIMINANDO',
-            items: targets,
-            concurrency: 4,
-            getLabel: c => c.email || c.name || c._id,
-            worker: c => callBackend('api', {
-                entity: 'contacts',
-                action: 'remove',
-                payload: { _id: c._id }
-            })
-        });
-
-        const removedSet = new Set(targetEmails);
-        APP_STATE.records.contacts = (APP_STATE.records.contacts || []).filter(
-            c => !removedSet.has(String(c.email || '').trim().toLowerCase())
-        );
-        setStatsIssueSelectionSet(scheduleId, new Set());
-        await syncRecord('contacts', 'list');
-        refreshSelectorOptions();
+        switchSectionView('stats');
         renderStatsSection();
-        notifyStatus('Contactos eliminados');
     });
+
+    const left = document.createElement('div');
+    left.className = 'all-schedules-row-main';
+    left.style.cssText = 'position:relative;z-index:1;min-width:0;';
+
+    const top = document.createElement('div');
+    top.className = 'rich-tile-top';
+    const compDot = document.createElement('span');
+    compDot.className = 'company-dot';
+    compDot.style.setProperty('--company-color', isDeleted && !wasSent ? '#94a3b8' : comp.color);
+    const title = document.createElement('div');
+    title.className = 'rich-tile-title';
+    title.style.cssText = `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${compact ? 'font-size:0.82rem;' : ''}`;
+    title.textContent = `${isTest ? '[PRUEBA] ' : ''}${customName ? `${customName} · ${campTitle}` : campTitle}`;
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'mono-tag';
+    statusBadge.textContent = statusLabel;
+    statusBadge.style.color = statusColor;
+    statusBadge.style.borderColor = statusColor;
+    top.append(compDot, title, statusBadge);
+
+    const meta = document.createElement('div');
+    meta.className = 'rich-tile-meta';
+    meta.style.cssText = `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${compact ? 'font-size:0.7rem;' : ''}`;
+    const dateStr = dt.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+    const timeStr = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const batchTag = batchCfg.batchLimit > 0 ? `lote:${batchCfg.batchLimit}` : 'sin límite';
+    meta.textContent = `${dateStr} · ${timeStr} · ${catNames || 'Todas'} · ${batchTag}`;
+
+    const progressWrap = document.createElement('div');
+    progressWrap.style.marginTop = compact ? '0.16rem' : '0.28rem';
+    progressWrap.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.25rem;flex-wrap:wrap;margin-bottom:0.18rem;">
+            <span class="mono-tag">${prog.sent}/${prog.total} (${prog.pct}%)</span>
+            <span class="mono-tag">Pend: ${prog.pending}</span>
+            <span class="mono-tag">Rec:${stMetrics.delivered || 0} · Op:${stMetrics.opens || 0} · Cl:${stMetrics.clicks || 0}</span>
+        </div>
+        <div style="width:100%;height:5px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
+            <div style="width:${prog.pct}%;height:100%;background:${accentColor};transition:width 0.25s ease;"></div>
+        </div>
+    `;
+    left.append(top, meta, progressWrap);
+
+    const actions = document.createElement('div');
+    actions.className = 'rich-tile-actions';
+    actions.style.cssText = 'position:relative;z-index:1;justify-content:flex-end;';
+
+    if (!isDeleted && !compact) {
+        const runBtn = document.createElement('button');
+        runBtn.type = 'button';
+        runBtn.className = 'timeline-mini-icon';
+        runBtn.title = 'Ejecutar lote ahora';
+        runBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+        runBtn.addEventListener('click', ev => { ev.stopPropagation(); runScheduleNow(sch); });
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'timeline-mini-icon';
+        editBtn.dataset.editSchedule = '1';
+        editBtn.title = 'Editar';
+        editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+        editBtn.addEventListener('click', ev => { ev.stopPropagation(); openScheduleEditModal(sch, editBtn); });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'timeline-mini-icon';
+        delBtn.title = 'Eliminar';
+        delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+        delBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            if (APP_STATE.selectedTimelineEventId === sch._id) APP_STATE.selectedTimelineEventId = null;
+            deleteRecordClick('schedules', sch._id);
+        });
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'timeline-mini-icon';
+        retryBtn.title = `Reintentar fallidos (${failedEmails.length})`;
+        retryBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i>';
+        retryBtn.addEventListener('click', async ev => {
+            ev.stopPropagation();
+            const emailsToRetry = getFailedScheduleEmails(sch);
+            if (!emailsToRetry.length) { notifyStatus('Sin fallidos registrados'); return; }
+            try {
+                await callBackend('api', { entity: 'schedules', action: 'retryFailed', payload: { scheduleId: sch._id, emails: emailsToRetry } });
+                await syncRecord('schedules', 'list');
+                if (typeof fetchWixLogs === 'function') await fetchWixLogs(false);
+                notifyStatus(`Reintento enviado (${emailsToRetry.length})`);
+            } catch (err) { notifyStatus('ERROR'); }
+        });
+        actions.append(runBtn, editBtn, delBtn, retryBtn);
+    }
+
+    row.append(left, actions);
+    return row;
 }
 
 function renderStatsSection() {
@@ -2236,7 +2677,7 @@ function renderStatsSection() {
     };
 
     const activeTab = APP_STATE.statsCategoryTab || 'overview';
-    const data = buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts, rawWebhookEvents);
+    const data = getStatsEntries(schedules, campaigns, categories, contacts, rawWebhookEvents);
     const entries = data.sentEntries;
     const filteredEntries = getFilteredStatsScheduleEntries(entries);
 
@@ -2414,17 +2855,19 @@ function renderStatsSection() {
             const unsubReasonsMap = new Map();
             entries.forEach(e => {
                 (e.unsubReasons || []).forEach(([reason, cnt]) => {
-                    unsubReasonsMap.set(reason, (unsubReasonsMap.get(reason) || 0) + Number(cnt || 0));
+                    const norm = classifyReasonCategory(reason, 'unsub');
+                    unsubReasonsMap.set(norm, (unsubReasonsMap.get(norm) || 0) + Number(cnt || 0));
                 });
                 (e.issueUsers || []).forEach(u => {
                     const em = String(u.email || '').trim().toLowerCase();
                     if (!em) return;
+                    const normReason = classifyReasonCategory(u.reason, u.type === 'Spam' ? 'spam' : 'unsub');
                     if (!issueUsersMap.has(em)) {
                         issueUsersMap.set(em, {
                             email: em,
                             name: u.name || '',
                             type: u.type || 'Unsubscribe',
-                            reason: u.reason || 'No data to show',
+                            reason: normReason,
                             last: u.last || ''
                         });
                     }
@@ -2596,7 +3039,7 @@ function renderStatsSection() {
         const typeFilterVal = String(APP_STATE.statsScheduleTypeFilter || 'all');
         const searchFilterVal = String(APP_STATE.statsScheduleSearchQuery || '');
 
-        const scheduleSig = `${stFilterVal}|${compFilterVal}|${typeFilterVal}|${searchFilterVal}|` + filteredEntries.map(sch => {
+        const scheduleSig = `${stFilterVal}|${compFilterVal}|${typeFilterVal}|${searchFilterVal}|${entries.length}|${filteredEntries.length}|` + filteredEntries.map(sch => {
             const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
             const schRecord = schedules.find(s => String(s._id) === String(sch.scheduleId));
             const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.campaignName || sch.title);
@@ -2613,8 +3056,15 @@ function renderStatsSection() {
             }
             if (globalTab === 'unsubscribes') {
                 const issueHost = body.querySelector('#mgGlobalIssueHost');
-                const issueUsers = [];
-                entries.forEach(e => (e.issueUsers || []).forEach(u => issueUsers.push(u)));
+                const issueUsersMap = new Map();
+                entries.forEach(e => {
+                    (e.issueUsers || []).forEach(u => {
+                        const em = String(u.email || '').trim().toLowerCase();
+                        if (!em) return;
+                        if (!issueUsersMap.has(em)) issueUsersMap.set(em, u);
+                    });
+                });
+                const issueUsers = Array.from(issueUsersMap.values());
                 bindPaginatedContactListEvents(issueHost, 'statsGlobal_unsubscribes', issueUsers.length, pageSize);
                 bindStatsIssueListControls(issueHost, { scheduleId: 'global' }, issueUsers);
             }
@@ -2623,60 +3073,55 @@ function renderStatsSection() {
         const existingScheduleGrid = body.querySelector('#mgStatsSchedulesGrid');
         const existingGlobalCategoryHost = body.querySelector('#mgStatsGlobalCategoryHost');
         const existingGlobalKpisHost = body.querySelector('#mgStatsGlobalKpisHost');
+        const existingPieEng = body.querySelector('#mgGlobalPieEngagement');
+        const existingPieComp = body.querySelector('#mgGlobalPieCompany');
 
-        if (existingScheduleGrid && existingScheduleGrid.dataset.renderedSig === scheduleSig && existingGlobalCategoryHost && existingGlobalKpisHost) {
-            body.querySelector('#mgStatsSchedulesCount').textContent = `${filteredEntries.length} / ${entries.length} SCHEDULES`;
+        const gridSchedules = typeof getSchedulesPoolForGrid === 'function'
+            ? getSchedulesPoolForGrid({ includeDeletedAlways: true })
+            : schedules;
+        const categoryById = typeof buildCategoriesIndex === 'function' ? buildCategoriesIndex() : new Map();
+
+        if (
+            existingScheduleGrid &&
+            existingGlobalCategoryHost &&
+            existingGlobalKpisHost &&
+            existingPieEng &&
+            existingPieComp &&
+            existingScheduleGrid.dataset.renderedSig === scheduleSig &&
+            existingScheduleGrid.childElementCount === gridSchedules.length
+        ) {
+            const countEl = body.querySelector('#mgStatsSchedulesCount');
+            if (countEl) countEl.textContent = `${gridSchedules.length} / ${schedules.length} SCHEDULES`;
+            existingScheduleGrid.style.display = 'grid';
+            existingScheduleGrid.style.gridTemplateColumns = 'repeat(4, minmax(0, 1fr))';
+            existingScheduleGrid.style.gap = '0.55rem';
+            existingScheduleGrid.style.overflow = 'visible';
             existingScheduleGrid.querySelectorAll('[data-pick-schedule]').forEach(card => {
                 const isPicked = Boolean(current && card.dataset.pickSchedule === current.scheduleId);
                 card.classList.toggle('is-selected', isPicked);
-                const statusTag = card.querySelector('[data-pick-status]');
-                if (statusTag) statusTag.textContent = isPicked ? 'SELECCIONADO' : 'VER';
             });
             existingGlobalCategoryHost.innerHTML = globalCategoryBodyHtml;
+            existingGlobalKpisHost.classList.remove('hidden-view');
+            existingGlobalKpisHost.style.display = 'grid';
+            existingGlobalKpisHost.style.gridTemplateColumns = 'repeat(4, minmax(0, 1fr))';
+            existingPieEng.parentElement?.classList.remove('hidden-view');
+            existingPieComp.parentElement?.classList.remove('hidden-view');
             bindGlobalCategoryInteractions();
             syncCategoryToolbarButtonsState(body, 'data-global-cat', globalTab);
             return;
         }
 
-        const scheduleGridHtml = filteredEntries.length
-            ? filteredEntries.map(sch => {
-                const isPicked = Boolean(current && sch.scheduleId === current.scheduleId);
-                const dtStr = sch.scheduledAt ? new Date(sch.scheduledAt).toLocaleString() : 'Sin fecha';
-                const rep = sch.recipientReport || { sentCount: 0, pendingCount: 0, total: 0, pct: 0 };
-                const schRecord = schedules.find(s => String(s._id) === String(sch.scheduleId));
-                const campRecord = getCampaignByIdOrFallback(schRecord ? schRecord.campaignId : '', sch.campaignName || sch.title);
-                const backdropHtml = backdropFn(campRecord && campRecord.htmlContent, sch.color);
-                const campLabel = sch.campaignName || (campRecord && campRecord.title) || 'Sin campaña';
-                const stUpper = String(sch.status || 'pending').toUpperCase();
-                return `
-                    <div class="rich-tile ${isPicked ? 'is-selected' : ''}" data-pick-schedule="${sch.scheduleId}" style="--accent-color:${sch.color};position:relative;overflow:hidden;">
-                        ${backdropHtml}
-                        <div class="rich-tile-top" style="position:relative;z-index:1;">
-                            <span class="color-dot"></span>
-                            <div class="rich-tile-title">${escapeHtmlBasic(sch.title)}</div>
-                        </div>
-                        <div class="rich-tile-meta" style="position:relative;z-index:1;">Campaña: ${escapeHtmlBasic(campLabel)} · ${stUpper}</div>
-                        <div class="rich-tile-meta" style="position:relative;z-index:1;">${dtStr} · ${sch.catNames.join(', ')}</div>
-                        <div class="rich-tile-footer" style="position:relative;z-index:1;">
-                            <span class="mono-tag">env:${rep.sentCount}/${rep.total} (${rep.pct}%) · pend:${rep.pendingCount}</span>
-                            <span class="mono-tag" data-pick-status>${isPicked ? 'SELECCIONADO' : 'VER'}</span>
-                        </div>
-                    </div>
-                `;
-            }).join('')
-            : '<span class="mono-tag">No hay schedules que coincidan con el filtro</span>';
-
         body.innerHTML = `
-            <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
+            <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;min-width:0;overflow:hidden;">
                 <div class="panel-bar">
                     <span class="badge-gold">SCHEDULES (HAZ CLIC PARA INSPECCIONAR)</span>
-                    <span id="mgStatsSchedulesCount" class="mono-tag">${filteredEntries.length} / ${entries.length} SCHEDULES</span>
+                    <span id="mgStatsSchedulesCount" class="mono-tag">${gridSchedules.length} / ${schedules.length} SCHEDULES</span>
                 </div>
                 <div id="statsSchedulesToolbarHost"></div>
-                <div id="mgStatsSchedulesGrid" class="grid-cards" data-rendered-sig="${escapeHtmlBasic(scheduleSig)}">${scheduleGridHtml}</div>
+                <div id="mgStatsSchedulesGrid" class="grid-cards" data-rendered-sig="${escapeHtmlBasic(scheduleSig)}" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0.55rem;overflow-x:hidden;"></div>
             </div>
 
-            <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;">
+            <div class="grid-panel panel-pad" style="margin-bottom:1.1rem;min-width:0;overflow:hidden;">
                 <div class="panel-bar" style="margin-bottom:0.85rem;">
                     <span class="mono-tag">CATEGORÍAS DE DATOS</span>
                     <span class="badge-teal">GENERAL</span>
@@ -2684,10 +3129,10 @@ function renderStatsSection() {
                 <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0.75rem;margin-bottom:1rem;">
                     ${buildCategoryToolbarButtonsHtml('data-global-cat', globalTab)}
                 </div>
-                <div id="mgStatsGlobalCategoryHost">${globalCategoryBodyHtml}</div>
+                <div id="mgStatsGlobalCategoryHost" style="min-width:0;">${globalCategoryBodyHtml}</div>
             </div>
 
-            <div id="mgStatsGlobalKpisHost" class="stats-kpi-grid">
+            <div id="mgStatsGlobalKpisHost" class="stats-kpi-grid" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0.75rem;min-width:0;">
                 <div class="stat-kpi-card" style="border-color:rgba(56,189,248,0.55);background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(14,165,233,0.06)),#111820;">
                     <div class="stat-kpi-label">ENVIADOS GLOBALES</div>
                     <div class="stat-kpi-value" style="color:#7dd3fc;">${data.totalSent}</div>
@@ -2740,21 +3185,50 @@ function renderStatsSection() {
             </div>
         `;
 
-        renderSchedulesToolbar('statsSchedulesToolbarHost');
+        const gridHost = body.querySelector('#mgStatsSchedulesGrid');
+        if (gridHost && typeof buildScheduleGridTile === 'function') {
+            if (!gridSchedules.length) {
+                gridHost.innerHTML = '<span class="mono-tag">No hay schedules que coincidan con el filtro</span>';
+            } else {
+                gridSchedules.forEach(sch => {
+                    const schId = String(sch.originalScheduleId || sch._id || '');
+                    const tile = buildScheduleGridTile(sch, categoryById, {
+                        compact: true,
+                        isPicked: Boolean(current && current.scheduleId === schId),
+                        onInspect: targetId => {
+                            APP_STATE.statsSelectedScheduleId = targetId;
+                            APP_STATE.statsCategoryTab = 'recipients';
+                            renderStatsSection();
+                        }
+                    });
+                    gridHost.appendChild(tile);
+                });
+            }
+        }
 
-        document.getElementById('mgGlobalPieEngagement').innerHTML = buildSvgPieChart([
-            { label: 'Delivered', value: data.globalBuckets.delivered, color: '#38bdf8' },
-            { label: 'Opens', value: data.globalOpens, color: '#34d399' },
-            { label: 'Clicks', value: data.globalBuckets.click, color: '#a855f7' },
-            { label: 'Unsubscribes', value: data.globalBuckets.unsub, color: '#fb923c' },
-            { label: 'Spam', value: data.globalBuckets.spam, color: '#f43f5e' },
-            { label: 'Bounces/Bloq.', value: data.globalBuckets.hardBounce + data.globalBuckets.softBounce + data.globalBuckets.blocked, color: '#eab308' }
-        ], 'GLOBAL', String(data.globalBuckets.delivered), 'pieGlobalEng');
+        if (typeof renderSchedulesToolbar === 'function') {
+            renderSchedulesToolbar('statsSchedulesToolbarHost');
+        }
 
-        document.getElementById('mgGlobalPieCompany').innerHTML = buildSvgPieChart([
-            { label: 'Grupo6', value: data.companySent.grupo6, color: '#9cd900' },
-            { label: 'SolarK', value: data.companySent.solark, color: '#ffce03' }
-        ], 'ENVÍOS', String(data.companySent.grupo6 + data.companySent.solark), 'pieGlobalComp');
+        const pieEngEl = document.getElementById('mgGlobalPieEngagement');
+        if (pieEngEl) {
+            pieEngEl.innerHTML = buildSvgPieChart([
+                { label: 'Delivered', value: data.globalBuckets.delivered, color: '#38bdf8' },
+                { label: 'Opens', value: data.globalOpens, color: '#34d399' },
+                { label: 'Clicks', value: data.globalBuckets.click, color: '#a855f7' },
+                { label: 'Unsubscribes', value: data.globalBuckets.unsub, color: '#fb923c' },
+                { label: 'Spam', value: data.globalBuckets.spam, color: '#f43f5e' },
+                { label: 'Bounces/Bloq.', value: data.globalBuckets.hardBounce + data.globalBuckets.softBounce + data.globalBuckets.blocked, color: '#eab308' }
+            ], 'GLOBAL', String(data.globalBuckets.delivered), 'pieGlobalEng');
+        }
+
+        const pieCompEl = document.getElementById('mgGlobalPieCompany');
+        if (pieCompEl) {
+            pieCompEl.innerHTML = buildSvgPieChart([
+                { label: 'Grupo6', value: data.companySent.grupo6, color: '#9cd900' },
+                { label: 'SolarK', value: data.companySent.solark, color: '#ffce03' }
+            ], 'ENVÍOS', String(data.companySent.grupo6 + data.companySent.solark), 'pieGlobalComp');
+        }
 
         bindPieInteractions(body);
         bindGlobalCategoryInteractions();

@@ -1546,6 +1546,10 @@ function renderSentCampaignLogs({
     badge.textContent = String(filtered.length);
     container.classList.add('grid-cards');
     container.classList.remove('stack-list');
+    container.style.display = 'grid';
+    container.style.gridTemplateColumns = 'repeat(4,minmax(0,1fr))';
+    container.style.gap = '0.55rem';
+    container.style.overflowX = 'hidden';
     container.innerHTML = '';
 
     if (!filtered.length) {
@@ -1553,92 +1557,64 @@ function renderSentCampaignLogs({
         return;
     }
 
+    const activePool = typeof getSchedule === 'function' ? getSchedule({ includeDeleted: true }) : schedulesList;
+    const activeById = new Map(activePool.map(s => [String(s._id || s.originalScheduleId || ''), s]));
+
     filtered.forEach(entry => {
         const st = String(entry.status || 'ok').toLowerCase();
-        const tsFormatted = formatTijuanaLogTimestamp(entry.sentAt || entry._createdDate || '');
         const sentCount = Number(entry.sentCount || 0);
         const failedCount = Number(entry.failedCount || 0);
         const total = Number(entry.totalAttempted || sentCount + failedCount);
-        const pct = total > 0 ? Math.min(100, Math.round((sentCount / total) * 100)) : 0;
         const recipients = parseCampaignRecipientLogs(entry.recipientLogs);
-        const webhookCount = Array.isArray(entry.webhookEvents)
-            ? entry.webhookEvents.length
-            : recipients.reduce((acc, r) => acc + (Array.isArray(r.webhookEvents) ? r.webhookEvents.length : 0), 0);
-        const visual = getCampaignVisualMeta({ ...entry, campaignTitle: entry.campaignName || entry.campaignTitle });
-        const isDeletedCampaign = Boolean(entry.campaignId && !activeCampaignIds.has(String(entry.campaignId)) && visual.isDeleted);
+        const schId = String(entry.scheduleId || '').trim();
+        const matchedSch = activeById.get(schId) || schedulesList.find(s => String(s._id || s.originalScheduleId || '') === schId);
+        const isDeletedCampaign = Boolean(entry.campaignId && !activeCampaignIds.has(String(entry.campaignId)) && getCampaignVisualMeta({ ...entry, campaignTitle: entry.campaignName || entry.campaignTitle }).isDeleted);
 
-        const card = document.createElement('div');
-        card.className = 'rich-tile';
-        card.style.setProperty('--accent-color', visual.accent);
-        card.style.position = 'relative';
-        card.style.overflow = 'hidden';
-        card.style.cursor = 'pointer';
+        const schRecord = matchedSch || {
+            _id: schId,
+            originalScheduleId: schId,
+            name: entry.scheduleName || '',
+            campaignId: entry.campaignId || '',
+            campaignTitle: entry.campaignName || entry.campaignTitle || '',
+            categoryIds: entry.categoryIds || [],
+            company: entry.campaignCompany || 'grupo6',
+            status: st === 'ok' ? 'sent' : st,
+            scheduledAt: entry.sentAt || entry._createdDate || '',
+            sentLogs: recipients,
+            __isDeleted: isDeletedCampaign,
+            __wasSent: sentCount > 0 || st === 'ok',
+            stats: {
+                total,
+                sentCount,
+                pendingCount: Math.max(0, total - sentCount),
+                pct: total > 0 ? Math.min(100, Math.round((sentCount / total) * 100)) : 0,
+                delivered: sentCount,
+                opens: 0,
+                clicks: 0
+            }
+        };
 
-        if (visual.backdropHtml) {
-            card.insertAdjacentHTML('afterbegin', visual.backdropHtml);
-        }
-
-        const bodyWrap = document.createElement('div');
-        bodyWrap.style.position = 'relative';
-        bodyWrap.style.zIndex = '1';
-
-        const top = document.createElement('div');
-        top.className = 'rich-tile-top';
-
-        const compDot = document.createElement('span');
-        compDot.className = 'company-dot';
-        compDot.style.setProperty('--company-color', visual.comp.color);
-
-        const title = document.createElement('div');
-        title.className = 'rich-tile-title';
-        title.textContent = `${entry.isTest ? '[TEST] ' : ''}${entry.scheduleName || 'Schedule sin nombre'}`;
-
-        top.appendChild(compDot);
-        top.appendChild(title);
-
-        const meta = document.createElement('div');
-        meta.className = 'rich-tile-meta';
-        const catsLabel = (entry.categoryNames && entry.categoryNames.length) ? entry.categoryNames.join(', ') : 'Todas';
-        const campLabel = entry.campaignName ? `Campaña: ${entry.campaignName} · ` : '';
-        meta.textContent = `${campLabel}${tsFormatted} · ${visual.comp.label} · ${catsLabel} · ${st.toUpperCase()}${isDeletedCampaign ? ' · ELIMINADA' : ''}`;
-
-        const progressWrap = document.createElement('div');
-        progressWrap.style.marginTop = '0.45rem';
-        progressWrap.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.22rem;">
-                <span class="mono-tag">Enviados: ${sentCount}/${total} (${pct}%)</span>
-                <span class="mono-tag">Fallidos: ${failedCount}</span>
-                <span class="mono-tag">Webhooks: ${webhookCount}</span>
-            </div>
-            <div style="width:100%;height:6px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
-                <div style="width:${pct}%;height:100%;background:${visual.accent};transition:width 0.25s ease;"></div>
-            </div>
-        `;
-
-        bodyWrap.appendChild(top);
-        bodyWrap.appendChild(meta);
-        bodyWrap.appendChild(progressWrap);
+        const card = typeof buildScheduleGridTile === 'function'
+            ? buildScheduleGridTile(schRecord, catById, {
+                compact: true,
+                onInspect: () => renderSentCampaignDetailModal({ ...entry, campaignTitle: entry.campaignName || entry.campaignTitle })
+            })
+            : document.createElement('div');
 
         const footer = document.createElement('div');
         footer.className = 'rich-tile-footer';
-        footer.style.position = 'relative';
-        footer.style.zIndex = '1';
-        footer.style.marginTop = '0.55rem';
+        footer.style.cssText = 'position:relative;z-index:1;margin-top:0.25rem;';
         footer.innerHTML = `
-            <span class="mono-tag">${recipients.length} destinatarios</span>
+            <span class="mono-tag">${recipients.length} dest · ${failedCount} fall</span>
             <button type="button" class="btn-teal btn-sm" data-open-stats="true">
                 <span>Stats</span>
             </button>
         `;
-
         footer.querySelector('[data-open-stats]')?.addEventListener('click', ev => {
             ev.stopPropagation();
             openCampaignInStatsFromLogs(entry);
         });
-
-        card.appendChild(bodyWrap);
         card.appendChild(footer);
-        card.addEventListener('click', () => renderSentCampaignDetailModal({ ...entry, campaignTitle: entry.campaignName || entry.campaignTitle }));
         container.appendChild(card);
     });
 }
@@ -2095,6 +2071,7 @@ function isNoisyAutoHiddenWixLog(entry = {}, rawMsg = '') {
         text.includes('se dio de baja (hard bounce)') ||
         text.includes('se dio de baja') ||
         text.includes('rebote') ||
+        text.includes('deferred') ||
         text.includes('abierto') ||
         (text.includes('soft_bounce') && text.includes('webhook:')) ||
         (text.includes('hard_bounce') && text.includes('webhook:'))
