@@ -4976,3 +4976,36 @@ form#authGateForm.gate-auth-pane {
 .csv-category-grid .category-mini-card.is-picked:not(.is-add-new) .category-mini-meta {
     color: #ffffff;
 }
+
+.stats-issue-check {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-void);
+  color: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.stats-issue-check:hover {
+  border-color: var(--border-teal);
+  color: var(--text-muted);
+}
+
+.stats-issue-check.is-checked {
+  background: var(--gold-bright);
+  border-color: var(--gold-bright);
+  color: var(--btn-text);
+}
+
+.stat-row-item.is-issue-selected {
+  border-color: var(--border-gold-strong);
+  background: linear-gradient(155deg, var(--gold-dim) 0%, var(--bg-surface) 100%);
+}

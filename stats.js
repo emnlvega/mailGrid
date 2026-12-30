@@ -139,6 +139,15 @@ function buildCanonicalEventSignature(ev) {
     ].join('||');
 }
 
+function extractWebhookButtonLabel(ev, payload = {}) {
+    const raw =
+        (ev && (ev.alt || ev.buttonAlt || ev.button_alt)) ||
+        (payload && (payload.alt || payload.buttonAlt || payload.button_alt || payload.linkAlt || payload.link_alt)) ||
+        '';
+    const label = String(raw || '').trim();
+    return label.toLowerCase() === 'imagen' ? '' : label;
+}
+
 function deduplicateWebhookEvents(events = []) {
     const seen = new Set();
     const unique = [];
@@ -154,6 +163,7 @@ function deduplicateWebhookEvents(events = []) {
         const emailKey = String(ev.email || payload.email || '').trim().toLowerCase();
         const messageId = extractEventMessageId(ev, payload);
         const subject = String(ev.subject || payload.subject || '').trim();
+        const alt = extractWebhookButtonLabel(ev, payload);
         const tsMs = getEventTimestampMs({
             ...ev,
             ts: ev.ts_epoch ?? ev.ts ?? payload.ts_epoch ?? payload.ts ?? payload.ts_event,
@@ -166,6 +176,7 @@ function deduplicateWebhookEvents(events = []) {
             email: emailKey,
             messageId,
             subject,
+            alt,
             link: ev.link || payload.link || '',
             reason: ev.reason || payload.reason || '',
             _tsMs: tsMs,
@@ -698,11 +709,13 @@ function buildGlobalAndScheduleStats(schedules, campaigns, categories, contacts,
                     deliveredUsers.set(email, { email, last: timeStr });
                 }
                 if (!clickUsers.has(email)) {
-                    clickUsers.set(email, { email, count: 0, links: new Set(), last: timeStr });
+                    clickUsers.set(email, { email, count: 0, links: new Set(), buttons: new Set(), last: timeStr });
                 }
                 const userClick = clickUsers.get(email);
                 userClick.count++;
                 if (ev.link) userClick.links.add(ev.link);
+                const btnLabel = extractWebhookButtonLabel(ev, parseRawPayloadSafe(ev.rawPayload || ev.raw_payload));
+                if (btnLabel) userClick.buttons.add(btnLabel);
                 userClick.last = timeStr || userClick.last;
             }
             if (info.bucket === 'softBounce') {
@@ -1597,10 +1610,12 @@ function buildPaginatedContactListHtml(items, pageSize, pageIndex, emptyText, re
         return `<span class="mono-tag">${emptyText}</span>`;
     }
 
-    const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    const isExpanded = Number(pageSize || 5) > 5;
+    const effectiveSize = isExpanded ? 20 : 5;
+    const totalPages = Math.max(1, Math.ceil(items.length / effectiveSize));
     const safePage = Math.min(Math.max(0, Number(pageIndex || 0)), totalPages - 1);
-    const start = safePage * pageSize;
-    const slice = items.slice(start, start + pageSize);
+    const start = safePage * effectiveSize;
+    const slice = items.slice(start, start + effectiveSize);
 
     const rowsHtml = slice.map((item, idx) => renderRowFn(item, start + idx)).join('');
     const showControls = items.length > 5;
@@ -1609,10 +1624,9 @@ function buildPaginatedContactListHtml(items, pageSize, pageIndex, emptyText, re
         return `<div class="stats-breakdown-list">${rowsHtml}</div>`;
     }
 
-    const isExpanded = pageSize >= 20;
-    const expandBtnHtml = !isExpanded
+    const toggleBtnHtml = !isExpanded
         ? `<button type="button" class="btn-teal btn-sm" data-expand-contacts="true"><i class="fa-solid fa-angles-down"></i><span>Mostrar más</span></button>`
-        : `<button type="button" class="btn-teal btn-sm" data-collapse-contacts="true"><i class="fa-solid fa-angles-up"></i><span>Mostrar menos</span></button>`;
+        : `<button type="button" class="btn-teal btn-sm" data-collapse-contacts="true"><i class="fa-solid fa-angles-up"></i><span>Colapsar (5)</span></button>`;
 
     const pagerHtml = isExpanded
         ? `
@@ -1628,14 +1642,15 @@ function buildPaginatedContactListHtml(items, pageSize, pageIndex, emptyText, re
         <div class="stats-breakdown-list">${rowsHtml}</div>
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid rgba(148,163,184,0.18);">
             ${pagerHtml}
-            ${expandBtnHtml}
+            ${toggleBtnHtml}
         </div>
     `;
 }
 
 function bindPaginatedContactListEvents(hostEl, statePrefix, totalItems, pageSize) {
     if (!hostEl) return;
-    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const effectiveSize = Number(pageSize || 5) > 5 ? 20 : 5;
+    const totalPages = Math.max(1, Math.ceil(totalItems / effectiveSize));
 
     hostEl.querySelectorAll('[data-expand-contacts]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1879,6 +1894,301 @@ function ensureInspectionContainer(section, current) {
     return container.querySelector('#mgCampaignInspectionContent');
 }
 
+function getStatsIssueSelectionSet(scheduleId) {
+    const key = String(scheduleId || 'global');
+    if (!APP_STATE.statsIssueSelectedBySchedule) {
+        APP_STATE.statsIssueSelectedBySchedule = {};
+    }
+    if (!Array.isArray(APP_STATE.statsIssueSelectedBySchedule[key])) {
+        APP_STATE.statsIssueSelectedBySchedule[key] = [];
+    }
+    return new Set(
+        APP_STATE.statsIssueSelectedBySchedule[key].map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
+    );
+}
+
+function setStatsIssueSelectionSet(scheduleId, set) {
+    const key = String(scheduleId || 'global');
+    if (!APP_STATE.statsIssueSelectedBySchedule) {
+        APP_STATE.statsIssueSelectedBySchedule = {};
+    }
+    APP_STATE.statsIssueSelectedBySchedule[key] = Array.from(set);
+}
+
+function resolveStatsIssueContacts(emails = []) {
+    const normalized = Array.from(new Set(
+        (emails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
+    ));
+    return normalized.map(email => ensureContactRecordForAction(email)).filter(Boolean);
+}
+
+function syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails = []) {
+    if (!hostEl) return;
+    const selected = getStatsIssueSelectionSet(scheduleId);
+    const normalizedAll = Array.from(new Set(
+        (allEmails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
+    ));
+
+    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
+        const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
+        const isChecked = selected.has(em);
+        btn.classList.toggle('is-checked', isChecked);
+        btn.setAttribute('aria-pressed', isChecked ? 'true' : 'false');
+        const row = btn.closest('.stat-row-item');
+        if (row) row.classList.toggle('is-issue-selected', isChecked);
+    });
+
+    const selectAllBtn = hostEl.querySelector('#statsIssueSelectAllCb');
+    if (selectAllBtn) {
+        const allChecked = normalizedAll.length > 0 && normalizedAll.every(em => selected.has(em));
+        selectAllBtn.classList.toggle('is-checked', allChecked);
+        selectAllBtn.setAttribute('aria-pressed', allChecked ? 'true' : 'false');
+    }
+
+    const countEl = hostEl.querySelector('#statsIssueSelectedCount');
+    if (countEl) {
+        countEl.textContent = `${selected.size} sel.`;
+    }
+
+    const moveBtn = hostEl.querySelector('#btnMoveIssueBlocked');
+    if (moveBtn) {
+        const targetEmails = getStatsIssueTargetEmails(scheduleId, normalizedAll);
+        const state = getStatsIssueBlockActionState(targetEmails);
+        const iconEl = moveBtn.querySelector('i');
+        const labelEl = moveBtn.querySelector('span');
+        if (iconEl) iconEl.className = `fa-solid ${state.icon}`;
+        if (labelEl) labelEl.textContent = state.label;
+        moveBtn.disabled = targetEmails.length === 0;
+    }
+}
+
+function bindStatsIssueListControls(hostEl, current, issueUsers = []) {
+    if (!hostEl) return;
+    const scheduleId = current?.scheduleId || 'global';
+    const allEmails = (issueUsers || []).map(u => String(u.email || '').trim().toLowerCase()).filter(Boolean);
+
+    syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+
+    hostEl.querySelector('#statsIssueSelectAllCb')?.addEventListener('click', () => {
+        const currentSelected = getStatsIssueSelectionSet(scheduleId);
+        const allChecked = allEmails.length > 0 && allEmails.every(em => currentSelected.has(em));
+        const nextSet = allChecked ? new Set() : new Set(allEmails);
+        setStatsIssueSelectionSet(scheduleId, nextSet);
+        syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+    });
+
+    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
+            const nextSet = getStatsIssueSelectionSet(scheduleId);
+            if (nextSet.has(em)) nextSet.delete(em);
+            else nextSet.add(em);
+            setStatsIssueSelectionSet(scheduleId, nextSet);
+            syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+        });
+    });
+
+    hostEl.querySelector('#btnMoveIssueBlocked')?.addEventListener('click', async () => {
+        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
+        if (!targetEmails.length) return;
+        const state = getStatsIssueBlockActionState(targetEmails);
+
+        if (state.allBlocked) {
+            await unblockContactsToUncategorized(state.targets);
+        } else {
+            await blockContactsToBlockedCategory(state.targets);
+        }
+
+        setStatsIssueSelectionSet(scheduleId, new Set());
+        renderStatsSection();
+    });
+
+    hostEl.querySelector('#btnDeleteIssueContacts')?.addEventListener('click', async () => {
+        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
+        if (!targetEmails.length) return;
+        const targets = resolveStatsIssueContacts(targetEmails);
+        const ids = targets.map(c => c._id).filter(Boolean);
+        if (!ids.length) {
+            handleRemoveEmailsFromContacts(targetEmails);
+            return;
+        }
+
+        const dialogResult = await showAppDialog({
+            variant: 'delete',
+            title: 'Confirmar eliminación',
+            message: `¿Eliminar ${ids.length} contacto(s) seleccionados?`,
+            confirmLabel: 'Sí, borrar',
+            cancelLabel: 'Cancelar'
+        });
+        if (dialogResult !== 'ok') return;
+
+        await runBatchWithProgress({
+            title: 'ELIMINANDO',
+            items: targets,
+            concurrency: 4,
+            getLabel: c => c.email || c.name || c._id,
+            worker: c => callBackend('api', {
+                entity: 'contacts',
+                action: 'remove',
+                payload: { _id: c._id }
+            })
+        });
+
+        const removedSet = new Set(targetEmails);
+        APP_STATE.records.contacts = (APP_STATE.records.contacts || []).filter(
+            c => !removedSet.has(String(c.email || '').trim().toLowerCase())
+        );
+        setStatsIssueSelectionSet(scheduleId, new Set());
+        await syncRecord('contacts', 'list');
+        refreshSelectorOptions();
+        renderStatsSection();
+        notifyStatus('Contactos eliminados');
+    });
+}
+
+function getStatsIssueTargetEmails(scheduleId, allEmails = []) {
+    const selected = Array.from(getStatsIssueSelectionSet(scheduleId));
+    if (selected.length) return selected;
+    return Array.from(new Set(
+        (allEmails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
+    ));
+}
+
+function getStatsIssueBlockActionState(emails = []) {
+    const targets = resolveStatsIssueContacts(emails);
+    const allBlocked = targets.length > 0 && targets.every(c => isContactInBlockedCategory(c));
+    return {
+        targets,
+        allBlocked,
+        label: allBlocked ? 'Desbloquear' : 'Bloquear',
+        icon: allBlocked ? 'fa-unlock' : 'fa-ban'
+    };
+}
+
+function syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails = []) {
+    if (!hostEl) return;
+    const selected = getStatsIssueSelectionSet(scheduleId);
+    const normalizedAll = Array.from(new Set(
+        (allEmails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
+    ));
+
+    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
+        const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
+        const isChecked = selected.has(em);
+        btn.classList.toggle('is-checked', isChecked);
+        btn.setAttribute('aria-pressed', isChecked ? 'true' : 'false');
+        const row = btn.closest('.stat-row-item');
+        if (row) row.classList.toggle('is-issue-selected', isChecked);
+    });
+
+    const selectAllBtn = hostEl.querySelector('#statsIssueSelectAllCb');
+    if (selectAllBtn) {
+        const allChecked = normalizedAll.length > 0 && normalizedAll.every(em => selected.has(em));
+        selectAllBtn.classList.toggle('is-checked', allChecked);
+        selectAllBtn.setAttribute('aria-pressed', allChecked ? 'true' : 'false');
+    }
+
+    const countEl = hostEl.querySelector('#statsIssueSelectedCount');
+    if (countEl) {
+        countEl.textContent = `${selected.size} sel.`;
+    }
+
+    const moveBtn = hostEl.querySelector('#btnMoveIssueBlocked');
+    if (moveBtn) {
+        const targetEmails = getStatsIssueTargetEmails(scheduleId, normalizedAll);
+        const state = getStatsIssueBlockActionState(targetEmails);
+        const iconEl = moveBtn.querySelector('i');
+        const labelEl = moveBtn.querySelector('span');
+        if (iconEl) iconEl.className = `fa-solid ${state.icon}`;
+        if (labelEl) labelEl.textContent = state.label;
+        moveBtn.disabled = targetEmails.length === 0;
+    }
+}
+
+function bindStatsIssueListControls(hostEl, current, issueUsers = []) {
+    if (!hostEl) return;
+    const scheduleId = current?.scheduleId || 'global';
+    const allEmails = (issueUsers || []).map(u => String(u.email || '').trim().toLowerCase()).filter(Boolean);
+
+    syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+
+    hostEl.querySelector('#statsIssueSelectAllCb')?.addEventListener('click', () => {
+        const currentSelected = getStatsIssueSelectionSet(scheduleId);
+        const allChecked = allEmails.length > 0 && allEmails.every(em => currentSelected.has(em));
+        const nextSet = allChecked ? new Set() : new Set(allEmails);
+        setStatsIssueSelectionSet(scheduleId, nextSet);
+        syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+    });
+
+    hostEl.querySelectorAll('[data-issue-email]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const em = String(btn.dataset.issueEmail || '').trim().toLowerCase();
+            const nextSet = getStatsIssueSelectionSet(scheduleId);
+            if (nextSet.has(em)) nextSet.delete(em);
+            else nextSet.add(em);
+            setStatsIssueSelectionSet(scheduleId, nextSet);
+            syncStatsIssueSelectionUi(hostEl, scheduleId, allEmails);
+        });
+    });
+
+    hostEl.querySelector('#btnMoveIssueBlocked')?.addEventListener('click', async () => {
+        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
+        if (!targetEmails.length) return;
+        const state = getStatsIssueBlockActionState(targetEmails);
+
+        if (state.allBlocked) {
+            await unblockContactsToUncategorized(state.targets);
+        } else {
+            await blockContactsToBlockedCategory(state.targets);
+        }
+
+        setStatsIssueSelectionSet(scheduleId, new Set());
+        renderStatsSection();
+    });
+
+    hostEl.querySelector('#btnDeleteIssueContacts')?.addEventListener('click', async () => {
+        const targetEmails = getStatsIssueTargetEmails(scheduleId, allEmails);
+        if (!targetEmails.length) return;
+        const targets = resolveStatsIssueContacts(targetEmails);
+        const ids = targets.map(c => c._id).filter(Boolean);
+        if (!ids.length) {
+            handleRemoveEmailsFromContacts(targetEmails);
+            return;
+        }
+
+        const dialogResult = await showAppDialog({
+            variant: 'delete',
+            title: 'Confirmar eliminación',
+            message: `¿Eliminar ${ids.length} contacto(s) seleccionados?`,
+            confirmLabel: 'Sí, borrar',
+            cancelLabel: 'Cancelar'
+        });
+        if (dialogResult !== 'ok') return;
+
+        await runBatchWithProgress({
+            title: 'ELIMINANDO',
+            items: targets,
+            concurrency: 4,
+            getLabel: c => c.email || c.name || c._id,
+            worker: c => callBackend('api', {
+                entity: 'contacts',
+                action: 'remove',
+                payload: { _id: c._id }
+            })
+        });
+
+        const removedSet = new Set(targetEmails);
+        APP_STATE.records.contacts = (APP_STATE.records.contacts || []).filter(
+            c => !removedSet.has(String(c.email || '').trim().toLowerCase())
+        );
+        setStatsIssueSelectionSet(scheduleId, new Set());
+        await syncRecord('contacts', 'list');
+        refreshSelectorOptions();
+        renderStatsSection();
+        notifyStatus('Contactos eliminados');
+    });
+}
+
 function renderStatsSection() {
     const section = document.getElementById('section-stats');
     if (!section) return;
@@ -1992,9 +2302,9 @@ function renderStatsSection() {
                             <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
                             <span class="stat-row-dot" style="background:#38bdf8;"></span>
                             ${renderIdentity(c.email)}
-                            <span class="mono-tag">${c.campaigns.join(', ')}</span>
+                            <span class="mono-tag">${escapeHtmlBasic(c.campaigns.join(', '))}</span>
                         </div>
-                        <span class="badge-teal">Entrega: ${c.status}</span>
+                        <span class="badge-teal">Entrega: ${escapeHtmlBasic(c.status)}</span>
                     </div>
                 `
             );
@@ -2009,43 +2319,69 @@ function renderStatsSection() {
                 <div id="mgGlobalPaginatedHost">${listHtml}</div>
             `;
         } else if (globalTab === 'engagement') {
-            const engMap = new Map();
+            const openList = [];
+            const clickList = [];
             entries.forEach(e => {
                 (e.openUsers || []).forEach(u => {
                     const em = String(u.email || '').trim().toLowerCase();
                     if (!em) return;
-                    if (!engMap.has(em)) engMap.set(em, { email: em, opens: 0, clicks: 0, campaigns: [] });
-                    const item = engMap.get(em);
-                    const cnt = Math.max(1, Number(u.count || 1));
-                    item.opens += cnt;
-                    item.campaigns.push(`${e.title} (${cnt} opens)`);
+                    openList.push({
+                        email: em,
+                        name: u.name || '',
+                        count: Math.max(1, Number(u.count || 1)),
+                        last: u.last || '',
+                        title: e.title
+                    });
                 });
                 (e.clickUsers || []).forEach(u => {
                     const em = String(u.email || '').trim().toLowerCase();
                     if (!em) return;
-                    if (!engMap.has(em)) engMap.set(em, { email: em, opens: 0, clicks: 0, campaigns: [] });
-                    const item = engMap.get(em);
-                    const cnt = Math.max(1, Number(u.count || 1));
-                    item.clicks += cnt;
-                    item.campaigns.push(`${e.title} (${cnt} clicks)`);
+                    clickList.push({
+                        email: em,
+                        name: u.name || '',
+                        count: Math.max(1, Number(u.count || 1)),
+                        buttons: u.buttons ? Array.from(u.buttons) : [],
+                        links: u.links ? Array.from(u.links) : [],
+                        last: u.last || '',
+                        title: e.title
+                    });
                 });
             });
-            const engList = Array.from(engMap.values());
-            paginatedCount = engList.length;
-            const listHtml = buildPaginatedContactListHtml(
-                engList,
+
+            const openHtml = buildPaginatedContactListHtml(
+                openList,
                 pageSize,
                 pageIndex,
-                'Sin contactos con opens o clicks registrados',
-                (c, i) => `
-                    <div class="stat-row-item" style="flex-wrap:wrap;gap:0.65rem;padding:0.75rem 0.9rem;border-radius:10px;background:rgba(15,23,42,0.45);border:1px solid rgba(148,163,184,0.14);">
-                        <div class="stat-row-left" style="flex-wrap:wrap;gap:0.55rem;">
-                            <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
+                'Nadie ha abierto campañas aún',
+                u => `
+                    <div class="stat-row-item">
+                        <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                             <span class="stat-row-dot" style="background:#34d399;"></span>
-                            ${renderIdentity(c.email)}
-                            <span class="mono-tag">${c.campaigns.join(', ')}</span>
+                            ${renderIdentity(u.email, u.name)}
+                            <span class="mono-tag">${escapeHtmlBasic(u.title)}</span>
                         </div>
-                        <span class="badge-teal">Opens: ${c.opens} · Clicks: ${c.clicks}</span>
+                        <span class="mono-tag">${u.count} opens · ${escapeHtmlBasic(u.last)}</span>
+                    </div>
+                `
+            );
+
+            const clickSize = Number(APP_STATE.statsGlobal_clicksPageSize || 5);
+            const clickPage = Number(APP_STATE.statsGlobal_clicksPage || 0);
+            const clickHtml = buildPaginatedContactListHtml(
+                clickList,
+                clickSize,
+                clickPage,
+                'Sin clics registrados',
+                u => `
+                    <div class="stat-row-item">
+                        <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
+                            <span class="stat-row-dot" style="background:#a855f7;"></span>
+                            ${renderIdentity(u.email, u.name)}
+                            <span class="mono-tag">${escapeHtmlBasic(u.title)}</span>
+                            ${u.buttons.length ? `<span class="badge-gold">Botón: ${escapeHtmlBasic(u.buttons.join(', '))}</span>` : ''}
+                            ${u.links.length ? `<span class="mono-tag">${escapeHtmlBasic(u.links.join(', '))}</span>` : ''}
+                        </div>
+                        <span class="mono-tag">${u.count} clicks · ${escapeHtmlBasic(u.last)}</span>
                     </div>
                 `
             );
@@ -2056,44 +2392,144 @@ function renderStatsSection() {
                     <div class="stat-kpi-card"><div class="stat-kpi-label">OPENS</div><div class="stat-kpi-value">${data.globalOpens}</div></div>
                     <div class="stat-kpi-card"><div class="stat-kpi-label">CLICKS</div><div class="stat-kpi-value">${data.globalBuckets.click}</div></div>
                 </div>
-                <div id="mgGlobalPaginatedHost">${listHtml}</div>
+                <div class="stats-panels-grid" style="grid-template-columns:1fr;" id="mgGlobalEngagementHost">
+                    <div class="grid-panel panel-pad" id="mgGlobalOpenHost">
+                        <div class="panel-bar">
+                            <span class="badge-gold">QUIÉNES ABRIERON</span>
+                            <span class="mono-tag">${openList.length}</span>
+                        </div>
+                        ${openHtml}
+                    </div>
+                    <div class="grid-panel panel-pad" id="mgGlobalClickHost">
+                        <div class="panel-bar">
+                            <span class="badge-teal">QUIÉNES HICIERON CLIC</span>
+                            <span class="mono-tag">${clickList.length}</span>
+                        </div>
+                        ${clickHtml}
+                    </div>
+                </div>
             `;
         } else if (globalTab === 'unsubscribes') {
-            const unsubMap = new Map();
+            const issueUsersMap = new Map();
+            const unsubReasonsMap = new Map();
             entries.forEach(e => {
+                (e.unsubReasons || []).forEach(([reason, cnt]) => {
+                    unsubReasonsMap.set(reason, (unsubReasonsMap.get(reason) || 0) + Number(cnt || 0));
+                });
                 (e.issueUsers || []).forEach(u => {
                     const em = String(u.email || '').trim().toLowerCase();
                     if (!em) return;
-                    if (!unsubMap.has(em)) unsubMap.set(em, { email: em, items: [] });
-                    unsubMap.get(em).items.push(`${e.title} (${u.type || 'Baja'}: ${u.reason || 'sin motivo'})`);
+                    if (!issueUsersMap.has(em)) {
+                        issueUsersMap.set(em, {
+                            email: em,
+                            name: u.name || '',
+                            type: u.type || 'Unsubscribe',
+                            reason: u.reason || 'No data to show',
+                            last: u.last || ''
+                        });
+                    }
                 });
             });
-            const unsubList = Array.from(unsubMap.values());
-            paginatedCount = unsubList.length;
-            const listHtml = buildPaginatedContactListHtml(
-                unsubList,
+            const allIssueUsers = Array.from(issueUsersMap.values());
+            const selectedIssueSet = getStatsIssueSelectionSet('global');
+            const allIssueEmails = allIssueUsers.map(u => u.email);
+            const allIssueSelected = allIssueEmails.length > 0 && allIssueEmails.every(em => selectedIssueSet.has(em));
+            const initialActionState = getStatsIssueBlockActionState(
+                selectedIssueSet.size ? Array.from(selectedIssueSet) : allIssueEmails
+            );
+
+            const reasonsHtml = unsubReasonsMap.size
+                ? Array.from(unsubReasonsMap.entries()).map(([r, cnt]) => `
+                    <div class="stat-row-item">
+                        <span class="stat-row-name">${escapeHtmlBasic(r)}</span>
+                        <span class="mono-tag">${cnt} contacts</span>
+                    </div>
+                `).join('')
+                : '<span class="mono-tag">No data to show</span>';
+
+            const whoHtml = buildPaginatedContactListHtml(
+                allIssueUsers,
                 pageSize,
                 pageIndex,
-                'Sin contactos con bajas ni reportes de spam',
-                (c, i) => `
-                    <div class="stat-row-item" style="flex-wrap:wrap;gap:0.65rem;padding:0.75rem 0.9rem;border-radius:10px;background:rgba(15,23,42,0.45);border:1px solid rgba(148,163,184,0.14);">
-                        <div class="stat-row-left" style="flex-wrap:wrap;gap:0.55rem;">
-                            <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
-                            <span class="stat-row-dot" style="background:#f43f5e;"></span>
-                            ${renderIdentity(c.email)}
-                            <span class="mono-tag">${c.items.join(', ')}</span>
+                'Sin bajas ni reportes de spam',
+                u => {
+                    const em = u.email;
+                    const contactMatch = findContactByEmailCaseInsensitive(em, contacts);
+                    const isBlocked = contactMatch ? isContactInBlockedCategory(contactMatch) : false;
+                    const isSelected = selectedIssueSet.has(em);
+                    const rowStyle = isBlocked
+                        ? 'border-color:rgba(239,68,68,0.65);background:rgba(127,29,29,0.28);'
+                        : '';
+                    const statusBadge = isBlocked
+                        ? '<span class="badge-gold" style="border-color:#ef4444;color:#fca5a5;">Bloqueado</span>'
+                        : '<span class="badge-teal">No bloqueado</span>';
+                    return `
+                        <div class="stat-row-item ${isSelected ? 'is-issue-selected' : ''}" style="${rowStyle}">
+                            <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
+                                <button type="button" class="stats-issue-check ${isSelected ? 'is-checked' : ''}" data-issue-email="${escapeHtmlBasic(em)}" aria-pressed="${isSelected ? 'true' : 'false'}" title="Seleccionar contacto">
+                                    <i class="fa-solid fa-check"></i>
+                                </button>
+                                <span class="stat-row-dot" style="background:${isBlocked ? '#ef4444' : '#f43f5e'};"></span>
+                                ${renderIdentity(u.email, u.name)}
+                                <span class="mono-tag">${escapeHtmlBasic(`${u.type} · ${u.reason}`)}</span>
+                                ${statusBadge}
+                            </div>
+                            <span class="mono-tag">${escapeHtmlBasic(u.last)}</span>
                         </div>
-                        <span class="badge-gold">${c.items.length} registro(s)</span>
-                    </div>
-                `
+                    `;
+                }
             );
 
             globalCategoryBodyHtml = `
                 <div class="stats-kpi-grid" style="margin-bottom:0.85rem;">
-                    <div class="stat-kpi-card"><div class="stat-kpi-label">UNSUBSCRIBES</div><div class="stat-kpi-value">${data.globalBuckets.unsub}</div></div>
-                    <div class="stat-kpi-card"><div class="stat-kpi-label">SPAM</div><div class="stat-kpi-value">${data.globalBuckets.spam}</div></div>
+                    <div class="stat-kpi-card" style="border-color:rgba(251,146,60,0.55);background:linear-gradient(135deg,rgba(251,146,60,0.22),rgba(234,88,12,0.06));">
+                        <div class="stat-kpi-label">UNSUBSCRIBES</div>
+                        <div class="stat-kpi-value" style="color:#fdba74;">${data.globalBuckets.unsub}</div>
+                    </div>
+                    <div class="stat-kpi-card" style="border-color:rgba(248,113,113,0.55);background:linear-gradient(135deg,rgba(248,113,113,0.22),rgba(239,68,68,0.06));">
+                        <div class="stat-kpi-label">SPAM COMPLAINTS</div>
+                        <div class="stat-kpi-value" style="color:#fca5a5;">${data.globalBuckets.spam}</div>
+                    </div>
+                    <div class="stat-kpi-card" style="border-color:rgba(56,189,248,0.55);background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(14,165,233,0.06));">
+                        <div class="stat-kpi-label">DELIVERED</div>
+                        <div class="stat-kpi-value" style="color:#7dd3fc;">${data.globalBuckets.delivered}</div>
+                    </div>
+                    <div class="stat-kpi-card" style="border-color:rgba(192,132,252,0.55);background:linear-gradient(135deg,rgba(192,132,252,0.22),rgba(168,85,247,0.06));">
+                        <div class="stat-kpi-label">TOTAL AFFECTED</div>
+                        <div class="stat-kpi-value" style="color:#d8b4fe;">${allIssueUsers.length}</div>
+                    </div>
                 </div>
-                <div id="mgGlobalPaginatedHost">${listHtml}</div>
+                <div class="stats-panels-grid" style="grid-template-columns:1fr;" id="mgGlobalIssueHost">
+                    <div class="grid-panel panel-pad">
+                        <div class="panel-bar">
+                            <span class="badge-gold">UNSUBSCRIBE REASONS</span>
+                            <span class="mono-tag">${data.globalBuckets.unsub}</span>
+                        </div>
+                        <div class="stats-breakdown-list">${reasonsHtml}</div>
+                    </div>
+                    <div class="grid-panel panel-pad">
+                        <div class="panel-bar">
+                            <div class="stat-row-left" style="gap:0.5rem;">
+                                <button type="button" id="statsIssueSelectAllCb" class="stats-issue-check ${allIssueSelected ? 'is-checked' : ''}" aria-pressed="${allIssueSelected ? 'true' : 'false'}" title="Seleccionar todos">
+                                    <i class="fa-solid fa-check"></i>
+                                </button>
+                                <span class="badge-teal">QUIÉNES SE DIERON DE BAJA / SPAM</span>
+                                <span id="statsIssueSelectedCount" class="mono-tag">${selectedIssueSet.size} sel.</span>
+                            </div>
+                            <div class="action-row">
+                                <button type="button" id="btnMoveIssueBlocked" class="btn-teal btn-sm" ${allIssueEmails.length === 0 ? 'disabled' : ''}>
+                                    <i class="fa-solid ${initialActionState.icon}"></i>
+                                    <span>${initialActionState.label}</span>
+                                </button>
+                                <button type="button" id="btnDeleteIssueContacts" class="btn-teal btn-sm">
+                                    <i class="fa-solid fa-trash"></i>
+                                    <span>Eliminar</span>
+                                </button>
+                            </div>
+                        </div>
+                        ${whoHtml}
+                    </div>
+                </div>
             `;
         } else {
             const recMap = new Map();
@@ -2131,7 +2567,7 @@ function renderStatsSection() {
                             <span class="mono-tag" style="opacity:0.65;">#${i + 1}</span>
                             <span class="stat-row-dot" style="background:#34d399;"></span>
                             ${renderIdentity(c.email, c.name)}
-                            <span class="mono-tag">${c.campaigns.join(', ')}</span>
+                            <span class="mono-tag">${escapeHtmlBasic(c.campaigns.join(', '))}</span>
                         </div>
                         <span class="badge-teal">Enviados: ${c.sent} · Pendientes: ${c.pending}</span>
                     </div>
@@ -2167,6 +2603,23 @@ function renderStatsSection() {
             return `${sch.scheduleId}:${sch.status}:${sch.title}:${sch.color}:${sch.scheduledAt}:${sch.catNames.join(',')}:${rep.sentCount}/${rep.total}:${hashFn((campRecord && campRecord.htmlContent) || '')}`;
         }).join('|');
 
+        const bindGlobalCategoryInteractions = () => {
+            bindPaginatedContactListEvents(body.querySelector('#mgGlobalPaginatedHost'), pagePrefix, paginatedCount, pageSize);
+            if (globalTab === 'engagement') {
+                const openCount = entries.reduce((acc, e) => acc + (e.openUsers || []).length, 0);
+                const clickCount = entries.reduce((acc, e) => acc + (e.clickUsers || []).length, 0);
+                bindPaginatedContactListEvents(body.querySelector('#mgGlobalOpenHost'), 'statsGlobal_engagement', openCount, pageSize);
+                bindPaginatedContactListEvents(body.querySelector('#mgGlobalClickHost'), 'statsGlobal_clicks', clickCount, Number(APP_STATE.statsGlobal_clicksPageSize || 5));
+            }
+            if (globalTab === 'unsubscribes') {
+                const issueHost = body.querySelector('#mgGlobalIssueHost');
+                const issueUsers = [];
+                entries.forEach(e => (e.issueUsers || []).forEach(u => issueUsers.push(u)));
+                bindPaginatedContactListEvents(issueHost, 'statsGlobal_unsubscribes', issueUsers.length, pageSize);
+                bindStatsIssueListControls(issueHost, { scheduleId: 'global' }, issueUsers);
+            }
+        };
+
         const existingScheduleGrid = body.querySelector('#mgStatsSchedulesGrid');
         const existingGlobalCategoryHost = body.querySelector('#mgStatsGlobalCategoryHost');
         const existingGlobalKpisHost = body.querySelector('#mgStatsGlobalKpisHost');
@@ -2180,7 +2633,7 @@ function renderStatsSection() {
                 if (statusTag) statusTag.textContent = isPicked ? 'SELECCIONADO' : 'VER';
             });
             existingGlobalCategoryHost.innerHTML = globalCategoryBodyHtml;
-            bindPaginatedContactListEvents(body.querySelector('#mgGlobalPaginatedHost'), pagePrefix, paginatedCount, pageSize);
+            bindGlobalCategoryInteractions();
             syncCategoryToolbarButtonsState(body, 'data-global-cat', globalTab);
             return;
         }
@@ -2304,7 +2757,7 @@ function renderStatsSection() {
         ], 'ENVÍOS', String(data.companySent.grupo6 + data.companySent.solark), 'pieGlobalComp');
 
         bindPieInteractions(body);
-        bindPaginatedContactListEvents(body.querySelector('#mgGlobalPaginatedHost'), pagePrefix, paginatedCount, pageSize);
+        bindGlobalCategoryInteractions();
 
         body.querySelectorAll('[data-pick-schedule]').forEach(card => {
             card.addEventListener('click', () => {
@@ -2337,24 +2790,37 @@ function renderStatsSection() {
 
     const m = current.metrics;
     const inspectTab = activeTab === 'overview' ? 'recipients' : activeTab;
+    const schPrefix = `statsSch_${current.scheduleId}_${inspectTab}`;
 
     if (inspectTab === 'recipients') {
         const rep = current.recipientReport || { sentList: [], pendingList: [], total: 0, sentCount: 0, pendingCount: 0, pct: 0 };
+        const sentSize = Number(APP_STATE[`${schPrefix}_sentPageSize`] || 5);
+        const sentPage = Number(APP_STATE[`${schPrefix}_sentPage`] || 0);
+        const pendSize = Number(APP_STATE[`${schPrefix}_pendPageSize`] || 5);
+        const pendPage = Number(APP_STATE[`${schPrefix}_pendPage`] || 0);
 
-        const sentRowsHtml = rep.sentList.length
-            ? rep.sentList.map(item => `
+        const sentListHtml = buildPaginatedContactListHtml(
+            rep.sentList,
+            sentSize,
+            sentPage,
+            'Ningún contacto enviado aún',
+            item => `
                 <div class="stat-row-item">
                     <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#34d399;"></span>
                         ${renderIdentity(item.email, item.name)}
                     </div>
-                    <span class="mono-tag">${item.date || item.status}</span>
+                    <span class="mono-tag">${escapeHtmlBasic(item.date || item.status)}</span>
                 </div>
-            `).join('')
-            : '<span class="mono-tag">Ningún contacto enviado aún</span>';
+            `
+        );
 
-        const pendingRowsHtml = rep.pendingList.length
-            ? rep.pendingList.map(item => `
+        const pendingListHtml = buildPaginatedContactListHtml(
+            rep.pendingList,
+            pendSize,
+            pendPage,
+            'Sin contactos pendientes',
+            item => `
                 <div class="stat-row-item">
                     <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#f59e0b;"></span>
@@ -2362,8 +2828,8 @@ function renderStatsSection() {
                     </div>
                     <span class="mono-tag">${item.status === 'failed' ? 'Fallido · pendiente' : 'Pendiente'}</span>
                 </div>
-            `).join('')
-            : '<span class="mono-tag">Sin contactos pendientes</span>';
+            `
+        );
 
         inspectContent.innerHTML = `
             <div class="stats-kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:0.85rem;">
@@ -2382,50 +2848,66 @@ function renderStatsSection() {
             </div>
 
             <div class="stats-panels-grid" style="grid-template-columns:1fr;">
-                <div class="grid-panel panel-pad">
+                <div class="grid-panel panel-pad" id="mgSchSentHost">
                     <div class="panel-bar">
                         <span class="badge-teal">CONTACTOS ENVIADOS</span>
                         <span class="mono-tag">${rep.sentCount}</span>
                     </div>
-                    <div class="stats-breakdown-list">${sentRowsHtml}</div>
+                    ${sentListHtml}
                 </div>
-                <div class="grid-panel panel-pad">
+                <div class="grid-panel panel-pad" id="mgSchPendHost">
                     <div class="panel-bar">
                         <span class="badge-gold">CONTACTOS FALTANTES</span>
                         <span class="mono-tag">${rep.pendingCount}</span>
                     </div>
-                    <div class="stats-breakdown-list">${pendingRowsHtml}</div>
+                    ${pendingListHtml}
                 </div>
             </div>
         `;
+        bindPaginatedContactListEvents(inspectContent.querySelector('#mgSchSentHost'), `${schPrefix}_sent`, rep.sentList.length, sentSize);
+        bindPaginatedContactListEvents(inspectContent.querySelector('#mgSchPendHost'), `${schPrefix}_pend`, rep.pendingList.length, pendSize);
         return;
     }
 
     if (inspectTab === 'deliverability') {
         const bounceEmails = current.bounceUsers.map(u => u.email);
-        const deliveredWhoHtml = current.deliveredUsers && current.deliveredUsers.length
-            ? current.deliveredUsers.map(u => `
+        const delivList = current.deliveredUsers || [];
+        const delivSize = Number(APP_STATE[`${schPrefix}_delivPageSize`] || 5);
+        const delivPage = Number(APP_STATE[`${schPrefix}_delivPage`] || 0);
+        const bounceSize = Number(APP_STATE[`${schPrefix}_bouncePageSize`] || 5);
+        const bouncePage = Number(APP_STATE[`${schPrefix}_bouncePage`] || 0);
+
+        const deliveredWhoHtml = buildPaginatedContactListHtml(
+            delivList,
+            delivSize,
+            delivPage,
+            'Sin entregas confirmadas aún',
+            u => `
                 <div class="stat-row-item">
                     <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#38bdf8;"></span>
                         ${renderIdentity(u.email, u.name)}
                     </div>
-                    <span class="mono-tag">${u.last || 'Entregado'}</span>
+                    <span class="mono-tag">${escapeHtmlBasic(u.last || 'Entregado')}</span>
                 </div>
-            `).join('')
-            : '<span class="mono-tag">Sin entregas confirmadas aún</span>';
+            `
+        );
 
         const softHtml = current.softReasons.length
             ? current.softReasons.map(([reason, cnt]) => `
                 <div class="stat-row-item">
-                    <span class="stat-row-name">${reason}</span>
+                    <span class="stat-row-name">${escapeHtmlBasic(reason)}</span>
                     <span class="mono-tag">${cnt} (${formatPct(cnt, Math.max(m.sentTo, 1))})</span>
                 </div>
             `).join('')
             : '<span class="mono-tag">Sin soft bounces registrados</span>';
 
-        const bouncesWhoHtml = current.bounceUsers.length
-            ? current.bounceUsers.map(u => {
+        const bouncesWhoHtml = buildPaginatedContactListHtml(
+            current.bounceUsers,
+            bounceSize,
+            bouncePage,
+            'Sin contactos con rebote',
+            u => {
                 const dotColor = u.type === 'Blocked' ? '#ec4899' : u.type === 'Hard bounce' ? '#ef4444' : '#eab308';
                 const badgeTxt = getContactDeliveryBadge(u.email, contacts);
                 return `
@@ -2433,13 +2915,13 @@ function renderStatsSection() {
                         <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                             <span class="stat-row-dot" style="background:${dotColor};"></span>
                             ${renderIdentity(u.email, u.name)}
-                            <span class="mono-tag">${u.type} · ${u.reason}${badgeTxt ? ` · ${badgeTxt}` : ''}</span>
+                            <span class="mono-tag">${escapeHtmlBasic(`${u.type} · ${u.reason}${badgeTxt ? ` · ${badgeTxt}` : ''}`)}</span>
                         </div>
-                        <span class="mono-tag">${u.last}</span>
+                        <span class="mono-tag">${escapeHtmlBasic(u.last)}</span>
                     </div>
                 `;
-            }).join('')
-            : '<span class="mono-tag">Sin contactos con rebote</span>';
+            }
+        );
 
         inspectContent.innerHTML = `
             <div class="stats-kpi-grid" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0.45rem;margin-bottom:0.85rem;">
@@ -2465,12 +2947,12 @@ function renderStatsSection() {
                 </div>
             </div>
 
-            <div class="grid-panel panel-pad" style="margin-bottom:0.85rem;">
+            <div class="grid-panel panel-pad" style="margin-bottom:0.85rem;" id="mgSchDelivHost">
                 <div class="panel-bar">
-                    <span class="badge-teal">DELIVERED (${current.deliveredUsers ? current.deliveredUsers.length : 0})</span>
+                    <span class="badge-teal">DELIVERED (${delivList.length})</span>
                     <span class="mono-tag">${current.deliveryRate}</span>
                 </div>
-                <div class="stats-breakdown-list">${deliveredWhoHtml}</div>
+                ${deliveredWhoHtml}
             </div>
 
             <div class="stats-panels-grid" style="grid-template-columns:1fr;margin-bottom:0.85rem;">
@@ -2488,14 +2970,14 @@ function renderStatsSection() {
                     </div>
                     <div class="stats-breakdown-list">
                         <div class="stat-row-item">
-                            <span class="stat-row-name">${current.catNames.join(', ')}</span>
+                            <span class="stat-row-name">${escapeHtmlBasic(current.catNames.join(', '))}</span>
                             <span class="mono-tag">rec:${m.delivered} · soft:${m.softBounces} · hard:${m.hardBounces} · bloq:${m.blocked}</span>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <div class="grid-panel panel-pad">
+            <div class="grid-panel panel-pad" id="mgSchBounceHost">
                 <div class="panel-bar">
                     <span class="badge-gold">QUIÉNES REBOTARON (${current.bounceUsers.length})</span>
                     <div class="action-row">
@@ -2509,9 +2991,12 @@ function renderStatsSection() {
                         </button>
                     </div>
                 </div>
-                <div class="stats-breakdown-list">${bouncesWhoHtml}</div>
+                ${bouncesWhoHtml}
             </div>
         `;
+
+        bindPaginatedContactListEvents(inspectContent.querySelector('#mgSchDelivHost'), `${schPrefix}_deliv`, delivList.length, delivSize);
+        bindPaginatedContactListEvents(inspectContent.querySelector('#mgSchBounceHost'), `${schPrefix}_bounce`, current.bounceUsers.length, bounceSize);
 
         const moveBtn = inspectContent.querySelector('#btnMoveBouncesBlocked');
         const delBtn = inspectContent.querySelector('#btnDeleteBouncesContacts');
@@ -2521,33 +3006,48 @@ function renderStatsSection() {
     }
 
     if (inspectTab === 'engagement') {
-        const openersHtml = current.openUsers.length
-            ? current.openUsers.map(u => `
+        const openSize = Number(APP_STATE[`${schPrefix}_openPageSize`] || 5);
+        const openPage = Number(APP_STATE[`${schPrefix}_openPage`] || 0);
+        const clickSize = Number(APP_STATE[`${schPrefix}_clickPageSize`] || 5);
+        const clickPage = Number(APP_STATE[`${schPrefix}_clickPage`] || 0);
+
+        const openersHtml = buildPaginatedContactListHtml(
+            current.openUsers,
+            openSize,
+            openPage,
+            'Nadie ha abierto este envío aún',
+            u => `
                 <div class="stat-row-item">
                     <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                         <span class="stat-row-dot" style="background:#34d399;"></span>
                         ${renderIdentity(u.email, u.name)}
                     </div>
-                    <span class="mono-tag">${u.last}</span>
+                    <span class="mono-tag">${escapeHtmlBasic(u.last)}</span>
                 </div>
-            `).join('')
-            : '<span class="mono-tag">Nadie ha abierto este envío aún</span>';
+            `
+        );
 
-        const clickersHtml = current.clickUsers.length
-            ? current.clickUsers.map(u => {
-                const linksTxt = Array.from(u.links).join(', ');
+        const clickersHtml = buildPaginatedContactListHtml(
+            current.clickUsers,
+            clickSize,
+            clickPage,
+            'Sin clics registrados',
+            u => {
+                const btns = u.buttons ? Array.from(u.buttons) : [];
+                const linksTxt = Array.from(u.links || []).join(', ');
                 return `
                     <div class="stat-row-item">
                         <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
                             <span class="stat-row-dot" style="background:#a855f7;"></span>
                             ${renderIdentity(u.email, u.name)}
-                            ${linksTxt ? `<span class="mono-tag">${linksTxt}</span>` : ''}
+                            ${btns.length ? `<span class="badge-gold">Botón: ${escapeHtmlBasic(btns.join(', '))}</span>` : ''}
+                            ${linksTxt ? `<span class="mono-tag">${escapeHtmlBasic(linksTxt)}</span>` : ''}
                         </div>
-                        <span class="mono-tag">${u.last}</span>
+                        <span class="mono-tag">${escapeHtmlBasic(u.last)}</span>
                     </div>
                 `;
-            }).join('')
-            : '<span class="mono-tag">Sin clics registrados</span>';
+            }
+        );
 
         inspectContent.innerHTML = `
             <div class="stats-kpi-grid" style="margin-bottom:0.85rem;">
@@ -2570,48 +3070,80 @@ function renderStatsSection() {
             </div>
 
             <div class="stats-panels-grid" style="grid-template-columns:1fr;">
-                <div class="grid-panel panel-pad">
+                <div class="grid-panel panel-pad" id="mgSchOpenHost">
                     <div class="panel-bar">
                         <span class="badge-gold">QUIÉNES ABRIERON</span>
                         <span class="mono-tag">${current.openUsers.length}</span>
                     </div>
-                    <div class="stats-breakdown-list">${openersHtml}</div>
+                    ${openersHtml}
                 </div>
-                <div class="grid-panel panel-pad">
+                <div class="grid-panel panel-pad" id="mgSchClickHost">
                     <div class="panel-bar">
                         <span class="badge-teal">QUIÉNES HICIERON CLIC</span>
                         <span class="mono-tag">${current.clickUsers.length}</span>
                     </div>
-                    <div class="stats-breakdown-list">${clickersHtml}</div>
+                    ${clickersHtml}
                 </div>
             </div>
         `;
+        bindPaginatedContactListEvents(inspectContent.querySelector('#mgSchOpenHost'), `${schPrefix}_open`, current.openUsers.length, openSize);
+        bindPaginatedContactListEvents(inspectContent.querySelector('#mgSchClickHost'), `${schPrefix}_click`, current.clickUsers.length, clickSize);
         return;
     }
 
     if (inspectTab === 'unsubscribes') {
-        const issueEmails = current.issueUsers.map(u => u.email);
+        const issueSize = Number(APP_STATE[`${schPrefix}_issuePageSize`] || 5);
+        const issuePage = Number(APP_STATE[`${schPrefix}_issuePage`] || 0);
+        const selectedIssueSet = getStatsIssueSelectionSet(current.scheduleId);
+        const allIssueEmails = Array.from(new Set(
+            (current.issueUsers || []).map(u => String(u.email || '').trim().toLowerCase()).filter(Boolean)
+        ));
+        const allIssueSelected = allIssueEmails.length > 0 && allIssueEmails.every(em => selectedIssueSet.has(em));
+        const initialActionState = getStatsIssueBlockActionState(
+            selectedIssueSet.size ? Array.from(selectedIssueSet) : allIssueEmails
+        );
+
         const reasonsHtml = current.unsubReasons.length
             ? current.unsubReasons.map(([r, cnt]) => `
                 <div class="stat-row-item">
-                    <span class="stat-row-name">${r}</span>
+                    <span class="stat-row-name">${escapeHtmlBasic(r)}</span>
                     <span class="mono-tag">${cnt} contacts</span>
                 </div>
             `).join('')
             : '<span class="mono-tag">No data to show</span>';
 
-        const whoHtml = current.issueUsers.length
-            ? current.issueUsers.map(u => `
-                <div class="stat-row-item">
-                    <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
-                        <span class="stat-row-dot" style="background:#f43f5e;"></span>
-                        ${renderIdentity(u.email, u.name)}
-                        <span class="mono-tag">${u.type} · ${u.reason}</span>
+        const whoHtml = buildPaginatedContactListHtml(
+            current.issueUsers,
+            issueSize,
+            issuePage,
+            'Sin bajas ni reportes de spam',
+            u => {
+                const em = String(u.email || '').trim().toLowerCase();
+                const contactMatch = findContactByEmailCaseInsensitive(em, contacts);
+                const isBlocked = contactMatch ? isContactInBlockedCategory(contactMatch) : false;
+                const isSelected = selectedIssueSet.has(em);
+                const rowStyle = isBlocked
+                    ? 'border-color:rgba(239,68,68,0.65);background:rgba(127,29,29,0.28);'
+                    : '';
+                const statusBadge = isBlocked
+                    ? '<span class="badge-gold" style="border-color:#ef4444;color:#fca5a5;">Bloqueado</span>'
+                    : '<span class="badge-teal">No bloqueado</span>';
+                return `
+                    <div class="stat-row-item ${isSelected ? 'is-issue-selected' : ''}" style="${rowStyle}">
+                        <div class="stat-row-left" style="flex-wrap:wrap;gap:0.45rem;">
+                            <button type="button" class="stats-issue-check ${isSelected ? 'is-checked' : ''}" data-issue-email="${escapeHtmlBasic(em)}" aria-pressed="${isSelected ? 'true' : 'false'}" title="Seleccionar contacto">
+                                <i class="fa-solid fa-check"></i>
+                            </button>
+                            <span class="stat-row-dot" style="background:${isBlocked ? '#ef4444' : '#f43f5e'};"></span>
+                            ${renderIdentity(u.email, u.name)}
+                            <span class="mono-tag">${escapeHtmlBasic(`${u.type} · ${u.reason}`)}</span>
+                            ${statusBadge}
+                        </div>
+                        <span class="mono-tag">${escapeHtmlBasic(u.last)}</span>
                     </div>
-                    <span class="mono-tag">${u.last}</span>
-                </div>
-            `).join('')
-            : '<span class="mono-tag">Sin bajas ni reportes de spam</span>';
+                `;
+            }
+        );
 
         inspectContent.innerHTML = `
             <div class="stats-kpi-grid" style="margin-bottom:0.85rem;">
@@ -2628,8 +3160,8 @@ function renderStatsSection() {
                     <div class="stat-kpi-value" style="color:#7dd3fc;">${m.delivered}</div>
                 </div>
                 <div class="stat-kpi-card" style="border-color:rgba(192,132,252,0.55);background:linear-gradient(135deg,rgba(192,132,252,0.22),rgba(168,85,247,0.06));">
-                    <div class="stat-kpi-label">TOTAL AFFECTED</div>
                     <div class="stat-kpi-value" style="color:#d8b4fe;">${current.issueUsers.length}</div>
+                    <div class="stat-kpi-label">TOTAL AFFECTED</div>
                 </div>
             </div>
 
@@ -2641,13 +3173,19 @@ function renderStatsSection() {
                     </div>
                     <div class="stats-breakdown-list">${reasonsHtml}</div>
                 </div>
-                <div class="grid-panel panel-pad">
+                <div class="grid-panel panel-pad" id="mgSchIssueHost">
                     <div class="panel-bar">
-                        <span class="badge-teal">QUIÉNES SE DIERON DE BAJA / SPAM</span>
+                        <div class="stat-row-left" style="gap:0.5rem;">
+                            <button type="button" id="statsIssueSelectAllCb" class="stats-issue-check ${allIssueSelected ? 'is-checked' : ''}" aria-pressed="${allIssueSelected ? 'true' : 'false'}" title="Seleccionar todos">
+                                <i class="fa-solid fa-check"></i>
+                            </button>
+                            <span class="badge-teal">QUIÉNES SE DIERON DE BAJA / SPAM</span>
+                            <span id="statsIssueSelectedCount" class="mono-tag">${selectedIssueSet.size} sel.</span>
+                        </div>
                         <div class="action-row">
-                            <button type="button" id="btnMoveIssueBlocked" class="btn-teal btn-sm">
-                                <i class="fa-solid fa-ban"></i>
-                                <span>Mover a Bloqueados</span>
+                            <button type="button" id="btnMoveIssueBlocked" class="btn-teal btn-sm" ${allIssueEmails.length === 0 ? 'disabled' : ''}>
+                                <i class="fa-solid ${initialActionState.icon}"></i>
+                                <span>${initialActionState.label}</span>
                             </button>
                             <button type="button" id="btnDeleteIssueContacts" class="btn-teal btn-sm">
                                 <i class="fa-solid fa-trash"></i>
@@ -2655,14 +3193,13 @@ function renderStatsSection() {
                             </button>
                         </div>
                     </div>
-                    <div class="stats-breakdown-list">${whoHtml}</div>
+                    ${whoHtml}
                 </div>
             </div>
         `;
 
-        const moveBtn = inspectContent.querySelector('#btnMoveIssueBlocked');
-        const delBtn = inspectContent.querySelector('#btnDeleteIssueContacts');
-        if (moveBtn) moveBtn.addEventListener('click', () => handleMoveEmailsToBlockedCategory(issueEmails, 'unsubscribed'));
-        if (delBtn) delBtn.addEventListener('click', () => handleRemoveEmailsFromContacts(issueEmails));
+        const issueHost = inspectContent.querySelector('#mgSchIssueHost');
+        bindPaginatedContactListEvents(issueHost, `${schPrefix}_issue`, current.issueUsers.length, issueSize);
+        bindStatsIssueListControls(issueHost, current, current.issueUsers);
     }
 }

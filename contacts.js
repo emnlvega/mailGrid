@@ -2877,6 +2877,130 @@ async function batchAssignContactsCategory() {
     notifyStatus('Categoría asignada en lote');
 }
 
+function resolveContactIdFromBlockTrigger(target) {
+    const el = target.closest('[data-contact-id], [data-id], [data-record-id], tr, li, .contact-card, .record-card');
+    if (!el) return '';
+    return el.dataset.contactId || el.dataset.recordId || el.dataset.id || '';
+}
+
+function isBlockContactsButton(el) {
+    if (!el || el.closest('#contactFieldHelpModal')) return false;
+    if (el.id === 'batchBlockContactsButton') return true;
+    if (el.matches('[data-action="block-contact"], [data-contact-action="block"], .btn-block-contact')) return true;
+    const actionsWrap = el.closest('.rich-tile-actions');
+    if (actionsWrap) {
+        const btns = Array.from(actionsWrap.querySelectorAll('button'));
+        return btns.indexOf(el) === 1;
+    }
+    return false;
+}
+
+async function blockContactsToBlockedCategory(contactsList) {
+    const items = (Array.isArray(contactsList) ? contactsList : [contactsList]).filter(Boolean);
+    if (!items.length) return;
+
+    const blockedId = String(BLOCKED_CATEGORY_ID || '').trim();
+    if (!blockedId) return;
+
+    await runBatchWithProgress({
+        title: 'BLOQUEANDO',
+        items,
+        concurrency: 2,
+        chunkDelayMs: 700,
+        maxRetries: 5,
+        getLabel: contact => contact.email || contact.name || contact._id,
+        worker: contact => syncRecord('contacts', 'save', {
+            ...contact,
+            _id: contact._id,
+            categoryId: blockedId,
+            category_id: blockedId,
+            categoriaId: blockedId,
+            category: blockedId,
+            categoryIds: [blockedId],
+            blocked: true,
+            isBlocked: true,
+            active: false,
+            status: 'blocked'
+        })
+    });
+
+    const blockedSet = new Set(items.map(c => String(c._id)));
+    blockedSet.forEach(id => APP_STATE.selectedIds.contacts.delete(id));
+    APP_STATE.records.contacts = (APP_STATE.records.contacts || []).map(c => {
+        if (!blockedSet.has(String(c._id))) return c;
+        return {
+            ...c,
+            categoryId: blockedId,
+            category_id: blockedId,
+            categoriaId: blockedId,
+            category: blockedId,
+            categoryIds: [blockedId],
+            blocked: true,
+            isBlocked: true,
+            active: false,
+            status: 'blocked'
+        };
+    });
+
+    updateSelectionCounters();
+    renderRecordList('contacts');
+    renderRecordList('categories');
+    await syncRecord('contacts', 'list');
+    await syncRecord('categories', 'list');
+    renderRecordList('contacts');
+    renderRecordList('categories');
+    notifyStatus('Contactos bloqueados');
+}
+
+function bindContactBlockControls() {
+    if (window.__contactBlockControlsBound) return;
+    window.__contactBlockControlsBound = true;
+
+    document.getElementById('section-contacts')?.addEventListener('click', async ev => {
+        const btn = ev.target.closest('button');
+        if (!isBlockContactsButton(btn)) return;
+
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+
+        if (btn.id === 'batchBlockContactsButton') {
+            const ids = Array.from(APP_STATE.selectedIds.contacts);
+            if (!ids.length) return;
+            const targets = getSelectedContactsScope(ids);
+            const allBlocked = isBlockedContactsFilterActive() || targets.every(c => isContactInBlockedCategory(c));
+            const dialogResult = await showAppDialog({
+                variant: 'warning',
+                title: allBlocked ? 'Desbloquear contactos' : 'Bloquear contactos',
+                message: allBlocked
+                    ? `¿Desbloquear ${targets.length} contacto(s) seleccionados?`
+                    : `¿Bloquear ${targets.length} contacto(s) seleccionados?`,
+                confirmLabel: allBlocked ? 'Sí, desbloquear' : 'Sí, bloquear',
+                cancelLabel: 'Cancelar'
+            });
+            if (dialogResult !== 'ok') return;
+            if (allBlocked) {
+                APP_STATE.selectedIds.contacts.clear();
+                updateSelectionCounters();
+                await unblockContactsToUncategorized(targets);
+            } else {
+                await blockContactsToBlockedCategory(targets);
+            }
+            return;
+        }
+
+        const contactId = resolveContactIdFromBlockTrigger(btn);
+        if (!contactId) return;
+        const contact = (APP_STATE.records.contacts || []).find(c => String(c._id) === String(contactId));
+        if (!contact) return;
+        if (isContactInBlockedCategory(contact)) {
+            await unblockContactsToUncategorized([contact]);
+        } else {
+            await blockContactsToBlockedCategory([contact]);
+        }
+    }, true);
+}
+
 async function batchRemoveContactsCategory() {
     const ids = Array.from(APP_STATE.selectedIds.contacts);
     if (!ids.length) return;
@@ -3051,3 +3175,4 @@ document.getElementById('filterCategorySelect').addEventListener('change', () =>
 });
 
 initContactFieldHelpObserver();
+bindContactBlockControls();

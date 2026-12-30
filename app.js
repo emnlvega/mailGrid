@@ -237,6 +237,7 @@ function syncColorPresetActiveState(inputEl, containerEl) {
     });
 }
 
+
 function initColorPresets(containerId, inputId, colors) {
     const container = document.getElementById(containerId);
     const input = document.getElementById(inputId);
@@ -363,6 +364,8 @@ async function callBackend(route, payload, requiresToken = true, allowRetry = tr
         if (refreshed) {
             return callBackend(route, payload, requiresToken, false, retryAttempt);
         }
+        localStorage.removeItem(APP_CONFIG.sessionStorageKey);
+        APP_STATE.sessionToken = null;
     }
 
     if (res.status === 429 && retryAttempt < 6) {
@@ -394,6 +397,208 @@ async function authorizeUser(username) {
     } catch (err) {
         msgEl.textContent = 'ERROR';
     }
+}
+
+function getSchedule(options = {}) {
+    const opts = typeof options === 'string' ? { id: options } : (options || {});
+    const targetId = String(opts.id || opts.scheduleId || '').trim();
+    const includeDeleted = Boolean(opts.includeDeleted);
+    const onlyDeleted = Boolean(opts.onlyDeleted);
+    const filters = opts.filters || {};
+
+    const activeRaw = Array.isArray(APP_STATE.records?.schedules) ? APP_STATE.records.schedules : [];
+    const activeIds = new Set(
+        activeRaw.map(s => String(s.originalScheduleId || s._id || '').trim()).filter(Boolean)
+    );
+
+    const deletedRaw = Array.isArray(APP_STATE.DeletedSchedules)
+        ? APP_STATE.DeletedSchedules
+        : (Array.isArray(APP_STATE.deletedSchedules) ? APP_STATE.deletedSchedules : []);
+
+    const categories = APP_STATE.records?.categories || [];
+    const contacts = APP_STATE.records?.contacts || [];
+    const campaigns = APP_STATE.records?.campaigns || [];
+    const rawWebhookEvents = APP_STATE.records?.webhookEvents || APP_STATE.webhookEvents || [];
+
+    const statsBundle = typeof buildGlobalAndScheduleStats === 'function'
+        ? buildGlobalAndScheduleStats(
+            [...activeRaw, ...deletedRaw],
+            campaigns,
+            categories,
+            contacts,
+            rawWebhookEvents
+        )
+        : { sentEntries: [] };
+
+    const entryById = new Map(
+        (statsBundle.sentEntries || []).map(e => [String(e.scheduleId || '').trim(), e])
+    );
+
+    const normalizeWithStats = (sch, isDeletedFlag) => {
+        const keyId = String(sch.originalScheduleId || sch._id || '').trim();
+        const statsEntry = entryById.get(keyId) || entryById.get(String(sch._id || '').trim()) || null;
+        const rep = statsEntry ? statsEntry.recipientReport : null;
+        const metrics = statsEntry ? statsEntry.metrics : null;
+        const hasSentLogs = rep ? rep.sentCount > 0 : false;
+        let frozenArch = null;
+        if (isDeletedFlag && sch.archivedStats) {
+            try {
+                frozenArch = typeof sch.archivedStats === 'string'
+                    ? JSON.parse(sch.archivedStats)
+                    : sch.archivedStats;
+            } catch (_) {
+                frozenArch = null;
+            }
+        }
+        const hasFrozen = isDeletedFlag && (
+            sch.archivedSentCount !== undefined ||
+            sch.archivedTotalAudience !== undefined ||
+            (frozenArch && (frozenArch.sentCount !== undefined || frozenArch.total !== undefined))
+        );
+        const finalSent = hasFrozen
+            ? Number(sch.archivedSentCount ?? frozenArch?.sentCount ?? (rep ? rep.sentCount : 0))
+            : (rep ? rep.sentCount : (statsEntry ? 0 : (sch.stats?.sentCount ?? 0)));
+        const finalTotal = hasFrozen
+            ? Math.max(Number(sch.archivedTotalAudience ?? frozenArch?.total ?? (rep ? rep.total : 0)), finalSent)
+            : (rep ? rep.total : (statsEntry ? 0 : (sch.stats?.total ?? 0)));
+        const finalPending = hasFrozen
+            ? Math.max(0, finalTotal - finalSent)
+            : (rep ? rep.pendingCount : (statsEntry ? 0 : (sch.stats?.pendingCount ?? 0)));
+        const finalPct = finalTotal > 0 ? Math.min(100, Math.round((finalSent / finalTotal) * 100)) : (rep?.pct ?? 0);
+        const rawStatus = String(sch.status || '').toLowerCase();
+        const wasSent = rawStatus === 'sent' || Boolean(sch.__wasSent) || hasSentLogs;
+
+        const exportedStats = statsEntry
+            ? {
+                total: finalTotal,
+                sentCount: finalSent,
+                pendingCount: finalPending,
+                pct: finalPct,
+                sentList: rep ? rep.sentList : [],
+                pendingList: rep ? rep.pendingList : [],
+                delivered: metrics ? metrics.delivered : 0,
+                opens: statsEntry.effectiveOpens ?? (metrics ? metrics.opens : 0),
+                uniqueOpens: metrics ? metrics.uniqueOpens : 0,
+                clicks: metrics ? metrics.clicks : 0,
+                softBounces: metrics ? metrics.softBounces : 0,
+                hardBounces: metrics ? metrics.hardBounces : 0,
+                blocked: metrics ? metrics.blocked : 0,
+                unsubscribes: metrics ? metrics.unsubscribes : 0,
+                spam: metrics ? metrics.spam : 0,
+                deliveryRate: statsEntry.deliveryRate || '0%',
+                openRate: statsEntry.openRate || '0%',
+                clickRate: statsEntry.clickRate || '0%',
+                ctor: statsEntry.ctor || '0%',
+                unsubRate: statsEntry.unsubRate || '0%',
+                spamRate: statsEntry.spamRate || '0%'
+            }
+            : (sch.stats || null);
+
+        return {
+            ...sch,
+            _id: sch._id || sch.originalScheduleId || '',
+            status: isDeletedFlag
+                ? (onlyDeleted ? 'eliminado' : (wasSent ? 'sent' : 'eliminado'))
+                : (sch.status || 'pending'),
+            __isDeleted: isDeletedFlag,
+            __wasSent: wasSent,
+            stats: exportedStats,
+            recipientReport: rep || sch.recipientReport || null
+        };
+    };
+
+    const activeItems = onlyDeleted ? [] : activeRaw.map(sch => normalizeWithStats(sch, false));
+
+    const deletedItems = (!includeDeleted && !onlyDeleted)
+        ? []
+        : deletedRaw
+            .filter(sch => {
+                if (opts.skipActiveOverlap !== true) return true;
+                const key = String(sch.originalScheduleId || sch._id || '').trim();
+                return !key || !activeIds.has(key);
+            })
+            .map(sch => normalizeWithStats(sch, true));
+
+    let pool = [...activeItems, ...deletedItems];
+
+    if (filters.status) {
+        const stFilter = String(filters.status).toLowerCase();
+        pool = pool.filter(s => String(s.status || '').toLowerCase() === stFilter);
+    }
+    if (filters.campaignId) {
+        const cId = String(filters.campaignId).trim();
+        pool = pool.filter(s => String(s.campaignId || '').trim() === cId);
+    }
+    if (filters.rangeStart || filters.rangeEnd) {
+        const startMs = filters.rangeStart ? new Date(filters.rangeStart).getTime() : -Infinity;
+        const endMs = filters.rangeEnd ? new Date(filters.rangeEnd).getTime() : Infinity;
+        pool = pool.filter(s => {
+            const t = new Date(s.scheduledAt).getTime();
+            return !Number.isNaN(t) && t >= startMs && t <= endMs;
+        });
+    }
+
+    if (targetId) {
+        return pool.find(s =>
+            String(s._id || '').trim() === targetId ||
+            String(s.originalScheduleId || '').trim() === targetId
+        ) || null;
+    }
+
+    return pool;
+}
+
+async function loadAllRecords() {
+    const modelKeys = Object.keys(RECORD_MODELS);
+    await Promise.all(modelKeys.map(key => syncRecord(key, 'list')));
+    try {
+        const [whRes, logsRes, delCampRes] = await Promise.all([
+            callBackend('api', { entity: 'webhookEvents', action: 'list', payload: {} }),
+            callBackend('api', { entity: 'schedules', action: 'getWixLogs', payload: { limit: 10000, all: true } }),
+            callBackend('api', { entity: 'campaigns', action: 'listDeleted', payload: {} }).catch(() => ({ items: [] }))
+        ]);
+        const payload = logsRes && logsRes.data && typeof logsRes.data === 'object' && !Array.isArray(logsRes.data)
+            ? logsRes.data
+            : (logsRes || {});
+        const rawDeleted = Array.isArray(payload.deletedSchedules)
+            ? payload.deletedSchedules
+            : Array.isArray(payload.DeletedSchedules)
+                ? payload.DeletedSchedules
+                : [];
+        const rawDeletedCampaigns = Array.isArray(delCampRes?.items)
+            ? delCampRes.items
+            : (Array.isArray(payload.deletedCampaigns) ? payload.deletedCampaigns : []);
+
+        APP_STATE.records.webhookEvents = Array.isArray(whRes.items) ? whRes.items : [];
+        APP_STATE.DeletedSchedules = rawDeleted;
+        APP_STATE.deletedSchedules = rawDeleted;
+        APP_STATE.records.deletedSchedules = rawDeleted;
+        setDeletedCampaignsList(rawDeletedCampaigns);
+        APP_STATE.wixLogs = Array.isArray(payload.logs) ? payload.logs : [];
+        APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
+            Array.isArray(payload.campaignLogs) ? payload.campaignLogs : [],
+            getSchedule({ includeDeleted: true }),
+            APP_STATE.records.campaigns || [],
+            APP_STATE.records.webhookEvents || []
+        );
+        APP_STATE.records.sentCampaignLogs = APP_STATE.wixCampaignLogs;
+        APP_STATE.records.schedules = getSchedule({ includeDeleted: false });
+    } catch (err) {
+        APP_STATE.records.webhookEvents = [];
+        APP_STATE.DeletedSchedules = [];
+        APP_STATE.deletedSchedules = [];
+        APP_STATE.records.deletedSchedules = [];
+        setDeletedCampaignsList([]);
+    }
+    refreshSelectorOptions();
+    renderScheduleCampaignPicker();
+    renderScheduleSelectors();
+    await loadDailyEmailLimitSetting();
+    updateDailyQuotaFrontendUI();
+    syncBatchLimitWithRemaining(true);
+    renderWeeklyTimeline();
+    renderBuilderCanvas();
+    renderStatsSection();
 }
 
 function enhanceSidebarNavTiles() {
@@ -658,57 +863,6 @@ async function syncRecord(modelName, operation, payload = {}) {
     return response;
 }
 
-async function loadAllRecords() {
-    const modelKeys = Object.keys(RECORD_MODELS);
-    await Promise.all(modelKeys.map(key => syncRecord(key, 'list')));
-    try {
-        const [whRes, logsRes, delCampRes] = await Promise.all([
-            callBackend('api', { entity: 'webhookEvents', action: 'list', payload: {} }),
-            callBackend('api', { entity: 'schedules', action: 'getWixLogs', payload: { limit: 10000, all: true } }),
-            callBackend('api', { entity: 'campaigns', action: 'listDeleted', payload: {} }).catch(() => ({ items: [] }))
-        ]);
-        const payload = logsRes && logsRes.data && typeof logsRes.data === 'object' && !Array.isArray(logsRes.data)
-            ? logsRes.data
-            : (logsRes || {});
-        const rawDeleted = Array.isArray(payload.deletedSchedules)
-            ? payload.deletedSchedules
-            : Array.isArray(payload.DeletedSchedules)
-                ? payload.DeletedSchedules
-                : [];
-        const rawDeletedCampaigns = Array.isArray(delCampRes?.items)
-            ? delCampRes.items
-            : (Array.isArray(payload.deletedCampaigns) ? payload.deletedCampaigns : []);
-
-        APP_STATE.records.webhookEvents = Array.isArray(whRes.items) ? whRes.items : [];
-        APP_STATE.DeletedSchedules = rawDeleted;
-        APP_STATE.deletedSchedules = rawDeleted;
-        APP_STATE.records.deletedSchedules = rawDeleted;
-        setDeletedCampaignsList(rawDeletedCampaigns);
-        APP_STATE.wixLogs = Array.isArray(payload.logs) ? payload.logs : [];
-        APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
-            Array.isArray(payload.campaignLogs) ? payload.campaignLogs : [],
-            APP_STATE.records.schedules || [],
-            APP_STATE.records.campaigns || [],
-            APP_STATE.records.webhookEvents || []
-        );
-        APP_STATE.records.sentCampaignLogs = APP_STATE.wixCampaignLogs;
-    } catch (err) {
-        APP_STATE.records.webhookEvents = [];
-        APP_STATE.DeletedSchedules = [];
-        APP_STATE.deletedSchedules = [];
-        APP_STATE.records.deletedSchedules = [];
-        setDeletedCampaignsList([]);
-    }
-    refreshSelectorOptions();
-    renderScheduleCampaignPicker();
-    renderScheduleSelectors();
-    await loadDailyEmailLimitSetting();
-    updateDailyQuotaFrontendUI();
-    syncBatchLimitWithRemaining(true);
-    renderWeeklyTimeline();
-    renderBuilderCanvas();
-    renderStatsSection();
-}
 
 function normalizeEmail(str) {
     return String(str || '').trim().toLowerCase();
@@ -849,61 +1003,6 @@ async function batchBlockSelectedContacts() {
     await syncRecord('contacts', 'list');
     await syncRecord('categories', 'list');
     notifyStatus('Contactos bloqueados en lote');
-}
-
-function updateSelectionCounters() {
-    const count = APP_STATE.selectedIds.contacts.size;
-    document.getElementById('selectedCategoriesCount').textContent = `${APP_STATE.selectedIds.categories.size} sel`;
-    document.getElementById('selectedContactsCount').textContent = `${count} seleccionados`;
-
-    const batchDock = document.querySelector('.subscribers-batch-dock') || document.getElementById('contactsBatchBar');
-    if (batchDock) {
-        batchDock.classList.toggle('hidden-view', count === 0);
-        batchDock.style.setProperty('display', count === 0 ? 'none' : 'flex', 'important');
-        batchDock.style.setProperty('flex-direction', 'row', 'important');
-        batchDock.style.setProperty('align-items', 'center', 'important');
-        batchDock.style.setProperty('flex-wrap', 'wrap', 'important');
-        batchDock.style.setProperty('gap', '0.45rem', 'important');
-        batchDock.style.setProperty('justify-content', 'flex-start', 'important');
-
-        const controlsContainer = document.getElementById('contactsBatchControls') || batchDock;
-        const deleteBtn = document.getElementById('batchDeleteContactsButton');
-        const clearBtn = document.getElementById('clearContactsSelectionButton');
-
-        let blockBtn = document.getElementById('batchBlockContactsButton');
-        if (!blockBtn) {
-            blockBtn = document.createElement('button');
-            blockBtn.type = 'button';
-            blockBtn.id = 'batchBlockContactsButton';
-            blockBtn.innerHTML = '<i class="fa-solid fa-user-lock"></i><span>Bloquear</span>';
-            blockBtn.addEventListener('click', batchBlockSelectedContacts);
-        }
-
-        blockBtn.className = 'btn-teal btn-sm';
-        blockBtn.style.setProperty('border-color', '#ff1e1e', 'important');
-        blockBtn.style.setProperty('color', '#ff4d4d', 'important');
-        blockBtn.style.setProperty('white-space', 'nowrap', 'important');
-        blockBtn.style.setProperty('flex', '0 0 auto', 'important');
-        blockBtn.style.setProperty('width', 'auto', 'important');
-        blockBtn.style.setProperty('margin', '0', 'important');
-        blockBtn.style.setProperty('margin-left', '0', 'important');
-        blockBtn.style.setProperty('margin-right', '0', 'important');
-
-        if (deleteBtn && deleteBtn.parentElement === controlsContainer) {
-            deleteBtn.insertAdjacentElement('afterend', blockBtn);
-        } else if (clearBtn && clearBtn.parentElement === controlsContainer) {
-            controlsContainer.insertBefore(blockBtn, clearBtn);
-        } else {
-            controlsContainer.appendChild(blockBtn);
-        }
-
-        controlsContainer.querySelectorAll('button').forEach(btn => {
-            btn.style.setProperty('margin', '0', 'important');
-            btn.style.setProperty('margin-left', '0', 'important');
-            btn.style.setProperty('margin-right', '0', 'important');
-            btn.style.setProperty('flex', '0 0 auto', 'important');
-        });
-    }
 }
 
 function updateSelectionCounters() {
@@ -1782,16 +1881,22 @@ function openSingleContactDuplicateModal(values, existingContact) {
     `;
 
     const sel = document.getElementById('singleContactDupActionSelect');
+    let syncPos = null;
     const cleanup = () => {
         modal.classList.add('hidden-view');
         if (subscribersPanel) subscribersPanel.style.zIndex = '';
+        if (syncPos) {
+            window.removeEventListener('scroll', syncPos);
+            window.removeEventListener('resize', syncPos);
+            syncPos = null;
+        }
     };
 
     if (sel) {
         syncCustomDropdownFromSelect(sel);
         const wrap = sel.closest('.mg-dropdown, .custom-select-wrap, .dropdown, .select-wrap') || sel.parentElement;
         const menu = wrap?.querySelector('.mg-dropdown-menu, .custom-select-menu, .custom-select-options, .dropdown-menu, [role="listbox"]');
-        const syncPos = () => positionSingleContactDupDropdown(wrap, menu);
+        syncPos = () => positionSingleContactDupDropdown(wrap, menu);
         wrap?.addEventListener('click', () => requestAnimationFrame(syncPos));
         window.addEventListener('scroll', syncPos, { passive: true });
         window.addEventListener('resize', syncPos, { passive: true });

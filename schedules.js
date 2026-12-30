@@ -68,6 +68,8 @@ function extractScheduleInfoFromLogs(sch = {}, camp = null, logsList = APP_STATE
     const bounceEvents = [];
     const unsubEvents = [];
     const spamEvents = [];
+    let logSentCount = 0;
+    let logPendingCount;
 
     sentLogs.forEach(entry => {
         if (!entry || typeof entry !== 'object') return;
@@ -116,8 +118,8 @@ function extractScheduleInfoFromLogs(sch = {}, camp = null, logsList = APP_STATE
         } else if (lower.includes('enviados,')) {
             const m = text.match(/(\d+)\s+enviados,\s*(\d+)\s+pendientes/i);
             if (m) {
-                sch.__logSentCount = Math.max(Number(sch.__logSentCount || 0), Number(m[1] || 0));
-                sch.__logPendingCount = Number(m[2] || 0);
+                logSentCount = Math.max(logSentCount, Number(m[1] || 0));
+                logPendingCount = Number(m[2] || 0);
             }
         }
     });
@@ -142,64 +144,44 @@ function extractScheduleInfoFromLogs(sch = {}, camp = null, logsList = APP_STATE
         bounceEvents,
         unsubEvents,
         spamEvents,
-        logSentCount: Number(sch.__logSentCount || 0),
-        logPendingCount: sch.__logPendingCount
+        logSentCount,
+        logPendingCount
     };
 }
 
 function getScheduleAudienceProgress(sch = {}) {
-    const catIds = parseJsonArraySafe(sch.categoryIds).map(String);
-    const targetSet = new Set(catIds);
-    const contacts = APP_STATE.records.contacts || [];
-    const matched = contacts.filter(c => {
-        if (c.active === false) return false;
-        const st = String(c.status || '').trim().toLowerCase();
-        if (st && st !== 'active' && ['bounced', 'unsubscribed', 'invalid', 'spam'].includes(st)) return false;
-        if (!targetSet.size) return false;
-        const cCats = Array.from(getContactCategoryIds(c)).map(String);
-        return cCats.some(id => targetSet.has(id));
-    });
-
-    const camp = typeof resolveCampaignWithSnapshot === 'function'
-        ? resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null)
-        : ((APP_STATE.records.campaigns || []).find(c => String(c._id) === String(sch.campaignId)) || null);
-    const logInfo = extractScheduleInfoFromLogs(sch, camp, APP_STATE.wixLogs || []);
-
-    const schId = String(sch._id || sch.originalScheduleId || '').trim();
-    const campLogs = Array.isArray(APP_STATE.wixCampaignLogs) ? APP_STATE.wixCampaignLogs : [];
-    const matchedCampLog = schId
-        ? campLogs.find(entry => {
-            if (!entry) return false;
-            if (String(entry.scheduleId || '').trim() === schId) return true;
-            return Array.isArray(entry.batchScheduleIds) && entry.batchScheduleIds.map(String).includes(schId);
-        })
-        : null;
-
-    const sentSet = new Set([
-        ...logInfo.sentEmails,
-        ...parseJsonArraySafe(matchedCampLog?.recipientLogs)
-            .filter(l => !l.status || ['sent', 'delivered'].includes(String(l.status).toLowerCase()))
-            .map(l => String(l.email || '').trim().toLowerCase())
-            .filter(Boolean)
-    ]);
-
-    let sentMatched = 0;
-    matched.forEach(c => {
-        const em = String(c.email || '').trim().toLowerCase();
-        if (em && sentSet.has(em)) sentMatched++;
-    });
-
-    const isMarkedSent = String(sch.status || '').toLowerCase() === 'sent';
-    const total = Math.max(matched.length, sentSet.size, Number(matchedCampLog?.totalAttempted || 0));
-    let sent = Math.max(sentMatched, sentSet.size, logInfo.logSentCount, Number(matchedCampLog?.sentCount || 0));
-
-    if (isMarkedSent && total > 0 && sent < total && logInfo.logPendingCount === 0) {
-        sent = total;
+    if (sch && sch.recipientReport && typeof sch.recipientReport === 'object') {
+        const rep = sch.recipientReport;
+        const total = Number(rep.total || 0);
+        const sent = Number(rep.sentCount || 0);
+        const pending = Number(rep.pendingCount || 0);
+        const pct = Number(rep.pct ?? (total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0));
+        return { total, sent, pending, pct, logInfo: null, stats: sch.stats || null };
     }
 
-    const pending = isMarkedSent && logInfo.logPendingCount === 0 ? 0 : Math.max(0, total - sent);
-    const pct = total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0;
-    return { total, sent, pending, pct, logInfo };
+    if (sch && sch.stats && typeof sch.stats === 'object') {
+        const st = sch.stats;
+        const total = Number(st.total || 0);
+        const sent = Number(st.sentCount || 0);
+        const pending = Number(st.pendingCount || 0);
+        const pct = Number(st.pct ?? (total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0));
+        return { total, sent, pending, pct, logInfo: null, stats: st };
+    }
+
+    const allSchedules = getSchedule({ includeDeleted: true });
+    if (typeof buildScheduleRecipientReport === 'function') {
+        const rep = buildScheduleRecipientReport(sch, APP_STATE.records.contacts || [], allSchedules);
+        return {
+            total: rep.total,
+            sent: rep.sentCount,
+            pending: rep.pendingCount,
+            pct: rep.pct,
+            logInfo: null,
+            stats: null
+        };
+    }
+
+    return { total: 0, sent: 0, pending: 0, pct: 0, logInfo: null, stats: null };
 }
 
 function syncBatchLimitWithRemaining(force = false) {
@@ -1709,7 +1691,6 @@ function renderScheduleSelectors() {
 
     syncHoursClockAndPeriodLayout(hourWrap);
     syncTestButtonVisibility();
-    if (typeof updateScheduleTestButtonVisibility === 'function') updateScheduleTestButtonVisibility();
 }
 
 async function createSchedulesFromSelection() {
@@ -1779,7 +1760,7 @@ async function createSchedulesFromSelection() {
     };
 
     if (editId) {
-        const existing = (APP_STATE.records.schedules || []).find(s => String(s._id) === editId);
+        const existing = getSchedule({ id: editId, includeDeleted: true });
         const preservedLogs = existing?.sentLogs || '[]';
         const prog = existing ? getScheduleAudienceProgress({ ...existing, categoryIds }) : { pending: 1 };
         const nextStatus = prog.pending > 0 ? 'pending' : (existing?.status || 'sent');
@@ -1814,7 +1795,7 @@ async function cloneScheduleSingle(sch, daysOffset = 7) {
 }
 
 async function cloneWeekSchedulesToNextWeek() {
-    const all = APP_STATE.records.schedules || [];
+    const all = getSchedule();
     if (!all.length) {
         notifyStatus('No hay schedules para clonar');
         return;
@@ -1881,9 +1862,8 @@ async function clearSchedulesForDay(dayIndexFromMonday) {
     const dayStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayIndexFromMonday, 0, 0, 0, 0);
     const dayEnd = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayIndexFromMonday, 23, 59, 59, 999);
 
-    const targets = (APP_STATE.records.schedules || []).filter(s => {
-        const dt = new Date(s.scheduledAt);
-        return dt >= dayStart && dt <= dayEnd;
+    const targets = getSchedule({
+        filters: { rangeStart: dayStart.toISOString(), rangeEnd: dayEnd.toISOString() }
     });
 
     for (const sch of targets) {
@@ -1898,9 +1878,8 @@ async function clearEntireWeekSchedules() {
     const weekStart = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate(), 0, 0, 0, 0);
     const weekEnd = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59, 999);
 
-    const targets = (APP_STATE.records.schedules || []).filter(sch => {
-        const dt = new Date(sch.scheduledAt);
-        return dt >= weekStart && dt <= weekEnd;
+    const targets = getSchedule({
+        filters: { rangeStart: weekStart.toISOString(), rangeEnd: weekEnd.toISOString() }
     });
 
     for (const sch of targets) {
@@ -1952,16 +1931,10 @@ function getLocalSentTodayCount() {
         });
     };
 
-    const schedules = Array.isArray(APP_STATE.records?.schedules) ? APP_STATE.records.schedules : [];
-    schedules.forEach((sch, i) => {
-        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || `sch_${i}`, sch?.scheduledAt || '');
-    });
-
-    const deletedSchedules = Array.isArray(APP_STATE.DeletedSchedules)
-        ? APP_STATE.DeletedSchedules
-        : (Array.isArray(APP_STATE.deletedSchedules) ? APP_STATE.deletedSchedules : []);
-    deletedSchedules.forEach((sch, i) => {
-        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || sch?.originalScheduleId || `del_${i}`, sch?.deletedAt || sch?.scheduledAt || '');
+    const allSchedules = getSchedule({ includeDeleted: true, skipActiveOverlap: false });
+    allSchedules.forEach((sch, i) => {
+        const fallback = sch?.__isDeleted ? (sch?.deletedAt || sch?.scheduledAt || '') : (sch?.scheduledAt || '');
+        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || sch?.originalScheduleId || `sch_${i}`, fallback);
     });
 
     const campaignLogs = Array.isArray(APP_STATE.wixCampaignLogs)
@@ -1984,6 +1957,9 @@ function getLocalSentTodayCount() {
 }
 
 function getScheduleNextBatchEstimate(sch = {}, prog = {}) {
+    if (sch && sch.nextBatchCount !== undefined && sch.nextBatchCount !== null) {
+        return Math.max(0, Number(sch.nextBatchCount || 0));
+    }
     const pending = Number(prog.pending || 0);
     if (pending <= 0) return 0;
 
@@ -2064,38 +2040,8 @@ function renderAllSchedulesList() {
     const pagerState = getSchedulePaginationState();
     const pageSize = Number(pagerState.allPageSize || 8);
 
-    const activeSchedules = (APP_STATE.records.schedules || []).map(sch => ({
-        ...sch,
-        __isDeleted: false,
-        __wasSent: String(sch.status || '').toLowerCase() === 'sent'
-    }));
-    const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
-        ? APP_STATE.DeletedSchedules
-        : Array.isArray(APP_STATE.deletedSchedules)
-            ? APP_STATE.deletedSchedules
-            : [];
-    const deletedSchedules = rawDeleted.map(sch => {
-        let parsedLogs = [];
-        try {
-            parsedLogs = typeof sch.sentLogs === 'string'
-                ? JSON.parse(sch.sentLogs || '[]')
-                : (Array.isArray(sch.sentLogs) ? sch.sentLogs : []);
-        } catch (e) {
-            parsedLogs = [];
-        }
-        const hasSentEntry = Array.isArray(parsedLogs) && parsedLogs.some(l => {
-            const st = String((l && l.status) || '').toLowerCase();
-            return !st || st === 'sent' || st === 'delivered';
-        });
-        const wasSent = String(sch.status || '').toLowerCase() === 'sent' || hasSentEntry;
-        return {
-            ...sch,
-            _id: sch._id || sch.originalScheduleId || `deleted-${sch.deletedAt || ''}`,
-            status: 'eliminado',
-            __isDeleted: true,
-            __wasSent: wasSent
-        };
-    });
+    const activeSchedules = getSchedule();
+    const deletedSchedules = getSchedule({ onlyDeleted: true });
 
     const activeFilters = new Set(
         Array.isArray(APP_STATE.scheduleStatusFilters) && APP_STATE.scheduleStatusFilters.length
@@ -2248,7 +2194,8 @@ function renderAllSchedulesList() {
         const prog = getScheduleAudienceProgress(sch);
         const nextBatch = getScheduleNextBatchEstimate(sch, prog);
         const failedLen = getFailedScheduleEmails(sch).length;
-        return `${sch._id}:${sch.__isDeleted}:${sch.__wasSent}:${sch.name || ''}:${sch._createdDate || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${nextBatch}:${failedLen}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+        const st = sch.stats || {};
+        return `${sch._id}:${sch.__isDeleted}:${sch.__wasSent}:${sch.name || ''}:${sch._createdDate || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${sch.batchLimit}:${prog.sent}/${prog.total}:${nextBatch}:${failedLen}:${st.delivered || 0}:${st.opens || 0}:${st.clicks || 0}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
 
     if (container.dataset.renderedSig === sig && container.querySelectorAll('.rich-tile').length === pageSchedules.length) {
@@ -2270,8 +2217,9 @@ function renderAllSchedulesList() {
         const campColor = (camp && camp.color) || '#34d399';
         const comp = getCompanyMeta(camp && camp.company);
         const catIds = JSON.parse(sch.categoryIds || '[]');
+        const categoryById = new Map((APP_STATE.records.categories || []).map(c => [String(c._id), c]));
         const catNames = catIds
-            .map(id => (APP_STATE.records.categories || []).find(c => c._id === id))
+            .map(id => categoryById.get(String(id)))
             .filter(c => {
                 if (!c) return false;
                 const cId = String(c._id || '').trim();
@@ -2285,6 +2233,7 @@ function renderAllSchedulesList() {
         const batchCfg = getScheduleBatchConfig(sch);
         const prog = getScheduleAudienceProgress(sch);
         const nextBatch = getScheduleNextBatchEstimate(sch, prog);
+        const stMetrics = sch.stats || prog.stats || {};
         const isTest = Boolean(sch.isTestCampaign || sch.isTest);
         const isDeleted = Boolean(sch.__isDeleted);
         const wasSent = Boolean(sch.__wasSent);
@@ -2383,7 +2332,7 @@ function renderAllSchedulesList() {
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.25rem;flex-wrap:wrap;margin-bottom:0.18rem;">
                 <span class="mono-tag">${prog.sent}/${prog.total} (${prog.pct}%)</span>
                 <span class="mono-tag">Pend: ${prog.pending}</span>
-                <span class="mono-tag">Lot: ${nextBatch}</span>
+                <span class="mono-tag">Rec:${stMetrics.delivered || 0} · Op:${stMetrics.opens || 0} · Cl:${stMetrics.clicks || 0}</span>
             </div>
             <div style="width:100%;height:5px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
                 <div style="width:${prog.pct}%;height:100%;background:${accentColor};transition:width 0.25s ease;"></div>
@@ -2502,42 +2451,10 @@ function renderWeeklyTimeline() {
     const monday = getWeekMonday(weekOffset);
     const dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 
-    const activeSchedules = (APP_STATE.records.schedules || []).map(sch => ({
-        ...sch,
-        __isDeleted: false
-    }));
-    const activeIds = new Set(
-        activeSchedules.map(s => String(s.originalScheduleId || s._id || '').trim()).filter(Boolean)
+    const activeSchedules = getSchedule();
+    const sentArchivedSchedules = getSchedule({ onlyDeleted: true, skipActiveOverlap: true }).filter(
+        sch => sch.__wasSent
     );
-    const rawDeleted = Array.isArray(APP_STATE.DeletedSchedules)
-        ? APP_STATE.DeletedSchedules
-        : Array.isArray(APP_STATE.deletedSchedules)
-            ? APP_STATE.deletedSchedules
-            : [];
-    const sentArchivedSchedules = rawDeleted
-        .filter(sch => {
-            const key = String(sch.originalScheduleId || sch._id || '').trim();
-            if (key && activeIds.has(key)) return false;
-            let parsedLogs = [];
-            try {
-                parsedLogs = typeof sch.sentLogs === 'string'
-                    ? JSON.parse(sch.sentLogs || '[]')
-                    : (Array.isArray(sch.sentLogs) ? sch.sentLogs : []);
-            } catch (e) {
-                parsedLogs = [];
-            }
-            const hasSentEntry = Array.isArray(parsedLogs) && parsedLogs.some(l => {
-                const st = String((l && l.status) || '').toLowerCase();
-                return !st || st === 'sent' || st === 'delivered';
-            });
-            return String(sch.status || '').toLowerCase() === 'sent' || hasSentEntry;
-        })
-        .map(sch => ({
-            ...sch,
-            _id: sch.originalScheduleId || sch._id || `deleted-${sch.deletedAt || ''}`,
-            status: 'sent',
-            __isDeleted: true
-        }));
 
     const schedules = [...activeSchedules, ...sentArchivedSchedules].sort((a, b) =>
         new Date(a.scheduledAt) - new Date(b.scheduledAt)
@@ -2551,7 +2468,8 @@ function renderWeeklyTimeline() {
     const sig = `${weekOffset}|${weekPagesSig}|` + schedules.map(sch => {
         const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
         const prog = getScheduleAudienceProgress(sch);
-        return `${sch._id}:${sch.__isDeleted}:${sch.name || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${prog.pending}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
+        const st = sch.stats || {};
+        return `${sch._id}:${sch.__isDeleted}:${sch.name || ''}:${sch.scheduledAt}:${sch.status}:${sch.categoryIds}:${prog.sent}/${prog.total}:${prog.pending}:${st.delivered || 0}:${st.opens || 0}:${st.clicks || 0}:${camp ? `${camp.title}:${camp.color}:${camp.company}:${computeContentHash(camp.htmlContent || '')}` : 'none'}`;
     }).join('|');
 
     const attachToolbar = (card, sch) => {
@@ -2786,6 +2704,7 @@ function renderWeeklyTimeline() {
             const dt = new Date(sch.scheduledAt);
             const camp = resolveCampaignWithSnapshot(sch.campaignId, sch.campaignTitle || sch.name || '', sch.campaignSnapshot || null);
             const prog = getScheduleAudienceProgress(sch);
+            const stMetrics = sch.stats || prog.stats || {};
             const statusLower = String(sch.status || '').toLowerCase();
             const isCompleted = statusLower === 'sent' || (prog.total > 0 && prog.pending === 0);
             const campColor = (camp && camp.color) || '#34d399';
@@ -2861,7 +2780,7 @@ function renderWeeklyTimeline() {
             const catsEl = document.createElement('div');
             catsEl.className = 'timeline-event-cats';
             catsEl.style.cssText = 'position:relative;z-index:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;';
-            catsEl.textContent = `${catNames || 'Todas'} · ${prog.sent}/${prog.total} (${prog.pct}%) · ${isCompleted ? 'sent' : (sch.status || 'pending')}`;
+            catsEl.textContent = `${catNames || 'Todas'} · ${prog.sent}/${prog.total} (${prog.pct}%) · Op:${stMetrics.opens || 0} · Cl:${stMetrics.clicks || 0} · ${isCompleted ? 'sent' : (sch.status || 'pending')}`;
 
             evCard.appendChild(headRow);
             evCard.appendChild(titleEl);
@@ -3026,6 +2945,7 @@ async function sendTestAdminButtonClick() {
             const allListEl = document.getElementById('allSchedulesListContainer');
             if (timelineEl) timelineEl.dataset.renderedSig = '';
             if (allListEl) allListEl.dataset.renderedSig = '';
+            refreshSelectorOptions();
             renderWeeklyTimeline();
             renderStatsSection();
         }
