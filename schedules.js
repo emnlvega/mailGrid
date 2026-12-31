@@ -305,48 +305,197 @@ async function loadDailyEmailLimitSetting() {
     }
 }
 
-async function saveDailyEmailLimitSetting() {
-    const input = document.getElementById('globalDailyLimitInput');
-    const raw = Number(input?.value);
-    const cleanVal = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 300;
+
+
+function getQuotaMode() {
+    const mode = String(APP_STATE.quotaMode || localStorage.getItem('mailgrid_quota_mode') || 'monthly').toLowerCase();
+    return mode === 'daily' ? 'daily' : 'monthly';
+}
+
+function setQuotaMode(mode) {
+    APP_STATE.quotaMode = mode === 'daily' ? 'daily' : 'monthly';
+    localStorage.setItem('mailgrid_quota_mode', APP_STATE.quotaMode);
+}
+
+function getLocalSentInPeriodCount(mode = getQuotaMode()) {
+    const now = new Date();
+    const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Tijuana';
+    const isMonthly = mode === 'monthly';
+
+    const getPeriodKey = rawDate => {
+        if (!rawDate) return '';
+        const dt = new Date(rawDate);
+        if (Number.isNaN(dt.getTime())) return '';
+        const key = getDateKeyInZone(dt, localZone) || getDateKeyInZone(dt, 'America/Tijuana');
+        return isMonthly ? key.slice(0, 7) : key;
+    };
+
+    const targetLocal = isMonthly
+        ? (getDateKeyInZone(now, localZone) || '').slice(0, 7)
+        : getDateKeyInZone(now, localZone);
+    const targetTj = isMonthly
+        ? (getDateKeyInZone(now, 'America/Tijuana') || '').slice(0, 7)
+        : getDateKeyInZone(now, 'America/Tijuana');
+
+    const seenKeys = new Set();
+    let total = 0;
+
+    const matchesPeriod = rawDate => {
+        const k = getPeriodKey(rawDate);
+        return (targetLocal && k === targetLocal) || (targetTj && k === targetTj);
+    };
+
+    const parseLogs = raw => {
+        if (typeof raw === 'string') {
+            try {
+                return JSON.parse(raw || '[]');
+            } catch (_) {
+                return [];
+            }
+        }
+        return Array.isArray(raw) ? raw : [];
+    };
+
+    const addFromLogs = (logs, sourceId, fallbackDate = '') => {
+        const list = Array.isArray(logs) ? logs : [];
+        list.forEach((entry, idx) => {
+            if (!entry || typeof entry !== 'object') return;
+            const status = String(entry.status || 'sent').trim().toLowerCase();
+            if (status && !['sent', 'delivered'].includes(status)) return;
+            const rawDate = entry.sentAt || entry.date || entry.timestamp || entry.createdAt || fallbackDate || '';
+            if (!matchesPeriod(rawDate)) return;
+            const count = Number(entry.count ?? entry.sentCount ?? entry.totalSent ?? 1);
+            const cleanCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
+            const key = String(entry.batchId || entry.logId || entry._id || `${sourceId}:${entry.email || ''}:${rawDate}:${idx}`);
+            if (seenKeys.has(key)) return;
+            seenKeys.add(key);
+            total += cleanCount;
+        });
+    };
+
+    const allSchedules = getSchedule({ includeDeleted: true, skipActiveOverlap: false });
+    allSchedules.forEach((sch, i) => {
+        const fallback = sch?.__isDeleted ? (sch?.deletedAt || sch?.scheduledAt || '') : (sch?.scheduledAt || '');
+        addFromLogs(parseLogs(sch?.sentLogs), sch?._id || sch?.originalScheduleId || `sch_${i}`, fallback);
+    });
+
+    const campaignLogs = Array.isArray(APP_STATE.wixCampaignLogs)
+        ? APP_STATE.wixCampaignLogs
+        : (Array.isArray(APP_STATE.records?.sentCampaignLogs) ? APP_STATE.records.sentCampaignLogs : []);
+    campaignLogs.forEach((batch, i) => {
+        if (!batch) return;
+        const recipients = parseLogs(batch.recipientLogs);
+        if (recipients.length) {
+            addFromLogs(recipients, batch?._id || `batch_${i}`, batch?.sentAt || '');
+        } else if (Number(batch.sentCount || 0) > 0) {
+            addFromLogs([{
+                sentAt: batch.sentAt,
+                count: Number(batch.sentCount || 0)
+            }], batch?._id || `batch_sum_${i}`, batch?.sentAt || '');
+        }
+    });
+
+    return total;
+}
+
+function getDailyQuotaFrontendSummary() {
+    const mode = getQuotaMode();
+    const isMonthly = mode === 'monthly';
+    const rawLimit = isMonthly
+        ? Number(document.getElementById('globalMonthlyLimitInput')?.value ?? APP_STATE.monthlyEmailLimit ?? 9000)
+        : Number(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 0 ? Math.floor(rawLimit) : (isMonthly ? 9000 : 300);
+    const sent = getLocalSentInPeriodCount(mode);
+    const remaining = limit > 0 ? Math.max(0, limit - sent) : Infinity;
+    return { mode, isMonthly, dailyLimit: limit, monthlyLimit: limit, sentToday: sent, sentInPeriod: sent, remaining };
+}
+
+async function loadQuotaLimitSettings() {
+    const mode = getQuotaMode();
+    const cacheKey = mode === 'monthly' ? 'mailgrid_monthly_email_limit' : 'mailgrid_daily_email_limit';
+    const cachedRaw = Number(localStorage.getItem(cacheKey));
+    const hasCached = Number.isFinite(cachedRaw) && cachedRaw >= 0;
+
+    const applyValue = val => {
+        if (mode === 'monthly') {
+            APP_STATE.monthlyEmailLimit = Math.floor(val);
+            localStorage.setItem('mailgrid_monthly_email_limit', String(APP_STATE.monthlyEmailLimit));
+            const input = document.getElementById('globalMonthlyLimitInput');
+            if (input && document.activeElement !== input) input.value = String(APP_STATE.monthlyEmailLimit);
+        } else {
+            APP_STATE.dailyEmailLimit = Math.floor(val);
+            localStorage.setItem('mailgrid_daily_email_limit', String(APP_STATE.dailyEmailLimit));
+            const input = document.getElementById('globalDailyLimitInput');
+            if (input && document.activeElement !== input) input.value = String(APP_STATE.dailyEmailLimit);
+        }
+        updateDailyQuotaFrontendUI();
+        syncBatchLimitWithRemaining(true);
+    };
+
     try {
         const res = await callBackend('api', {
             entity: 'systemSettings',
-            action: 'setDailyLimit',
-            payload: { dailyLimit: cleanVal, limitValue: cleanVal }
+            action: mode === 'monthly' ? 'getMonthlyLimit' : 'getDailyLimit',
+            payload: {}
+        });
+        const backendVal = extractDailyLimitValue(res);
+        if (backendVal !== null) {
+            applyValue(backendVal);
+            return;
+        }
+    } catch (_) {}
+
+    applyValue(hasCached ? cachedRaw : (mode === 'monthly' ? (APP_STATE.monthlyEmailLimit ?? 9000) : (APP_STATE.dailyEmailLimit ?? 300)));
+}
+
+async function saveDailyEmailLimitSetting() {
+    const mode = getQuotaMode();
+    const isMonthly = mode === 'monthly';
+    const input = document.getElementById(isMonthly ? 'globalMonthlyLimitInput' : 'globalDailyLimitInput');
+    const raw = Number(input?.value);
+    const cleanVal = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : (isMonthly ? 9000 : 300);
+    try {
+        const res = await callBackend('api', {
+            entity: 'systemSettings',
+            action: isMonthly ? 'setMonthlyLimit' : 'setDailyLimit',
+            payload: isMonthly
+                ? { monthlyLimit: cleanVal, limitValue: cleanVal }
+                : { dailyLimit: cleanVal, limitValue: cleanVal }
         });
         const backendSaved = extractDailyLimitValue(res);
         const savedLimit = backendSaved !== null ? backendSaved : cleanVal;
-        APP_STATE.dailyEmailLimit = savedLimit;
-        localStorage.setItem('mailgrid_daily_email_limit', String(savedLimit));
-        localStorage.setItem('mailgrid_daily_email_limit_override', JSON.stringify({ value: savedLimit, ts: Date.now() }));
+        if (isMonthly) {
+            APP_STATE.monthlyEmailLimit = savedLimit;
+            localStorage.setItem('mailgrid_monthly_email_limit', String(savedLimit));
+        } else {
+            APP_STATE.dailyEmailLimit = savedLimit;
+            localStorage.setItem('mailgrid_daily_email_limit', String(savedLimit));
+        }
         if (input) input.value = String(savedLimit);
         const batchInput = document.getElementById('scheduleBatchLimitInput');
         if (batchInput) batchInput.value = String(savedLimit);
         updateDailyQuotaFrontendUI();
-        notifyStatus(`Límite diario guardado: ${savedLimit === 0 ? 'Ilimitado' : savedLimit}`);
+        notifyStatus(`Límite ${isMonthly ? 'mensual' : 'diario'} guardado: ${savedLimit === 0 ? 'Ilimitado' : savedLimit}`);
     } catch (err) {
         notifyStatus('ERROR');
     }
 }
 
-function getDailyQuotaFrontendSummary() {
-    const rawLimit = Number(document.getElementById('globalDailyLimitInput')?.value ?? APP_STATE.dailyEmailLimit ?? 300);
-    const dailyLimit = Number.isFinite(rawLimit) && rawLimit >= 0 ? Math.floor(rawLimit) : 300;
-    const sentToday = getLocalSentTodayCount();
-    const remaining = dailyLimit > 0 ? Math.max(0, dailyLimit - sentToday) : Infinity;
-    return { dailyLimit, sentToday, remaining };
-}
-
 function updateDailyQuotaFrontendUI() {
-    const { dailyLimit, sentToday, remaining } = getDailyQuotaFrontendSummary();
+    const { isMonthly, dailyLimit, sentInPeriod, remaining } = getDailyQuotaFrontendSummary();
     const remEl = document.getElementById('dailyLimitRemainingLabel');
+    const modeLabelEl = document.getElementById('quotaModeLabel');
+    const toggleBtn = document.getElementById('quotaModeToggleBtn');
+
+    if (modeLabelEl) modeLabelEl.textContent = isMonthly ? 'Limite mensual' : 'Limite diario';
+    if (toggleBtn) toggleBtn.textContent = isMonthly ? 'Mes' : 'Día';
     if (remEl) {
         remEl.textContent = dailyLimit > 0 ? `${remaining}/` : '∞/';
-        remEl.title = `Enviados hoy: ${sentToday} · Restantes: ${dailyLimit > 0 ? remaining : 'ilimitado'}`;
+        remEl.title = `Enviados en el ${isMonthly ? 'mes' : 'día'}: ${sentInPeriod} · Restantes: ${dailyLimit > 0 ? remaining : 'ilimitado'}`;
     }
 
-    const input = document.getElementById('globalDailyLimitInput');
+    const activeInputId = isMonthly ? 'globalMonthlyLimitInput' : 'globalDailyLimitInput';
+    const input = document.getElementById(activeInputId);
     if (input && document.activeElement !== input) {
         input.value = String(dailyLimit);
     }
@@ -367,13 +516,14 @@ function updateDailyQuotaFrontendUI() {
     const cleanBatch = Math.floor(batchVal);
     if (cleanBatch > remaining) {
         const overflow = cleanBatch - remaining;
-        warnEl.textContent = `Solo se enviarán ${remaining} hoy; ${overflow} pasarán al siguiente momento disponible.`;
+        warnEl.textContent = `Solo se enviarán ${remaining} en este ${isMonthly ? 'mes' : 'día'}; ${overflow} pasarán al siguiente momento disponible.`;
         warnEl.classList.remove('hidden-view');
     } else {
         warnEl.textContent = '';
         warnEl.classList.add('hidden-view');
     }
 }
+
 
 const SCHEDULE_FIELD_HELP = {
     name: {
@@ -562,16 +712,19 @@ function attachScheduleFieldHelpIcons() {
 }
 
 function ensureScheduleBatchControls() {
-    const defaultLimit = String(APP_STATE.dailyEmailLimit ?? 300);
+    const mode = getQuotaMode();
+    const isMonthly = mode === 'monthly';
+    const defaultLimit = String(isMonthly ? (APP_STATE.monthlyEmailLimit ?? 9000) : (APP_STATE.dailyEmailLimit ?? 300));
     const panel = document.querySelector('#section-schedules .compact-panel');
 
     document.getElementById('scheduleRecurringTotalBox')?.remove();
 
     const dailyBoxHtml = `
-        <div id="scheduleTopDailyLimitBox" style="display:inline-flex;align-items:center;gap:0.12rem;max-width:170px;margin-left:auto;">
-            <span class="mono-tag" style="white-space:nowrap;font-size:0.65rem;margin-right:0.25rem;">Limite diario</span>
-            <span id="dailyLimitRemainingLabel" class="mono-tag" style="font-size:0.74rem;color:var(--text-muted);line-height:1;">300/</span>
-            <input type="number" id="globalDailyLimitInput" class="grid-input" min="0" step="50" value="${defaultLimit}" style="width:54px;padding:0.15rem 0.1rem;font-size:0.74rem;background:transparent;border:none;box-shadow:none;color:var(--text-muted);">
+        <div id="scheduleTopDailyLimitBox" style="display:inline-flex;align-items:center;gap:0.2rem;max-width:230px;margin-left:auto;">
+            <span id="quotaModeLabel" class="mono-tag" style="white-space:nowrap;font-size:0.65rem;margin-right:0.2rem;">${isMonthly ? 'Limite mensual' : 'Limite diario'}</span>
+            <button type="button" id="quotaModeToggleBtn" class="btn-teal btn-sm" style="padding:0.1rem 0.35rem;font-size:0.65rem;">${isMonthly ? 'Mes' : 'Día'}</button>
+            <span id="dailyLimitRemainingLabel" class="mono-tag" style="font-size:0.74rem;color:var(--text-muted);line-height:1;">${defaultLimit}/</span>
+            <input type="number" id="${isMonthly ? 'globalMonthlyLimitInput' : 'globalDailyLimitInput'}" class="grid-input" min="0" step="50" value="${defaultLimit}" style="width:64px;padding:0.15rem 0.1rem;font-size:0.74rem;background:transparent;border:none;box-shadow:none;color:var(--text-muted);">
         </div>
     `;
 
@@ -589,12 +742,19 @@ function ensureScheduleBatchControls() {
             if (headerRow) headerRow.appendChild(dailyBox);
         }
 
-        const topDailyInput = document.getElementById('globalDailyLimitInput');
-        if (topDailyInput) {
-            topDailyInput.addEventListener('change', saveDailyEmailLimitSetting);
-            topDailyInput.addEventListener('blur', saveDailyEmailLimitSetting);
-            topDailyInput.addEventListener('input', updateDailyQuotaFrontendUI);
+        const topLimitInput = document.getElementById(isMonthly ? 'globalMonthlyLimitInput' : 'globalDailyLimitInput');
+        if (topLimitInput) {
+            topLimitInput.addEventListener('change', saveDailyEmailLimitSetting);
+            topLimitInput.addEventListener('blur', saveDailyEmailLimitSetting);
+            topLimitInput.addEventListener('input', updateDailyQuotaFrontendUI);
         }
+
+        document.getElementById('quotaModeToggleBtn')?.addEventListener('click', async () => {
+            setQuotaMode(getQuotaMode() === 'monthly' ? 'daily' : 'monthly');
+            document.getElementById('scheduleTopDailyLimitBox')?.remove();
+            ensureScheduleBatchControls();
+            await loadQuotaLimitSettings();
+        });
     }
 
     const sideTarget =
@@ -2217,13 +2377,19 @@ async function runScheduleNow(sch) {
         notifyStatus(`Aviso: variables sin ejemplo (${missing.join(', ')})`);
     }
 
+    const batchCfg = getScheduleBatchConfig(sch);
+    const prog = getScheduleAudienceProgress(sch);
+    const batchSize = batchCfg.batchLimit > 0 ? batchCfg.batchLimit : Math.max(1, prog.pending);
+
     try {
-        notifyStatus('Ejecutando schedule ahora...');
+        notifyStatus('Ejecutando lote ahora...');
         const res = await callBackend('api', {
             entity: 'schedules',
             action: 'runScheduleNow',
             payload: {
                 scheduleId: sch._id,
+                batchLimit: batchSize,
+                advanceCursor: true,
                 subjectSnapshot: camp.title,
                 contentHash: computeContentHash(camp.htmlContent)
             }
@@ -2346,11 +2512,10 @@ function getScheduleNextBatchEstimate(sch = {}, prog = {}) {
 
     const batchCfg = getScheduleBatchConfig(sch);
     const scheduleCap = batchCfg.batchLimit > 0 ? batchCfg.batchLimit : Infinity;
-    const dailyLimit = Number(APP_STATE.dailyEmailLimit ?? 0);
-    const sentToday = getLocalSentTodayCount();
-    const dailyRemaining = dailyLimit > 0 ? Math.max(0, dailyLimit - sentToday) : Infinity;
+    const { dailyLimit, remaining } = getDailyQuotaFrontendSummary();
+    const quotaRemaining = dailyLimit > 0 ? remaining : Infinity;
 
-    const allowed = Math.min(pending, scheduleCap, dailyRemaining);
+    const allowed = Math.min(pending, scheduleCap, quotaRemaining);
     return Number.isFinite(allowed) ? Math.max(0, allowed) : pending;
 }
 

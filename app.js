@@ -415,13 +415,15 @@ function buildScheduleCacheSignature(activeRaw, deletedRaw, campaigns, contacts,
     };
     const campLogsLen = Array.isArray(APP_STATE.wixCampaignLogs) ? APP_STATE.wixCampaignLogs.length : 0;
     const delCampLen = Array.isArray(APP_STATE.deletedCampaigns) ? APP_STATE.deletedCampaigns.length : 0;
+    const whLen = Array.isArray(webhookEvents) ? webhookEvents.length : 0;
+    const contactsReady = Array.isArray(contacts) && contacts.length > 0 ? 1 : 0;
     return [
         activeRaw.length, firstLastId(activeRaw),
         deletedRaw.length, firstLastId(deletedRaw),
         campaigns.length, firstLastId(campaigns),
-        contacts.length, firstLastId(contacts),
-        webhookEvents.length, firstLastId(webhookEvents),
-        categories.length,
+        contacts.length, contactsReady, firstLastId(contacts),
+        whLen, firstLastId(Array.isArray(webhookEvents) ? webhookEvents : []),
+        categories.length, firstLastId(categories),
         campLogsLen,
         delCampLen
     ].join('|');
@@ -595,8 +597,8 @@ function getSchedule(options = {}) {
 
 async function loadAllRecords(options = {}) {
     const activeSection = (window.APP_STATE || APP_STATE).activeSection || 'schedules';
-    const includeContacts = options.includeContacts ?? (activeSection === 'contacts');
-    const includeDiagnostics = options.includeDiagnostics ?? (activeSection === 'stats' || activeSection === 'wixlogs');
+    const includeContacts = options.includeContacts ?? true;
+    const includeDiagnostics = options.includeDiagnostics ?? true;
     const baseModels = ['schedules', 'campaigns', 'categories'];
     if (includeContacts) baseModels.push('contacts');
 
@@ -629,6 +631,7 @@ async function loadAllRecords(options = {}) {
                 const nextHash = computeContentHash(JSON.stringify({
                     sch: (APP_STATE.records.schedules || []).map(s => `${s._id}:${s.status}:${s.sentBatch}:${s.scheduledAt}`),
                     del: rawDeleted.map(s => `${s._id || s.originalScheduleId}:${s.deletedAt}`),
+                    contactsLen: (APP_STATE.records.contacts || []).length,
                     whLen: whItems.length,
                     logsLen: logsItems.length,
                     campLogsLen: rawCampLogs.length
@@ -643,6 +646,7 @@ async function loadAllRecords(options = {}) {
 
                 if (nextHash !== loadAllRecordsSnapshotHash || !Array.isArray(APP_STATE.wixCampaignLogs) || !APP_STATE.wixCampaignLogs.length) {
                     loadAllRecordsSnapshotHash = nextHash;
+                    scheduleCacheMemo = { signature: '', byOptions: new Map() };
                     const schedulesPool = getSchedule({ includeDeleted: true });
                     APP_STATE.wixCampaignLogs = mergeSentCampaignLogs(
                         rawCampLogs,
@@ -663,16 +667,18 @@ async function loadAllRecords(options = {}) {
         refreshSelectorOptions();
         renderScheduleCampaignPicker();
         renderScheduleSelectors();
-        await loadDailyEmailLimitSetting();
+        await loadQuotaLimitSettings();
         updateDailyQuotaFrontendUI();
         syncBatchLimitWithRemaining(true);
     } finally {
         APP_STATE.__loadingAllRecords = false;
     }
+    scheduleCacheMemo = { signature: '', byOptions: new Map() };
     if (activeSection === 'schedules') renderWeeklyTimeline();
     if (activeSection === 'campaigns') renderBuilderCanvas();
     if (activeSection === 'stats') renderStatsSection();
 }
+
 function enhanceSidebarNavTiles() {
     const nav = document.querySelector('.top-rail .nav-strip');
     if (!nav) return;
